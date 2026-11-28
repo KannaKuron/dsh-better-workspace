@@ -3837,10 +3837,7 @@ window.__ModuleLoader__.load({
         : null
       const flowEntry = flowAvailable && typeof heroFlowEntry === 'function' ? heroFlowEntry() : null
       const flowComponent = flowEntry && flowEntry.component ? flowEntry.component : null
-      let flowFace = null
-      if (flowEntry && typeof flowEntry.inject === 'function') {
-        try { flowFace = flowEntry.inject() } catch (error) { flowFace = null }
-      }
+      const flowFace = flowFaceOf(flowEntry)
       const openFlow = () => {
         setErrorText(null)
         setFlowOpen(true)
@@ -7640,10 +7637,7 @@ window.__ModuleLoader__.load({
           const flowEntry = dialog.kind === 'add-flow'
             && typeof sidebarFlowEntry === 'function' ? sidebarFlowEntry() : null
           if (flowEntry && flowEntry.component) {
-            let flowFace = null
-            if (typeof flowEntry.inject === 'function') {
-              try { flowFace = flowEntry.inject() } catch (error) { flowFace = null }
-            }
+            const flowFace = flowFaceOf(flowEntry)
             return E(flowEntry.component, {
               key: 'bw-sidebar-flow',
               open: true,
@@ -8003,6 +7997,37 @@ window.__ModuleLoader__.load({
         try { return slots.subscribe(hole, listener) } catch { return () => {} }
       },
     })
+
+    /**
+     * Cached inject face of a shipped directory-flow ledger entry.
+     *
+     * We render the shipped occupant COMPONENT directly (the child-hole
+     * declaration stays with the shipped browser entry), so the official
+     * renderer's per-entry inject cache never applies to us. Calling
+     * `entry.inject()` inline on every render hands BrowseDirectoryFlow a NEW
+     * `listDirectory` closure each time; its open effect is keyed on `navigate`
+     * (rebuilt whenever `listDirectory` changes), so every re-render of this
+     * sidebar — a session/status snapshot tick is enough — re-ran that effect,
+     * reset the Miller panes and re-listed the Host home directory. That is the
+     * add-workspace dialog jumping back to `~` while you browse, and a fresh
+     * folder losing its selection right after creation (the reset supersedes
+     * the create flow's own listing).
+     *
+     * Entry objects are stable between slot mutations ("stable reference
+     * between mutations" — SlotRegistry.entries), so a WeakMap on the entry is
+     * exactly the official cache axis: one face per registration, dropped with
+     * it. A face that fails to build is not cached, so a later render retries.
+     */
+    const flowFaceCache = new WeakMap()
+    const flowFaceOf = (entry) => {
+      if (!entry || typeof entry.inject !== 'function') return null
+      const cached = flowFaceCache.get(entry)
+      if (cached !== undefined) return cached
+      let face = null
+      try { face = entry.inject() } catch (error) { face = null }
+      if (face !== null && typeof face === 'object') flowFaceCache.set(entry, face)
+      return face
+    }
 
     async function apply(ctx) {
       // Both faces ship as official package-local chunks (client.*.js), fetched

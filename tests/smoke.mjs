@@ -2,8 +2,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { normalizeWorkspacePath, parentWorkspaceIdOf, resolveEffectivePreset, installWorkspacePresetInheritance } from '../src/workspace-presets.js'
+import { openPresetStore, presetStoreFile, normalizePresetStore } from '../src/preset-store.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (p) => readFileSync(join(root, p), 'utf8')
@@ -3273,4 +3277,155 @@ test('closing an expanded workspace restores the per-workspace preview for its o
   assert.equal(histories('child'), 5)
   assert.equal(histories('nested'), 0)
   assert.equal(histories('sibling', sibling), 6)
+})
+test('workspace preset inheritance follows the nearest explicit disk ancestor', () => {
+  const workspaces = [
+    { id: 'outer', path: '/repo' },
+    { id: 'packages', path: '/repo/packages' },
+    { id: 'app', path: '/repo/packages/app' },
+    { id: 'unrelated', path: '/repo2' },
+    { id: 'lookalike', path: '/repo-other' },
+  ]
+  assert.equal(normalizeWorkspacePath('/repo/packages/app/'), '/repo/packages/app')
+  assert.equal(normalizeWorkspacePath('C:\\repo\\app\\'), 'C:/repo/app')
+  assert.equal(parentWorkspaceIdOf('app', workspaces), 'packages', 'nearest registered ancestor wins')
+  assert.equal(parentWorkspaceIdOf('packages', workspaces), 'outer')
+  assert.equal(parentWorkspaceIdOf('outer', workspaces), undefined)
+  assert.equal(parentWorkspaceIdOf('unrelated', workspaces), undefined)
+  assert.equal(parentWorkspaceIdOf('lookalike', workspaces), undefined, 'a prefix without a / boundary is not an ancestor')
+
+  // No override anywhere: the host leaves the request alone (global default).
+  assert.equal(resolveEffectivePreset('app', workspaces, {}), null)
+  // The outer workspace flows down to every inner workspace.
+  assert.deepEqual(resolveEffectivePreset('packages', workspaces, { outer: 'ptc' }),
+    { presetId: 'ptc', sourceWorkspaceId: 'outer' })
+  assert.deepEqual(resolveEffectivePreset('app', workspaces, { outer: 'ptc' }),
+    { presetId: 'ptc', sourceWorkspaceId: 'outer' })
+  // An inner override breaks the link for itself and its own children only.
+  assert.deepEqual(resolveEffectivePreset('app', workspaces, { outer: 'ptc', packages: 'minimal' }),
+    { presetId: 'minimal', sourceWorkspaceId: 'packages' })
+  assert.equal(resolveEffectivePreset('unrelated', workspaces, { outer: 'ptc' }), null)
+  // Defensive: an empty preset string is not an override.
+  assert.equal(resolveEffectivePreset('app', workspaces, { outer: '', packages: '' }), null)
+
+  const host = read('src/workspace-presets.js')
+  assert.match(host, /ctx\.inject\(\['workspaceRegistry', 'sessionController'\]/)
+  assert.match(host, /controller\.create = patchedCreate/)
+  assert.match(host, /agentPreset: effective/)
+  assert.match(host, /if \(!request \|\| request\.agentPreset !== undefined\) return await originalCreate/)
+  assert.match(host, /isPresetResolutionError/)
+})
+
+test('workspace preset state lives in the plugin store, not Config', () => {
+  const index = read('src/index.js')
+  assert.doesNotMatch(index, /workspacePresets: Schema/, 'overrides are not a Config field')
+  assert.match(index, /openPresetStore\(\{ warn \}\)/)
+  assert.match(index, /installWorkspacePresetInheritance\(ctx/)
+  assert.match(index, /registerWorkspacePresetApi\(ctx, presetStore/)
+  const pkg = JSON.parse(read('package.json'))
+  assert.ok(pkg.files.includes('src/workspace-presets.js'), 'the host helper ships')
+  assert.ok(pkg.files.includes('src/preset-store.js'), 'the state store ships')
+
+  const host = read('src/workspace-presets.js')
+  assert.match(host, /export const PRESET_API_PREFIX = '\/api\/better-workspace\/presets'/)
+  assert.match(host, /connection\.fetch\.register/)
+  assert.match(host, /kind: 'prefix'/)
+  assert.match(host, /trustedNodeRequest/)
+
+  const text = clientText()
+  assert.match(text, /HOST_CONFIG_FIELDS = new Set\(\['compactChains', 'statusPulse', 'styling', 'appearance'\]\)/)
+  assert.doesNotMatch(text, /scopeSet\('workspacePresets'/)
+  assert.match(text, /const PRESET_API = '\/api\/better-workspace\/presets'/)
+  assert.match(text, /globalThis\.__DSH_TRANSPORT__/)
+  assert.match(text, /const loadWorkspacePresetOverrides = /)
+  assert.match(text, /const WS_PRESET_INHERIT = '__inherit__'/)
+  assert.match(text, /const inheritedWorkspacePresetOf = /)
+  assert.match(text, /const useWorkspacePresetOverrides = /)
+  assert.match(text, /persistWorkspacePresetOverride\(payload\.workspaceId, presetId\)/)
+  assert.match(text, /saveOverride: \(presetId\) => persistWorkspacePresetOverride/)
+  assert.match(text, /picked === WS_PRESET_INHERIT/)
+  assert.match(text, /const presetBlankSwitchStale = \(result\) =>/)
+  assert.match(text, /scope key is already bound to a parent/)
+  assert.match(text, /onApplied\(result\.cleared === true, result\.blankStale === true\)/)
+  assert.match(text, /const staleText = staleLabel === 'wsPreset\.savedBlankStale' \? t\('wsPreset\.done'\) : staleLabel/)
+  assert.match(text, /text: blankStale \? staleText : cleared \? t\('wsPreset\.resetDone'\) : t\('wsPreset\.done'\)/)
+  assert.match(text, /inheritLabel \+ \(effectiveInherited \? ' \(' \+ nameOf\(effectiveInherited\) \+ '\)' : ''\)/)
+
+  const locales = read('src/client.locales.js')
+  for (const key of ['wsPreset.inheritFrom', 'wsPreset.inheritGlobal', 'wsPreset.inheritedFrom', 'wsPreset.ownOverride', 'wsPreset.resetDone', 'wsPreset.saveFailed', 'wsPreset.savedBlankStale']) {
+    assert.equal((locales.match(new RegExp("'" + key.replace('.', '\\.') + "'", 'g')) || []).length, 21, key + ' exists in all 21 dictionaries')
+  }
+})
+
+test('preset store persists explicit overrides atomically and tolerates malformed data', async () => {
+  assert.match(presetStoreFile({ DSH_HOME: '/tmp/home' }), /\/tmp\/home\/storages\/better-workspace\/presets\.json$/)
+  assert.deepEqual(normalizePresetStore({ workspaces: { a: { presetId: 'ptc' }, b: { presetId: '' }, c: 1 } }).workspaces,
+    { a: { presetId: 'ptc' } }, 'malformed records drop without failing the store')
+
+  const dir = await mkdtemp(join(tmpdir(), 'bw-preset-store-'))
+  try {
+    const file = join(dir, 'presets.json')
+    const store = await openPresetStore({ file })
+    assert.deepEqual(store.map(), {})
+    // Two concurrent writers must both survive the serialized write chain.
+    await Promise.all([store.setOverride('w1', 'ptc'), store.setOverride('w2', 'minimal')])
+    assert.deepEqual(store.map(), { w1: 'ptc', w2: 'minimal' })
+    const reopened = await openPresetStore({ file })
+    assert.deepEqual(reopened.map(), { w1: 'ptc', w2: 'minimal' }, 'state survives a restart')
+    await reopened.clearOverride('w1')
+    assert.deepEqual((await openPresetStore({ file })).map(), { w2: 'minimal' }, 'clearing one override restores inheritance only for it')
+
+    await writeFile(file, 'not json', 'utf8')
+    assert.deepEqual((await openPresetStore({ file })).map(), {}, 'a corrupt store starts empty')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('host create interception injects the inherited preset and respects explicit ones', async () => {
+  const workspaces = [
+    { id: 'outer', path: '/repo' },
+    { id: 'app', path: '/repo/app' },
+  ]
+  const calls = []
+  let failNext = null
+  const sessionController = {
+    async create(request) {
+      calls.push(request)
+      if (failNext !== null) { const error = failNext; failNext = null; throw error }
+      return { sessionId: 's' }
+    },
+  }
+  const workspaceRegistry = {
+    list: () => workspaces,
+    async resolveByPath(path) { return workspaces.find((workspace) => workspace.path === path) },
+  }
+  const ctx = {
+    inject(names, callback) {
+      assert.deepEqual(names, ['workspaceRegistry', 'sessionController'])
+      callback({
+        workspaceRegistry,
+        sessionController,
+        effect(callback) { callback() },
+      })
+    },
+  }
+  installWorkspacePresetInheritance(ctx, { getOverrides: () => ({ outer: 'ptc' }) })
+
+  await sessionController.create({ workspaceId: 'app' })
+  assert.equal(calls.at(-1).agentPreset, 'ptc', 'an inner workspace inherits the outer override')
+
+  await sessionController.create({ cwd: '/repo/app' })
+  assert.equal(calls.at(-1).agentPreset, 'ptc', 'cwd is resolved through the registry')
+
+  await sessionController.create({ workspaceId: 'app', agentPreset: 'cordis' })
+  assert.equal(calls.at(-1).agentPreset, 'cordis', 'an explicit preset is never replaced')
+
+  await sessionController.create({ workspaceId: 'elsewhere' })
+  assert.equal(calls.at(-1).agentPreset, undefined, 'an unknown workspace keeps the host default')
+
+  const deleted = Object.assign(new Error('unknown preset'), { code: 'agent-preset/not-found' })
+  failNext = deleted
+  await sessionController.create({ workspaceId: 'app' })
+  assert.equal(calls.at(-1).agentPreset, undefined, 'a stale override falls back to the original request')
 })

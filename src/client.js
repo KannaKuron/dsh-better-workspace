@@ -890,6 +890,25 @@ window.__ModuleLoader__.load({
       return map
     }
     /**
+     * Nearest explicit workspace preset on the ANCESTOR chain (v0.44.0).
+     * Sibling name groups are not ancestors: only disk nesting carries a
+     * default down. The first override wins, so an outer workspace can set
+     * the default once and an inner workspace can break the link by storing
+     * its own entry.
+     */
+    const inheritedWorkspacePresetOf = (workspaceId, parentMap, overrides) => {
+      const explicit = overrides && typeof overrides === 'object' ? overrides : {}
+      let cursor = parentMap ? parentMap.get(workspaceId) : undefined
+      const seen = new Set()
+      while (cursor !== undefined && !seen.has(cursor)) {
+        seen.add(cursor)
+        const preset = explicit[cursor]
+        if (typeof preset === 'string' && preset !== '') return { presetId: preset, workspaceId: cursor }
+        cursor = parentMap.get(cursor)
+      }
+      return null
+    }
+    /**
      * The row entry the official 'workspace' grouping mode renders.
      *
      * A raw WorkspaceView carries no `leaf`, and WorkspaceRow renders exactly
@@ -1504,16 +1523,98 @@ window.__ModuleLoader__.load({
     const HOST_CONFIG_FIELDS = new Set(['compactChains', 'statusPulse', 'styling', 'appearance'])
     const scopeSet = (field, value) => {
       const scope = prefsScopeRef
-      if (!scope || typeof scope.set !== 'function') return
+      if (!scope || typeof scope.set !== 'function') return Promise.resolve(false)
       try {
-        Promise.resolve(scope.set(field, value)).catch((error) => {
-          console.warn('[dsh-better-workspace] host settings write failed: ' + field, error)
-        })
+        return Promise.resolve(scope.set(field, value)).then(
+          (ok) => ok !== false,
+          (error) => {
+            console.warn('[dsh-better-workspace] host settings write failed: ' + field, error)
+            return false
+          },
+        )
       } catch (error) {
         console.warn('[dsh-better-workspace] host settings write threw: ' + field, error)
+        return Promise.resolve(false)
       }
     }
     const HAS_USE_SYNC_EXTERNAL_STORE = typeof React.useSyncExternalStore === 'function'
+
+    /* ============== workspace default-preset overrides ============== */
+
+    // Explicit overrides are runtime state, not configuration: the host owns
+    // one JSON document under $DSH_HOME/storages/better-workspace/ and exposes
+    // it through two POST routes. This cache is only the live browser copy.
+    const PRESET_API = '/api/better-workspace/presets'
+    const EMPTY_WORKSPACE_PRESETS = Object.freeze({})
+    let workspacePresetOverrides = EMPTY_WORKSPACE_PRESETS
+    let workspacePresetLoad = null
+    const workspacePresetListeners = new Set()
+    const notifyWorkspacePresetOverrides = () => {
+      for (const listener of Array.from(workspacePresetListeners)) {
+        try { listener() } catch { /* one stale subscriber must not stop the rest */ }
+      }
+    }
+    const publishWorkspacePresetOverrides = (map) => {
+      workspacePresetOverrides = map && typeof map === 'object' && !Array.isArray(map) ? map : EMPTY_WORKSPACE_PRESETS
+      notifyWorkspacePresetOverrides()
+    }
+    const getWorkspacePresetOverrides = () => workspacePresetOverrides
+    // Desktop shells carry host routes through their page transport; the web
+    // page reaches the same relative URL with the browser's own fetch.
+    const presetRequest = async (method, payload) => {
+      const init = {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload || {}),
+      }
+      let response
+      try {
+        const transport = globalThis.__DSH_TRANSPORT__
+        response = transport && typeof transport.fetch === 'function'
+          ? await transport.fetch(`${PRESET_API}/${method}`, init)
+          : await fetch(`${PRESET_API}/${method}`, init)
+      } catch (error) {
+        throw new Error('preset store unreachable: ' + (error instanceof Error ? error.message : String(error)))
+      }
+      let body = null
+      try { body = await response.json() } catch { body = null }
+      if (body === null || body.ok !== true) {
+        throw new Error(body && body.error && body.error.message ? body.error.message : `HTTP ${response.status}`)
+      }
+      return body.value || {}
+    }
+    const loadWorkspacePresetOverrides = () => {
+      if (workspacePresetLoad !== null) return workspacePresetLoad
+      workspacePresetLoad = presetRequest('list', {}).then((value) => {
+        publishWorkspacePresetOverrides(value.overrides)
+        return workspacePresetOverrides
+      }, (error) => {
+        console.warn('[dsh-better-workspace] workspace preset store read failed', error)
+        workspacePresetLoad = null
+        return workspacePresetOverrides
+      })
+      return workspacePresetLoad
+    }
+    const subscribeWorkspacePresetOverrides = (listener) => {
+      workspacePresetListeners.add(listener)
+      void loadWorkspacePresetOverrides()
+      return () => { workspacePresetListeners.delete(listener) }
+    }
+    const useWorkspacePresetOverrides = () => {
+      React.useEffect(() => { void loadWorkspacePresetOverrides() }, [])
+      if (!HAS_USE_SYNC_EXTERNAL_STORE) return workspacePresetOverrides
+      return React.useSyncExternalStore(subscribeWorkspacePresetOverrides, getWorkspacePresetOverrides)
+    }
+    const persistWorkspacePresetOverride = (workspaceId, presetId) => presetRequest('set', {
+      workspaceId,
+      presetId: typeof presetId === 'string' && presetId !== '' ? presetId : null,
+    }).then((value) => {
+      publishWorkspacePresetOverrides(value.overrides)
+      return true
+    }, (error) => {
+      console.warn('[dsh-better-workspace] workspace preset store write failed', error)
+      return false
+    })
     // rc.1: the shared context menu owns the popup, so its captured target
     // (not our local ctx) decides which row keeps the open state. Capability
     // probing stays inside the callbacks — if the optional service is absent,
@@ -1960,9 +2061,24 @@ window.__ModuleLoader__.load({
       if (row && row.name === undefined && BUILT_IN_PRESET_LABEL_KEYS[row.id] !== undefined) return t(BUILT_IN_PRESET_LABEL_KEYS[row.id])
       return (row && row.name) || (row && row.id) || ''
     }
+    /**
+     * The host refuses to recompose a standing blank whose scope key was
+     * already bound and then disposed ("dsh-scope: scope key is already bound
+     * to a parent"). The workspace override is still saved and applies to the
+     * next New Session; only this immediate blank switch is impossible, so the
+     * dialog reports a non-blocking notice instead of a failed edit.
+     */
+    const presetBlankSwitchStale = (result) => {
+      const refusal = result && typeof result.refusal === 'string' ? result.refusal : ''
+      return refusal.indexOf('scope key is already bound to a parent') !== -1
+    }
 
-    function WorkspacePresetDialog({ applyPreset, hasBlank, loadRoster, current, onApplied, onClose, t }) {
-      const editable = typeof applyPreset === 'function' && hasBlank !== false
+    const WS_PRESET_INHERIT = '__inherit__'
+    function WorkspacePresetDialog({
+      applyPreset, saveOverride, hasBlank, loadRoster,
+      ownOverride, inheritedPreset, inheritedFromName,
+      onApplied, onClose, t,
+    }) {
       const menuReady = typeof ui.Menu === 'function'
       const [status, setStatus] = React.useState('loading') // loading | ready | error
       const [rows, setRows] = React.useState([])
@@ -1983,10 +2099,11 @@ window.__ModuleLoader__.load({
           const list = (Array.isArray(roster.presets) ? roster.presets : [])
             .filter((row) => row && row.id && row.broken !== true)
           setRows(list)
-          // Pre-pick the workspace's CURRENT preset, like the official chip
-          // shows the live selection; unknown (projection not loaded yet)
-          // leaves confirm disabled until the user picks one.
-          if (current && list.some((row) => row.id === current)) setPicked(current)
+          // The default selection is the workspace's OWN override when it has
+          // one, otherwise the inherit row. That row is never empty: an empty
+          // selector (the pre-inheritance dialog with no standing draft) is
+          // exactly what this version removes.
+          setPicked(ownOverride || WS_PRESET_INHERIT)
           setStatus('ready')
         }, (reason) => {
           if (!alive) return
@@ -1999,18 +2116,81 @@ window.__ModuleLoader__.load({
         for (const row of rows) { if (row.id === id) return presetDisplayLabel(row, t) }
         return id
       }
-      const options = rows.map((row) => ({
+      const globalDefaultId = (() => {
+        for (const row of rows) { if (row.isDefault === true) return row.id }
+        return undefined
+      })()
+      // A stale ancestor override (its preset was deleted) falls back to the
+      // global default, matching the host's resolution fallback.
+      const knownInherited = inheritedPreset && rows.some((row) => row.id === inheritedPreset)
+      const effectiveInherited = knownInherited ? inheritedPreset : globalDefaultId
+      const inheritLabel = inheritedFromName
+        ? t('wsPreset.inheritFrom', { name: inheritedFromName })
+        : t('wsPreset.inheritGlobal')
+      const inheritOption = {
+        value: WS_PRESET_INHERIT,
+        label: inheritLabel + (effectiveInherited ? ' (' + nameOf(effectiveInherited) + ')' : ''),
+      }
+      // A stale override (its preset was deleted) still has to be visible so
+      // the selector never falls back to an empty value; choosing the inherit
+      // row is the way out.
+      const staleOwn = ownOverride && !rows.some((row) => row.id === ownOverride)
+        ? [{ value: ownOverride, label: nameOf(ownOverride) }]
+        : []
+      const options = [inheritOption].concat(staleOwn, rows.map((row) => ({
         value: row.id,
         label: presetDisplayLabel(row, t) + (row.isDefault ? ' (' + t('wsPreset.globalDefault') + ')' : ''),
-      }))
+      })))
+      const currentLine = ownOverride
+        ? t('wsPreset.current') + ': ' + nameOf(ownOverride) + ' · ' + t('wsPreset.ownOverride')
+        : effectiveInherited
+          ? (inheritedFromName
+            ? t('wsPreset.inheritedFrom', { name: inheritedFromName })
+            : t('wsPreset.globalDefault')) + ': ' + nameOf(effectiveInherited)
+          : t('wsPreset.currentUnknown')
+      const unchanged = picked === (ownOverride || WS_PRESET_INHERIT)
       const commit = () => {
-        if (busy || !picked) { onClose(); return }
-        // Picking the CURRENT preset is a no-op: no host round-trip, just close.
-        if (picked === current) { onClose(); return }
+        if (busy || !picked || unchanged) { onClose(); return }
         setBusy(true)
         setErrorText('')
-        Promise.resolve().then(() => applyPreset(picked)).then((result) => {
-          if (result && result.ok) { onApplied(); onClose(); return }
+        const run = async () => {
+          if (picked === WS_PRESET_INHERIT) {
+            const saved = await saveOverride(null)
+            if (saved && saved.ok === false) return { ok: false, refusal: saved.error }
+            // Reset also switches a standing blank to the inherited value so
+            // the current draft already matches what the next New Session
+            // would use. No blank → nothing to prepare; clearing the override
+            // is the whole reset.
+            if (hasBlank !== false && typeof applyPreset === 'function' && effectiveInherited) {
+              const result = await applyPreset(effectiveInherited)
+              if (!result || result.ok !== true) {
+                if (presetBlankSwitchStale(result)) {
+                  console.warn('[dsh-better-workspace] reset saved, but the standing draft kept its preset:', result.refusal)
+                  return { ok: true, cleared: true, blankStale: true }
+                }
+                return { ok: false, refusal: result && result.refusal }
+              }
+            }
+            return { ok: true, cleared: true }
+          }
+          const saved = await saveOverride(picked)
+          if (saved && saved.ok === false) return { ok: false, refusal: saved.error }
+          const result = await applyPreset(picked)
+          if (!result || result.ok !== true) {
+            if (presetBlankSwitchStale(result)) {
+              console.warn('[dsh-better-workspace] override saved, but the standing draft kept its preset:', result.refusal)
+              return { ok: true, preset: picked, blankStale: true }
+            }
+            return { ok: false, refusal: result && result.refusal }
+          }
+          return { ok: true, preset: picked }
+        }
+        Promise.resolve().then(run).then((result) => {
+          if (result && result.ok) {
+            onApplied(result.cleared === true, result.blankStale === true)
+            onClose()
+            return
+          }
           setBusy(false)
           setErrorText(result && result.refusal ? String(result.refusal) : t('wsPreset.loadFailed'))
         }, (reason) => {
@@ -2018,11 +2198,6 @@ window.__ModuleLoader__.load({
           setErrorText(reason instanceof Error ? reason.message : String(reason || t('wsPreset.loadFailed')))
         })
       }
-      // No standing draft → the confirm PREPARES one with the picked preset
-      // (see the ws-preset menu branch); the hint line spells that out.
-      const currentLine = !editable ? t('wsPreset.createHint')
-        : current ? t('wsPreset.current') + ': ' + nameOf(current)
-          : t('wsPreset.currentUnknown')
       return E(ui.Modal, {
         open: true,
         onClose,
@@ -2030,7 +2205,7 @@ window.__ModuleLoader__.load({
         title: t('wsPreset.title'),
         footer: E('div', { className: 'bw-modal-actions' },
           E(BTN, { variant: 'outline', onClick: onClose, disabled: busy }, t('cancel')),
-          E(BTN, { variant: 'primary', onClick: commit, disabled: busy || !picked || picked === current }, t('confirm')),
+          E(BTN, { variant: 'primary', onClick: commit, disabled: busy || !picked || unchanged }, t('confirm')),
         ),
       },
         E('div', { className: 'bw-modal-body' },
@@ -2045,13 +2220,11 @@ window.__ModuleLoader__.load({
                     className: 'bw-input',
                     value: picked,
                     onChange: (e) => setPicked(e.target.value),
-                  }, rows.map((row) => {
-                    const option = options.find((item) => item.value === row.id)
-                    return E('option', { key: row.id, value: row.id }, option ? option.label : row.id)
-                  })),
+                  }, options.map((option) => E('option', { key: option.value, value: option.value }, option.label))),
               )
           ) : null,
           E('div', { className: 'bw-hint' }, currentLine),
+          hasBlank === false ? E('div', { className: 'bw-hint' }, t('wsPreset.createHint')) : null,
           status === 'ready' && errorText !== ''
             ? E('div', { className: 'bw-error-text', role: 'alert' }, errorText)
             : null,
@@ -3949,6 +4122,10 @@ window.__ModuleLoader__.load({
       // workspace row's open state, while the bridge carries the live bw
       // extras into the apply-level contribution.
       const activeContextMenu = useActiveContextMenu(contextMenuFaceOf)
+      // Explicit per-workspace preset overrides (v0.44.0), read reactively
+      // from this profile's ConfigForm. The host applies the same map when it
+      // creates a session; the dialog below is only the editing surface.
+      const workspacePresetOverrides = useWorkspacePresetOverrides()
 
       if (typeof useWorkspaces !== 'function' || typeof useSessions !== 'function') {
         console.error('[dsh-better-workspace] standard snapshot hooks missing; browser renders nothing')
@@ -7289,8 +7466,16 @@ window.__ModuleLoader__.load({
               && blankIds.indexOf(sid) !== -1 && !archivedSet.has(sid)
           })
           : undefined
-        const blankSummary = blankId !== undefined ? list.byId[blankId] : undefined
-        const projection = blankSummary ? blankSummary.projectionValues : undefined
+        // Inheritance is derived from the SAME disk-parent map the tree uses:
+        // the nearest ancestor workspace with an explicit override supplies
+        // the default; the workspace's own entry breaks that link.
+        const inherited = inheritedWorkspacePresetOf(payload.workspaceId, diskParentMap, workspacePresetOverrides)
+        const inheritedSource = inherited
+          ? (storedItems || []).find((item) => item.workspaceId === inherited.workspaceId)
+          : undefined
+        const ownOverride = workspacePresetOverrides && typeof workspacePresetOverrides[payload.workspaceId] === 'string'
+          ? workspacePresetOverrides[payload.workspaceId]
+          : undefined
         setDialog({
           kind: 'ws-preset',
           hasBlank: blankId !== undefined,
@@ -7308,7 +7493,13 @@ window.__ModuleLoader__.load({
               // channel in from apply().
               .then(() => openWorkspace(raw.workspaceId, undefined, { agentPreset: presetId }))
               .then(() => ({ ok: true }), (reason) => ({ ok: false, refusal: reason instanceof Error ? reason.message : String(reason || 'session create failed') })),
-          current: projection && typeof projection.agentPreset === 'string' ? projection.agentPreset : undefined,
+          saveOverride: (presetId) => persistWorkspacePresetOverride(payload.workspaceId, presetId)
+            .then((ok) => (ok ? { ok: true } : { ok: false, error: t('wsPreset.saveFailed') })),
+          ownOverride,
+          inheritedPreset: inherited ? inherited.presetId : undefined,
+          inheritedFromName: inheritedSource
+            ? (inheritedSource.title || inheritedSource.leaf || inheritedSource.path || inheritedSource.workspaceId)
+            : null,
         })
       }
       // Per-workspace archived visibility (v0.40.0). The four entries share
@@ -7666,12 +7857,25 @@ window.__ModuleLoader__.load({
         if (dialog.kind === 'ws-preset') return E(WorkspacePresetDialog, {
           key: 'ws-preset',
           applyPreset: dialog.applyPreset,
+          saveOverride: dialog.saveOverride,
           hasBlank: dialog.hasBlank,
           loadRoster: presetFace ? presetFace.list : null,
-          current: dialog.current,
+          ownOverride: dialog.ownOverride,
+          inheritedPreset: dialog.inheritedPreset,
+          inheritedFromName: dialog.inheritedFromName,
           // Success closes with the same notice pipeline as copy-session-id
           // (see copyNoticeText); refusal errors stay inline in the dialog.
-          onApplied: () => setCopyNotice((prev) => ({ seq: (prev ? prev.seq : 0) + 1, ok: true, text: t('wsPreset.done') })),
+          onApplied: (cleared, blankStale) => {
+            // The locale chunk can lag the entry on a live plugin reload; a
+            // missing key would otherwise surface as a raw key in the toast.
+            const staleLabel = t('wsPreset.savedBlankStale')
+            const staleText = staleLabel === 'wsPreset.savedBlankStale' ? t('wsPreset.done') : staleLabel
+            setCopyNotice((prev) => ({
+              seq: (prev ? prev.seq : 0) + 1,
+              ok: true,
+              text: blankStale ? staleText : cleared ? t('wsPreset.resetDone') : t('wsPreset.done'),
+            }))
+          },
           onClose: () => setDialog(null),
           t,
         })

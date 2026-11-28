@@ -3,6 +3,16 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.45.0 — 2026-11-28
+
+**类型**:chore / breaking(适配 dsh `0.2.3-alpha.2`,抬高宿主下限)
+
+- **版本门**:自本版起只服务 dsh `>=0.2.3-alpha.1` / Node.js >= 24.9.0;`engines.dsh`、`peerDependencies["@deepseek-ai/dsh"]` 与 `dsh.plugin.json` 的 `engines.dsh` 同步抬高,旧宿主不再保留双分支。`settings.register` 等旧面早已删除,本轮无新增单代清理。
+- **alpha.2 契约复核**:逐项对照官方 0.2.3-alpha.2 源码复核本插件依赖的宿主面——`sessionProjections.register`(标题来源投影)、`hooks` / `contextMenus` 软探测、`sidebar.session.row.leading/trailing` 座位、`conversation.hero.workspace` 与 `sidebar.workspaces` 的 ledger 读法、`plugins.bundle.config` 卡片、`configForms` 与 `uiWorkspace.openWorkspace`。本轮未发现破坏性变化,功能代码零改动,只改版本门、注释与文档。
+- **文档**:README / README_EN 的「版本兼容」段落到 alpha.2(运行时下限、自 v0.45.0 起单代、官方 hooks / contextMenus / seats / bundle config 契约、Menu 的 `anchorRef` / `anchorPoint` 两套定位);AGENTS.md 的当前下限与不变量 10 同步;`src/index.js` 的 Config 注释改 alpha.1。
+- **测试**:`npm test` **117/117** 全绿;冒烟测试的 peer / manifest / engines 三处断言锁到 `>=0.2.3-alpha.1`;`node --check` 与 `git diff --check` 通过。
+- **分支**:仅提交到 `alpha适配`;本版不合并 `main`、不发 npm(等 dsh 0.2.3 正式版)。
+
 ## v0.44.2 — 2026-11-28
 
 **类型**:fix([PR #31](https://github.com/KannaKuron/dsh-better-workspace/pull/31):添加工作区面板不再自行跳回 `~`)

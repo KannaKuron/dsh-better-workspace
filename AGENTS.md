@@ -23,7 +23,7 @@
 
 ## 单代基线与大版本清理纪律(2026-11-05 起)
 
-- **运行时只服务 `engines.dsh` 下限**:本插件自 v0.39.0 起声明 `dsh >= 0.2.2-rc.1` / Node.js >= 24.9.0,只维护这一代宿主。不要再为旧宿主保留「探测—回退」双分支;rc.1 契约里不存在的服务、hook、快照字段、投影与词典键,直接删。
+- **运行时只服务 `engines.dsh` 下限**:本插件自 v0.45.0 起声明 `dsh >= 0.2.3-alpha.1` / Node.js >= 24.9.0,只维护这一代宿主。不要再为旧宿主保留「探测—回退」双分支;rc.1 契约里不存在的服务、hook、快照字段、投影与词典键,直接删。
 - **每轮大版本 / 破坏性 rc 适配,先做一次全仓单代审计**:逐文件读 `src/**` 与必要的 `tests/**`,列出所有旧设置面、旧探测、旧物化资产(样式、词典键、夹具、旧注释)与旧行为断言,再动代码;审计结论写进 CHANGELOG 的 breaking 条目。
 - **必须保留并写明理由的三类**:① 本插件自己的用户数据迁移(旧快照键、旧图标名、描边缺省等读时分代);② 跨插件的主动兼容(如 dsh-any-background 的主题 token / 磨砂链);③ 官方可选能力的运行时 fallback(primitives 组件缺失、可选服务缺席)。这三类不是「旧宿主兼容」,删之前必须证明当前宿主仍有等价路径。
 - **判断标准**:问题不是「这个分支还能不能用」,而是「在 `engines.dsh` 下限之上,它是否仍可达」。不可达即删;可达但只为旧宿主而存在,也删;可达且服务当前用户数据或可选官方能力,保留并注释理由。
@@ -91,7 +91,7 @@
    - **本插件不自己解析词典、也不自己订阅语言变化**:`t` 是宿主渲染器按 slot 注册里的 `locale: NS` 绑好的座位(ui-renderer 的 localeSeat → LocaleRuntime.bind:每次查表读当前 active,语言切换经 locale revision 让每个 outlet 重渲染,React.memo 也按新引用重算),所以这里**不要**引入 dsh-ide-git 那样的 translatorOf / dictionaryFor / LocaleLive——那是给「宿主服务不到的自绘面」(better-sidebar Tab)用的,本插件所有界面都走 slot 座位。语言能否被选中由 DSH 的语言目录(catalog)决定:本插件只登记词典,把某门语言加进可选目录是语言包插件(`ctx.locale.addLanguage`)的事——本插件绝不调 addLanguage,否则会与语言包抢注册直接抛 already registered。
 8. **React 纪律**:纯 React.createElement;组件必须定义在模块层(内联组件定义会在父组件每次渲染时重挂载、丢输入状态);所有 hook 调用必须先于任何 early return。
 9. **防御式边界**:primitives 图标/组件一律经 icon()/BTN() 特征探测降级,不硬崩;require 只允许基线(测试强制)。**host 半必须能在「peer 依赖解析不到」的 profile 里加载(0.21.1 加固)**:`src/index.js` 顶层**不得**静态 import 任何 peer(`@deepseek-ai/schemastery` 是 peer,普通 Node 从本包位置根本解析不到它,只靠宿主的 profile shared fallback 供上来;一旦那次解析失败,静态导入即失败,而 Loader 把导入失败当非致命跳过,fiber 永不建立,client 半因此不进启动图,官方 occupant 静默接管座位、宿主日志全绿,与 issue #9 同一失败类——已用"除这一行外完全相同"的夹具插件实证:静态版 `apply()` 从不执行、惰性版照常执行)。一律 `await import(...)` + try/catch,拿不到就降级(Config 导出 undefined,cordis 对 `!runtime.Config` 放行配置);冒烟测试有防回归断言。**同理,探测「可能不存在的服务」走 `ctx.get(name)`,不要读 `ctx.<service>`** —— 0.1.7 起在未注入时读属性会在 Context 代理上抛错,虽然 try/catch 能兜住行为,但每次启动都会在 console 写一条插件自报错误的堆栈。
-10. **dsh peer 声明(v0.39.0 起)**:`engines.dsh` 是兼容门禁的主依据,必须写 `">=0.2.2-rc.1"` 且不设上界(rc.1 的 `app-boot` 只要见到 `engines.dsh` 就忽略 peerDependencies,semver 比较带 `includePrerelease:true`)。`peerDependencies` 里 `"@deepseek-ai/dsh"` 写同一 range(`">=0.2.2-rc.1"`),并标进 `peerDependenciesMeta.optional`:门禁不读 meta,但 `autoInstallPeers` 开启时包管理器会去 registry 解析 range,而 dsh 在 npm 上是 prerelease ⇒ 不标 optional 会让安装整体失败(`ERR_PNPM_NO_MATCHING_VERSION`)。不再声明 `@deepseek-ai/dsh-settings`(宿主半已不依赖它)。冒烟断言锁死。
+10. **dsh peer 声明(v0.45.0 起)**:`engines.dsh` 是兼容门禁的主依据,必须写 `">=0.2.3-alpha.1"` 且不设上界(0.2.3 的 `app-boot` 只要见到 `engines.dsh` 就忽略 peerDependencies,semver 比较带 `includePrerelease:true`)。`peerDependencies` 里 `"@deepseek-ai/dsh"` 写同一 range(`">=0.2.3-alpha.1"`),并标进 `peerDependenciesMeta.optional`:门禁不读 meta,但 `autoInstallPeers` 开启时包管理器会去 registry 解析 range,而 dsh 在 npm 上是 prerelease ⇒ 不标 optional 会让安装整体失败(`ERR_PNPM_NO_MATCHING_VERSION`)。不再声明 `@deepseek-ai/dsh-settings`(宿主半已不依赖它)。冒烟断言锁死。
 
 ## 已知限制(改之前先看是不是已排期)
 

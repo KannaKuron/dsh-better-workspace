@@ -28,13 +28,13 @@ test('package.json declares a dual-face dsh web plugin', () => {
   assert.ok(pkg.files.includes('src/index.js'), 'host entry must ship')
 })
 
-test('package.json declares the dsh peer the 0.2.2-rc.1 compatibility gate reads', () => {
+test('package.json declares the dsh peer the 0.2.3-alpha.1 compatibility gate reads', () => {
   // app-boot's plugin-compatibility check compares the plugin's dsh range with
   // prereleases participating. The plugin targets exactly one host generation
-  // now: dsh >= 0.2.2-rc.1. No upper bound — a bound would disable the plugin
+  // now: dsh >= 0.2.3-alpha.1. No upper bound — a bound would disable the plugin
   // on the next line before any real break was observed.
   const pkg = JSON.parse(read('package.json'))
-  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh'], '>=0.2.2-rc.1')
+  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh'], '>=0.2.3-alpha.1')
   assert.doesNotMatch(pkg.peerDependencies['@deepseek-ai/dsh'], /</, 'the dsh peer stays open-ended')
   // Still OPTIONAL: autoInstallPeers resolves the range against the registry,
   // and published dsh versions are prereleases that a plain range excludes
@@ -49,7 +49,7 @@ test('dsh.plugin.json version matches package.json', () => {
   assert.equal(manifest.id, 'dsh-external/dsh-better-workspace')
   assert.equal(manifest.version, pkg.version)
   assert.equal(manifest.main, './src/index.js')
-  assert.equal(manifest.engines.dsh, '>=0.2.2-rc.1')
+  assert.equal(manifest.engines.dsh, '>=0.2.3-alpha.1')
 })
 
 test('cordis.patch.yml inserts exactly one plugin row', () => {
@@ -64,7 +64,7 @@ test('cordis.patch.yml inserts exactly one plugin row', () => {
 test('package.json declares the dsh engine floor (plugin market requirement)', () => {
   const pkg = JSON.parse(read('package.json'))
   assert.equal(pkg.engines.node, '>=24.9.0')
-  assert.equal(pkg.engines.dsh, '>=0.2.2-rc.1')
+  assert.equal(pkg.engines.dsh, '>=0.2.3-alpha.1')
 })
 
 test('client half is a __ModuleLoader__ bundle with baseline requires only', () => {

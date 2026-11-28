@@ -3,6 +3,16 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.44.2 — 2026-11-28
+
+**类型**:fix([PR #31](https://github.com/KannaKuron/dsh-better-workspace/pull/31):添加工作区面板不再自行跳回 `~`)
+
+- **根因**:添加工作区面板的目录浏览状态以官方 slot 占用者的注入面(face)为依赖;侧栏每次快照 tick 都会重新调用 `entry.inject()`,返回一个新的 face 对象,于是任何无关的侧栏更新都会重跑面板 effect、清空 Miller 分栏并重新列出宿主 home 目录。表现为面板自己跳回 `~`、新建目录立刻丢失选中。
+- **修法**:`src/client.js:8021` 新增 `flowFaceCache = new WeakMap()` 与 `flowFaceOf(entry)`;以官方在两次 mutation 之间保持稳定的 ledger entry 为键缓存注入面,只有成功返回对象时才写入缓存,构建失败不缓存以便下次渲染重试。两处内联 `entry.inject()` 都改走该函数,面板依赖不再随侧栏 tick 变化。
+- **测试**:`npm test` **117/117**。
+
+**链接**:[PR #31](https://github.com/KannaKuron/dsh-better-workspace/pull/31)
+
 ## v0.44.1 — 2026-11-21
 
 **类型**:fix([#30](https://github.com/KannaKuron/dsh-better-workspace/issues/30):会话行首的第三方装饰不再被丢弃)

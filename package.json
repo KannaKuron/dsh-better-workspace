@@ -43,6 +43,8 @@
     "src/client.locales.js",
     "src/client.styles.js",
     "src/title-source.js",
+    "src/preset-store.js",
+    "src/workspace-presets.js",
     "cordis.patch.yml",
     "dsh.plugin.json",
     "README.md",

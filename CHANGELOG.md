@@ -3,6 +3,22 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## Unreleased
+
+**类型**:feat(工作区默认预设继承)+ fix(添加工作区面板重置)
+
+### feat:工作区默认预设沿磁盘层级继承,内层可覆盖
+- **继承规则**:工作区的默认预设沿**磁盘父级链**继承——自己没设覆盖时,取最近一个有显式覆盖的祖先工作区;整条链都没有覆盖时跟随宿主全局默认。名称分组(`/`)不是工作区祖先,不参与继承;磁盘层仍用与树相同的「最近已注册祖先」判定。
+- **覆盖与重置**:「修改工作区默认预设」下拉框第一项是继承项(继承自「父工作区」或使用全局默认),选中预设则写入本工作区的显式覆盖;选回继承项即清除覆盖并立即把待命 blank 切回继承值。旧的「无 blank 时下拉为空」不再出现。
+- **持久化与生效**:显式覆盖是**运行时状态**,写在插件自有存储 `$DSH_HOME/storages/better-workspace/presets.json`(原子临时文件 + rename,版本化 JSON),**不占用 `cordis.patch.yml` 的 Config**;浏览器经两条带认证的 POST 路由(`ctx.connection.fetch` 优先,loopback/samesite 校验的 `webServer` 前缀路由兜底)读写。宿主半在 `sessionController.create` 上为**未显式指定 preset** 的新会话注入该工作区的有效预设,复用 blank 时走宿主原有的 `reuseLive` 切换路径(未发送草稿保留)。显式指定 preset 的请求(创造模式、对话框预备 blank)不被改写;预设被删除时回退到原请求(全局默认)。
+- **隐私/兼容**:Config 仍是可选宿主面且只保留四个既有 volatile 字段;存储服务或 API 服务缺席时继承静默降级,不影响插件加载。21 门词典新增 7 个键(继承/覆盖/重置/陈旧 blank 提示文案),键集一致。
+- **已知宿主缺陷的降级**:在冷 blank 上重选预设时,宿主 `agentPresets.select` 可能因已释放的 scope 绑定报 `dsh-scope: scope key is already bound to a parent`。此时工作区覆盖**已经保存/清除**,只是当前草稿的 preset 不能即时切换;对话框现在关闭并提示「已保存工作区默认;当前草稿保留原预设」,不再把它显示成编辑失败。语言 chunk 未随 entry 热更时回退到已翻译的通用提示,不显示裸 key。
+
+### fix:添加工作区面板不再自行重置
+- **根因**:官方目录流 ledger entry 的 `inject()` 在每次渲染时被内联调用,`BrowseDirectoryFlow` 的 open effect 以 `navigate` 为依赖,而 `navigate` 又随 `listDirectory` 每次都是新闭包重建。侧栏任何一个会话/状态快照 tick 都会让面板重置回 `~`,刚新建的文件夹也丢掉选中。
+- **修法**:按「entry 对象在 slot 变更之间稳定」的官方契约,用 WeakMap 缓存每个 entry 的注入面(注册销毁即自然丢弃);失败不缓存,下次渲染重试。侧栏与对话空态两个洞共用同一缓存。
+- **验证**:基于 `origin/main` v0.44.1 重放后 `npm test` **121 项全绿**(含远程新增的会话预览/批量分组测试,以及存储原子写/并发写/损坏文件容错);隔离 web 实例(Vivaldi headless + 真实页面 token)完成浏览器→宿主往返:页面加载后 `.bw-root` 存在,浏览器 `fetch` 依次 list/set/list/clear 全部 200,`$DSH_HOME/storages/better-workspace/presets.json` 先写入测试 workspace 的 `presetId`、随后清空。
+
 ## v0.44.1 — 2026-11-21
 
 **类型**:fix([#30](https://github.com/KannaKuron/dsh-better-workspace/issues/30):会话行首的第三方装饰不再被丢弃)

@@ -28,13 +28,13 @@ test('package.json declares a dual-face dsh web plugin', () => {
   assert.ok(pkg.files.includes('src/index.js'), 'host entry must ship')
 })
 
-test('package.json declares the dsh peer the 0.2.3-alpha.1 compatibility gate reads', () => {
+test('package.json declares the dsh peer the 0.2.3-alpha.3 compatibility gate reads', () => {
   // app-boot's plugin-compatibility check compares the plugin's dsh range with
   // prereleases participating. The plugin targets exactly one host generation
-  // now: dsh >= 0.2.3-alpha.1. No upper bound — a bound would disable the plugin
+  // now: dsh >= 0.2.3-alpha.3. No upper bound — a bound would disable the plugin
   // on the next line before any real break was observed.
   const pkg = JSON.parse(read('package.json'))
-  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh'], '>=0.2.3-alpha.1')
+  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh'], '>=0.2.3-alpha.3')
   assert.doesNotMatch(pkg.peerDependencies['@deepseek-ai/dsh'], /</, 'the dsh peer stays open-ended')
   // Still OPTIONAL: autoInstallPeers resolves the range against the registry,
   // and published dsh versions are prereleases that a plain range excludes
@@ -49,7 +49,7 @@ test('dsh.plugin.json version matches package.json', () => {
   assert.equal(manifest.id, 'dsh-external/dsh-better-workspace')
   assert.equal(manifest.version, pkg.version)
   assert.equal(manifest.main, './src/index.js')
-  assert.equal(manifest.engines.dsh, '>=0.2.3-alpha.1')
+  assert.equal(manifest.engines.dsh, '>=0.2.3-alpha.3')
 })
 
 test('cordis.patch.yml inserts exactly one plugin row', () => {
@@ -64,7 +64,7 @@ test('cordis.patch.yml inserts exactly one plugin row', () => {
 test('package.json declares the dsh engine floor (plugin market requirement)', () => {
   const pkg = JSON.parse(read('package.json'))
   assert.equal(pkg.engines.node, '>=24.9.0')
-  assert.equal(pkg.engines.dsh, '>=0.2.3-alpha.1')
+  assert.equal(pkg.engines.dsh, '>=0.2.3-alpha.3')
 })
 
 test('client half is a __ModuleLoader__ bundle with baseline requires only', () => {
@@ -153,10 +153,10 @@ test('hero picker: the sidebar tree shadows the shipped flat picker (v0.22.0)', 
   assert.match(text, /slots\.entries\(HERO_FLOW_HOLE\)/)
   assert.match(text, /function HeroWorkspacePicker\(props\)/)
   const hero = text.slice(text.indexOf('function HeroWorkspacePicker('), text.indexOf('function BetterBrowser('))
-  // rc.2 anchors a portal Menu on the owner's chip element (anchorRef);
-  // older hosts still need the rect predicate. Send both.
+  // alpha.3 anchors a portal Menu on the owner's chip element only
+  // (anchorRef); the old rect predicate was dropped from the contract.
   assert.match(hero, /anchorRef,/)
-  assert.match(hero, /getAnchorRect: \(\) => \(anchorRef && anchorRef\.current/)
+  assert.doesNotMatch(hero, /getAnchorRect/, 'alpha.3 Menu ignores the retired rect prop')
   assert.match(text, /function PickerRow\(/)
   // The tree reads the SAME view-store selectors the sidebar reads, so a view
   // option changed on either surface moves both.
@@ -317,6 +317,8 @@ test('alpha.3: the official context menu owns session/workspace rows (v0.38.0)',
   const inject = pkg.dsh.client.inject
   assert.ok(inject.includes('@deepseek-ai/dsh-client-ui-context-menu'),
     'the shared menu bundle is declared for prefetch (optional service)')
+  assert.ok(inject.includes('@deepseek-ai/dsh-client-ui-primitives'),
+    'alpha.3 resolves ui-primitives through the client boot graph, so declare it')
   // The service is optional, so it is adopted through ctx.get + a soft child
   // fiber: a hard cordis inject would pend the seat if it is ever absent.
   assert.match(text, /const useActiveContextMenu = \(faceOf\) => \{/)
@@ -1156,7 +1158,7 @@ test('context menu: official alignment via the workspace dictionary (0.14.0)', (
   // Rendered through the official primitives Menu, positioned by the event.
   assert.match(text, /typeof ui\.Menu === 'function'\) \? E\(ui\.Menu/)
   assert.match(text, /anchorPoint: \{ x: ctx\.x, y: ctx\.y \},/)
-  assert.match(text, /getAnchorRect: \(\) => new DOMRect\(ctx\.x, ctx\.y, 0, 0\)/)
+  assert.doesNotMatch(text, /getAnchorRect/, 'alpha.3 positions from anchorPoint only')
   // dsh 0.2.1-alpha.5's fifth official entry rides after archive (order 450):
   // the clipboard write is feature-probed on the host primitive, so the whole
   // row hides where the primitives lack it.
@@ -1483,6 +1485,27 @@ test('current session: mainView retention decides', () => {
   // The wire field is gone: a stray `current` must not resurrect the highlight.
   assert.equal(mainSessionIdOf({ byId: { a: { id: 'a' } }, current: 'a' }), undefined)
 
+  // alpha.3: subagent and side rows are retained under mainView but belong to
+  // their parent's row. Walk parentId like ui-workspace currentRowSessionId.
+  const chain = {
+    byId: {
+      s: { id: 's', origin: 'side', parentId: 'sub', retainedBy: { mainView: 1 } },
+      sub: { id: 'sub', origin: 'subagent', parentId: 'root' },
+      root: { id: 'root', retainedBy: { mainView: 1 } },
+    },
+  }
+  assert.equal(mainSessionIdOf(chain), 'root')
+  // A malformed cycle stops at the last visited row instead of looping.
+  const cycle = {
+    byId: {
+      a: { id: 'a', origin: 'side', parentId: 'b', retainedBy: { mainView: 1 } },
+      b: { id: 'b', origin: 'side', parentId: 'a' },
+    },
+  }
+  assert.equal(mainSessionIdOf(cycle), 'a')
+
+  assert.match(text, /summary\.origin === 'subagent' \|\| summary\.origin === 'side'/,
+    'side sessions stay out of the visible session list')
   assert.doesNotMatch(text.slice(start, end), /list\.current/, 'mainSessionIdOf never reads the removed wire field')
   assert.match(text, /\[list \? list\.byId : null\]/, 'currentId memo watches byId only')
 })
@@ -2352,16 +2375,18 @@ test('issue #12: the in-row "..." menu is retired, row.action seat renders in a 
     'the seat/fallback switch must stay')
 })
 
-test('rc.1: shipped seat occupants receive the global useSessionAccess hook', () => {
+test('alpha.3: shipped seat occupants receive the global standard hooks', () => {
   const text = clientText()
-  // rc.1 moved useSessionAccess into the GLOBAL standard hooks; the official
-  // pin/archive row buttons call it directly. Our in-row reproduction has to
-  // hand it down like the slot renderer, or the first session row throws and
-  // the whole sidebar degrades to empty.
-  assert.match(text, /useWorkspaces,\n        useSessionAccess,/,
+  // The official pin/archive row buttons call the GLOBAL standard hooks
+  // directly. alpha.3 widened that set (theme, responsive, document portal,
+  // retain info, resources), so the in-row reproduction forwards every hook
+  // this host exposes exactly like the slot renderer.
+  assert.match(text, /useWorkspaces,\n        useSessionAccess, useSessionRetainInfo,/,
     'the browser must read the rc.1 global access hook')
-  assert.match(text, /const seatStandardProps = \{ useSessionAccess \}/,
-    'the hook is always handed down on rc.1')
+  assert.match(text, /const seatStandardProps = \{ useSessions, useWorkspaces, useSessionStatus, useSessionAccess \}/,
+    'the core hooks are always handed down')
+  assert.match(text, /if \(typeof props\[name\] === 'function'\) seatStandardProps\[name\] = props\[name\]/,
+    'alpha.3 hooks are forwarded when the host offers them')
   assert.match(text, /function ShippedSeatOccupant\(\{ seat, ownerProps, standardProps, t, useMenuOpenState \}\)/,
     'the seat occupant accepts standard props')
   assert.match(text, /Object\.assign\(\{\}, standardProps \|\| null, ownerProps, bound/,

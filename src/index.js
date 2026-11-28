@@ -34,7 +34,7 @@ try {
 }
 
 /**
- * Row Config = the settings surface on dsh >= 0.2.3-alpha.1. Values persist in
+ * Row Config = the settings surface on dsh >= 0.2.3-alpha.3. Values persist in
  * this profile's plugin patch; the shared-settings-home era is gone. Every
  * field is volatile so the settings card can live-edit it without a remount.
  * Absent when schemastery is unresolvable (cordis then passes the row config

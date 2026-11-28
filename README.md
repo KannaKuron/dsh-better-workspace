@@ -112,7 +112,7 @@ dsh plugin --profile web add dsh-better-workspace   # npm 公开包
 
 DSH 的侧边栏浏览区是一个公开插槽 `sidebar.workspaces`(single),官方工作区浏览器是它的占用者;本插件以更低优先级注册同一插槽,**整区替换**为层级树版本。数据全部来自插槽标准注入(`useWorkspaces` / `useSessions` 快照钩子),动作(打开会话、重命名/删除工作区、归档等)也走注入的宿主动作。唯一例外是**关闭历史会话的重命名**:rc.1 公开面只有 `sessions.binding` / `sessions.using`(`using` 会打开历史),不打开历史的快速路径仍要读 `sessions.manager`,代码里标为 **PRIVATE BRIDGE**;官方把这条路径公开后应立即删除该桥。
 
-「添加工作区」完全交给官方:官方组合占用者(原生选择器 / 应用内浏览器)承载全部拾取交互;本插件作为 owner 只负责选完目录后的创建与新会话。**两个 directoryFlow 子洞自 v0.16.0 起都不由本插件声明**——子洞声明是独占的,接管座位的一方永远拿不到 `renderSlot` 授权(相关事故见 CHANGELOG)。侧栏添加动作先探测后端:native 直接调官方 `pickDirectory()`;browse 从 slot ledger 读出官方占用者组件(连同它自己的注入面),由本插件补上 owner 对话(open / busy / onPicked / onCancel / onError)后直接渲染。**空态页的添加动作使用同一套读法**。原生与 browse 宿主各自保留出厂交互;ledger 读不到占用项时,少的只是「添加工作区」这一项,选择器照常工作。该机制要求 dsh >= 0.2.3-alpha.1。
+「添加工作区」完全交给官方:官方组合占用者(原生选择器 / 应用内浏览器)承载全部拾取交互;本插件作为 owner 只负责选完目录后的创建与新会话。**两个 directoryFlow 子洞自 v0.16.0 起都不由本插件声明**——子洞声明是独占的,接管座位的一方永远拿不到 `renderSlot` 授权(相关事故见 CHANGELOG)。侧栏添加动作先探测后端:native 直接调官方 `pickDirectory()`;browse 从 slot ledger 读出官方占用者组件(连同它自己的注入面),由本插件补上 owner 对话(open / busy / onPicked / onCancel / onError)后直接渲染。**空态页的添加动作使用同一套读法**。原生与 browse 宿主各自保留出厂交互;ledger 读不到占用项时,少的只是「添加工作区」这一项,选择器照常工作。该机制要求 dsh >= 0.2.3-alpha.3。
 
 会话空态页的工作区座位(`conversation.hero.workspace`)与侧栏同理:本插件以更低优先级注册同一座位,弹层换成侧栏同源的树;该座位**不声明任何子洞**,所以官方 picker entry 的所有权不受影响。
 
@@ -124,9 +124,10 @@ DSH 的侧边栏浏览区是一个公开插槽 `sidebar.workspaces`(single),官�
 
 ## 版本兼容
 
-- **运行时下限:dsh >= 0.2.3-alpha.1,Node.js >= 24.9.0**。本插件自 v0.45.0 起只维护 0.2.3-alpha.1 这一代宿主,不再为更早的 dsh 保留探测或回退。
-- **0.2.3-alpha.2 契约**:全局标准 hook 使用 `useSessionStatus` / `useSessionAccess`;会话/工作区行接入官方 `contextMenus`;会话行渲染官方 `sidebar.session.row.trailing` 与 `sidebar.session.row.leading` 座位(leading 是**列表**座位,v0.44.1 起按官方规则渲染**全部**占用者,`inject` 可选的装饰同样渲染);设置只注册官方插件面板的 `plugins.bundle.config` 座位。
-- **弹层定位**:官方 `Menu` 使用 `anchorRef`(元素锚点)与 `anchorPoint`(坐标锚点);本插件两处弹层同时发送新旧两套 prop,宿主两代锚点都能正确定位。`ui-workspace` 删除的 `openWorkspaceMenu` / `openSessionMenu` 注入本插件未使用,`contextMenus.open` 的可选 `{button}` 与 `ui-slots` 的 `hoc` 座位类型也不影响现有路径;alpha.2 复核未发现新的破坏性变化。
+- **运行时下限:dsh >= 0.2.3-alpha.3,Node.js >= 24.9.0**。本插件自 v0.46.0 起只维护 0.2.3-alpha.3 这一代宿主,不再为更早的 dsh 保留探测或回退。
+- **0.2.3-alpha.3 契约**:全局标准 hook 除 `useSessionStatus` / `useSessionAccess` 外还包含 `useTheme` / `useMediaQuery` / `useMobile` / `useDocumentPortal` / `useDocumentViewport` / `useResource` 等;行内复刻的官方座位占用者会按宿主实际提供的 hook 透传。会话/工作区行接入官方 `contextMenus`;会话行渲染官方 `sidebar.session.row.trailing` 与 `sidebar.session.row.leading` 座位(leading 是**列表**座位,v0.44.1 起按官方规则渲染**全部**占用者,`inject` 可选的装饰同样渲染);设置只注册官方插件面板的 `plugins.bundle.config` 座位。
+- **会话可见性(v0.46.0)**:alpha.3 新增 `origin: 'side'`,与 `subagent` 一样不进入侧栏列表;当前会话仍由 `retainedBy.mainView` 决定,但若命中的是 side / subagent 行,会沿 `parentId` 上溯到它所属的可见父行(`seen` 防环),与官方 `ui-workspace` 的 `currentRowSessionId` 一致。
+- **弹层定位**:官方 `Menu` 使用 `anchorRef`(元素锚点)与 `anchorPoint`(坐标锚点);alpha.3 的契约里已没有旧的 `getAnchorRect`,本插件两处弹层分别只发 `anchorRef` / `anchorPoint`。`ui-workspace` 删除的 `openWorkspaceMenu` / `openSessionMenu` 注入本插件未使用;alpha.3 复核未发现其它破坏性变化。
 - **设置持久化**:插件 Config 只公开 `compactChains` / `statusPulse` / `styling` / `appearance` 四个 volatile 字段;其余视图偏好留在浏览器本地 store,不再尝试写宿主。跨端手动同步已随共享 `settings.yaml` 时代一起移除。
 - **用户数据迁移**:旧快照的 `workspaceTitleSlash` / 缺省 `stroke` 键 / 旧图标名仍按读时分代解析,升级不会改变既有外观与分组;这类兼容只针对**本插件自己的旧数据**,不针对旧宿主。
 

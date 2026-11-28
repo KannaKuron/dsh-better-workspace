@@ -443,14 +443,15 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Official visibility rule (dsh 0.1.7 tree.ts sessionVisible): subagent
-     * children live in their parent's catalog, a blank row is the provisional
-     * New Session of the current selection, and archived rows follow the
-     * archived filter — 'default' hides them, 'show' mixes them into their
-     * kept slots, 'only' restricts the view to them.
+     * Official visibility rule (dsh 0.2.3-alpha.3 ui-workspace tree.ts
+     * sessionVisible): subagent and side children live in their parent's
+     * catalog, a blank row is the provisional New Session of the current
+     * selection, and archived rows follow the archived filter — 'default'
+     * hides them, 'show' mixes them into their kept slots, 'only' restricts
+     * the view to them.
      */
     const sessionVisible = (summary, current, archivedSet, archivedFilter) => {
-      if (!summary || summary.origin === 'subagent') return false
+      if (!summary || summary.origin === 'subagent' || summary.origin === 'side') return false
       if (summary.blank && summary.id !== current) return false
       const archived = archivedSet && archivedSet.has(summary.id)
       if (archivedFilter === 'show') return true
@@ -461,14 +462,28 @@ window.__ModuleLoader__.load({
     /**
      * The "open" session: the one retained under the mainView source —
      * navigation belongs to the view owner (official ui-workspace
-     * tree.ts mainSessionId). SessionListState has no `current` field.
+     * tree.ts currentRowSessionId). SessionListState has no `current` field.
+     * alpha.3 moved subagent/side sessions into their parent's view, so walk
+     * parentId until a real row is reached; `seen` stops a malformed cycle.
      */
     const mainSessionIdOf = (list) => {
       if (!list || !list.byId) return undefined
-      for (const session of Object.values(list.byId)) {
-        if (session && session.retainedBy && (session.retainedBy.mainView || 0) > 0) return session.id
+      let session = Object.values(list.byId).find(
+        (row) => row && row.retainedBy && (row.retainedBy.mainView || 0) > 0,
+      )
+      const seen = new Set()
+      while (
+        session
+        && (session.origin === 'subagent' || session.origin === 'side')
+        && session.parentId !== undefined
+        && !seen.has(session.id)
+      ) {
+        seen.add(session.id)
+        const parent = list.byId[session.parentId]
+        if (parent === undefined) break
+        session = parent
       }
-      return undefined
+      return session ? session.id : undefined
     }
 
     /**
@@ -3895,11 +3910,9 @@ window.__ModuleLoader__.load({
           portal: true,
           dense: true,
           side: 'bottom',
-          // rc.2 anchors the picker on the owner's chip element; older hosts
-          // position from the rect predicate. Both props are inert to the
-          // other version.
+          // alpha.3 Menu positions a portal popover from anchorRef only;
+          // the old rect predicate is no longer part of the contract.
           anchorRef,
-          getAnchorRect: () => (anchorRef && anchorRef.current ? anchorRef.current.getBoundingClientRect() : null),
           onClose: () => { if (typeof onClose === 'function') onClose() },
           onSelect: (id) => { if (id === HERO_ADD_ID) openFlow() },
         }, rows) : null,
@@ -3914,7 +3927,10 @@ window.__ModuleLoader__.load({
       const {
         wide, expandSidebar,
         useSessions, useSessionStatus, useWorkspaces,
-        useSessionAccess,
+        useSessionAccess, useSessionRetainInfo,
+        useTheme, useMediaQuery, useMobile,
+        useContextMenu, useWorkspaceAccess,
+        useDocumentPortal, useDocumentViewport, useResource,
         useStore: injectedUseStore, actions: injectedActions,
         localStore: localStoreProp,
         startSession, open, renameSession, forkSession, renameWorkspace, deleteWorkspace,
@@ -3954,10 +3970,20 @@ window.__ModuleLoader__.load({
         console.error('[dsh-better-workspace] standard snapshot hooks missing; browser renders nothing')
         return null
       }
-      // useSessionAccess is a GLOBAL standard hook on rc.1. Shipped seat
-      // occupants (row.action pin/archive) call it directly, so
-      // an in-row reproduction hands it down exactly like the slot renderer.
-      const seatStandardProps = { useSessionAccess }
+      // Shipped seat occupants (row.action pin/archive) call the GLOBAL
+      // standard hooks directly. alpha.3 widened that contract (theme,
+      // responsive, document portal, resources); hand down every hook this
+      // host exposes, exactly like the slot renderer, so a shipped occupant
+      // added by a newer host still finds what it calls.
+      const seatStandardProps = { useSessions, useWorkspaces, useSessionStatus, useSessionAccess }
+      for (const name of [
+        'useSessionRetainInfo',
+        'useTheme', 'useMediaQuery', 'useMobile',
+        'useContextMenu', 'useWorkspaceAccess',
+        'useDocumentPortal', 'useDocumentViewport', 'useResource',
+      ]) {
+        if (typeof props[name] === 'function') seatStandardProps[name] = props[name]
+      }
 
       const storedItems = useWorkspaces(s => s.items)
       // Official rc.2 first-use naming (see withDisplayTitles): every surface
@@ -7927,10 +7953,8 @@ window.__ModuleLoader__.load({
           align: 'start',
           dense: true,
           portal: true,
-          // rc.2 positions the popup from the captured client point;
-          // older hosts use the rect predicate. Each ignores the other.
+          // alpha.3 positions the popup from the captured client point.
           anchorPoint: { x: ctx.x, y: ctx.y },
-          getAnchorRect: () => new DOMRect(ctx.x, ctx.y, 0, 0),
         }) : (ctx !== null ? E('div', {
           className: 'bw-ctx-overlay',
           onMouseDown: () => setCtx(null),

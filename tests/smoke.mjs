@@ -2,8 +2,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import {
+  normalizeWorkspacePath, parentWorkspaceIdOf, resolveEffectivePreset, installWorkspacePresetInheritance,
+  collectLegacyPresetCandidates, importLegacyWorkspacePresets,
+} from '../src/workspace-presets.js'
+import { openPresetStore, presetStoreFile, normalizePresetStore } from '../src/preset-store.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (p) => readFileSync(join(root, p), 'utf8')
@@ -911,8 +918,10 @@ test('buildTree: disk nesting + name groups inside each level (0.12.0)', () => {
 
   // Windows paths normalize for comparison without interpreting POSIX
   // backslashes as separators.
-  assert.equal(normDiskPath('C:\\Users\\kanna'), 'C:/Users/kanna')
+  assert.equal(normDiskPath('C:\\Users\\kanna'), 'c:/users/kanna', 'Windows paths case-fold for prefix identity')
+  assert.equal(normDiskPath('c:\\users\\kanna\\'), 'c:/users/kanna')
   assert.equal(normDiskPath('/home/u/'), '/home/u')
+  assert.equal(normDiskPath('/Home/U'), '/Home/U', 'POSIX stays case-sensitive')
 
   const items = [
     { workspaceId: 'a', title: 'web/前端', path: '/home/u/web' },
@@ -3298,4 +3307,322 @@ test('closing an expanded workspace restores the per-workspace preview for its o
   assert.equal(histories('child'), 5)
   assert.equal(histories('nested'), 0)
   assert.equal(histories('sibling', sibling), 6)
+})
+test('workspace preset inheritance follows the nearest explicit disk ancestor', () => {
+  const workspaces = [
+    { id: 'outer', path: '/repo' },
+    { id: 'packages', path: '/repo/packages' },
+    { id: 'app', path: '/repo/packages/app' },
+    { id: 'unrelated', path: '/repo2' },
+    { id: 'lookalike', path: '/repo-other' },
+  ]
+  assert.equal(normalizeWorkspacePath('/repo/packages/app/'), '/repo/packages/app')
+  assert.equal(normalizeWorkspacePath('C:\\repo\\app\\'), 'c:/repo/app')
+  assert.equal(normalizeWorkspacePath('c:/repo/app'), 'c:/repo/app')
+  assert.equal(normalizeWorkspacePath('/Repo/App'), '/Repo/App', 'POSIX stays case-sensitive')
+  assert.equal(parentWorkspaceIdOf('app', [
+    { id: 'outer', path: 'C:\\Repo' },
+    { id: 'app', path: 'c:/repo/app' },
+  ]), 'outer', 'Windows drive-letter case never breaks the ancestor chain')
+  assert.equal(parentWorkspaceIdOf('app', [
+    { id: 'outer', path: '/Repo' },
+    { id: 'app', path: '/repo/app' },
+  ]), undefined, 'POSIX case-different paths are not ancestors')
+  assert.equal(parentWorkspaceIdOf('app', workspaces), 'packages', 'nearest registered ancestor wins')
+  assert.equal(parentWorkspaceIdOf('packages', workspaces), 'outer')
+  assert.equal(parentWorkspaceIdOf('outer', workspaces), undefined)
+  assert.equal(parentWorkspaceIdOf('unrelated', workspaces), undefined)
+  assert.equal(parentWorkspaceIdOf('lookalike', workspaces), undefined, 'a prefix without a / boundary is not an ancestor')
+
+  // No override anywhere: the host leaves the request alone (global default).
+  assert.equal(resolveEffectivePreset('app', workspaces, {}), null)
+  // The outer workspace flows down to every inner workspace.
+  assert.deepEqual(resolveEffectivePreset('packages', workspaces, { outer: 'ptc' }),
+    { presetId: 'ptc', sourceWorkspaceId: 'outer' })
+  assert.deepEqual(resolveEffectivePreset('app', workspaces, { outer: 'ptc' }),
+    { presetId: 'ptc', sourceWorkspaceId: 'outer' })
+  // An inner override breaks the link for itself and its own children only.
+  assert.deepEqual(resolveEffectivePreset('app', workspaces, { outer: 'ptc', packages: 'minimal' }),
+    { presetId: 'minimal', sourceWorkspaceId: 'packages' })
+  assert.equal(resolveEffectivePreset('unrelated', workspaces, { outer: 'ptc' }), null)
+  // Defensive: an empty preset string is not an override.
+  assert.equal(resolveEffectivePreset('app', workspaces, { outer: '', packages: '' }), null)
+
+  const host = read('src/workspace-presets.js')
+  assert.match(host, /ctx\.inject\(\['workspaceRegistry', 'sessionController'\]/)
+  assert.match(host, /controller\.create = patchedCreate/)
+  assert.match(host, /agentPreset: effective/)
+  assert.match(host, /if \(!request \|\| request\.agentPreset !== undefined\) return await originalCreate/)
+  assert.match(host, /isPresetResolutionError/)
+})
+
+test('workspace preset state lives in the plugin store, not Config', () => {
+  const index = read('src/index.js')
+  assert.doesNotMatch(index, /workspacePresets: Schema/, 'overrides are not a Config field')
+  assert.match(index, /openPresetStore\(\{ warn \}\)/)
+  assert.match(index, /installWorkspacePresetInheritance\(ctx/)
+  assert.match(index, /registerWorkspacePresetApi\(ctx, presetStore/)
+  assert.match(index, /importLegacyWorkspacePresets\(ctx, presetStore/)
+  assert.match(index, /whenReady: \(\) => legacyReady/)
+  const pkg = JSON.parse(read('package.json'))
+  assert.ok(pkg.files.includes('src/workspace-presets.js'), 'the host helper ships')
+  assert.ok(pkg.files.includes('src/preset-store.js'), 'the state store ships')
+
+  const host = read('src/workspace-presets.js')
+  assert.match(host, /export const PRESET_API_PREFIX = '\/api\/better-workspace\/presets'/)
+  assert.match(host, /connection\.fetch\.register/)
+  assert.match(host, /kind: 'prefix'/)
+  assert.match(host, /trustedNodeRequest/)
+
+  const text = clientText()
+  assert.match(text, /HOST_CONFIG_FIELDS = new Set\(\['compactChains', 'statusPulse', 'styling', 'appearance'\]\)/)
+  assert.doesNotMatch(text, /scopeSet\('workspacePresets'/)
+  assert.match(text, /const PRESET_API = '\/api\/better-workspace\/presets'/)
+  assert.match(text, /globalThis\.__DSH_TRANSPORT__/)
+  assert.match(text, /const loadWorkspacePresetOverrides = /)
+  assert.match(text, /const WS_PRESET_INHERIT = '__inherit__'/)
+  assert.match(text, /const inheritedWorkspacePresetOf = /)
+  assert.match(text, /const useWorkspacePresetOverrides = /)
+  assert.match(text, /persistWorkspacePresetOverride\(payload\.workspaceId, presetId\)/)
+  assert.match(text, /saveOverride: \(presetId\) => persistWorkspacePresetOverride/)
+  assert.match(text, /picked === WS_PRESET_INHERIT/)
+  assert.match(text, /const presetBlankSwitchStale = \(result\) =>/)
+  assert.match(text, /scope key is already bound to a parent/)
+  assert.match(text, /onApplied\(result\.cleared === true, result\.blankStale === true\)/)
+  assert.match(text, /const staleText = staleLabel === 'wsPreset\.savedBlankStale' \? t\('wsPreset\.done'\) : staleLabel/)
+  assert.match(text, /text: blankStale \? staleText : cleared \? t\('wsPreset\.resetDone'\) : t\('wsPreset\.done'\)/)
+  assert.match(text, /inheritLabel \+ \(effectiveInherited \? ' \(' \+ nameOf\(effectiveInherited\) \+ '\)' : ''\)/)
+
+  const locales = read('src/client.locales.js')
+  for (const key of ['wsPreset.inheritFrom', 'wsPreset.inheritGlobal', 'wsPreset.inheritedFrom', 'wsPreset.ownOverride', 'wsPreset.resetDone', 'wsPreset.saveFailed', 'wsPreset.savedBlankStale']) {
+    assert.equal((locales.match(new RegExp("'" + key.replace('.', '\\.') + "'", 'g')) || []).length, 21, key + ' exists in all 21 dictionaries')
+  }
+})
+
+test('preset store persists explicit overrides atomically and tolerates malformed data', async () => {
+  assert.match(presetStoreFile({ DSH_HOME: '/tmp/home' }), /\/tmp\/home\/storages\/better-workspace\/presets\.json$/)
+  assert.deepEqual(normalizePresetStore({ workspaces: { a: { presetId: 'ptc' }, b: { presetId: '' }, c: 1 } }).workspaces,
+    { a: { presetId: 'ptc' } }, 'malformed records drop without failing the store')
+
+  const dir = await mkdtemp(join(tmpdir(), 'bw-preset-store-'))
+  try {
+    const file = join(dir, 'presets.json')
+    const store = await openPresetStore({ file })
+    assert.deepEqual(store.map(), {})
+    // Two concurrent writers must both survive the serialized write chain.
+    await Promise.all([store.setOverride('w1', 'ptc'), store.setOverride('w2', 'minimal')])
+    assert.deepEqual(store.map(), { w1: 'ptc', w2: 'minimal' })
+    const reopened = await openPresetStore({ file })
+    assert.deepEqual(reopened.map(), { w1: 'ptc', w2: 'minimal' }, 'state survives a restart')
+    await reopened.clearOverride('w1')
+    assert.deepEqual((await openPresetStore({ file })).map(), { w2: 'minimal' }, 'clearing one override restores inheritance only for it')
+
+    await writeFile(file, 'not json', 'utf8')
+    assert.deepEqual((await openPresetStore({ file })).map(), {}, 'a corrupt store starts empty')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('legacy preset import writes a one-shot marker that survives restarts and clears', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bw-preset-legacy-'))
+  try {
+    const file = join(dir, 'presets.json')
+    const store = await openPresetStore({ file })
+    assert.equal(store.needsLegacyImport(), true)
+    await store.setOverride('w1', 'ptc')
+    await store.importLegacy({ w1: 'minimal', w2: 'cordis', '': 'ignored' })
+    assert.deepEqual(store.map(), { w1: 'ptc', w2: 'cordis' }, 'an explicit choice is never overwritten')
+    assert.equal(store.needsLegacyImport(), false, 'the marker is written even with existing entries')
+    await store.clearOverride('w1')
+    assert.deepEqual(store.map(), { w2: 'cordis' })
+    assert.equal(store.needsLegacyImport(), false)
+    const reopened = await openPresetStore({ file })
+    await reopened.importLegacy({ w1: 'minimal' })
+    assert.deepEqual(reopened.map(), { w2: 'cordis' }, 'a cleared override is never re-imported')
+    await reopened.setOverride('w3', 'ptc')
+    assert.equal((await openPresetStore({ file })).needsLegacyImport(), false, 'ordinary writes preserve the marker')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('legacy preset import recovers the newest standing blank per workspace', () => {
+  const workspaces = [
+    { id: 'w1', sessionIds: ['s1', 's2'] },
+    { id: 'w2', sessionIds: ['s3'] },
+    { id: 'w3', sessionIds: ['s4'] },
+    { id: 'w4', sessionIds: ['s5'] },
+    { id: 'w5', sessionIds: ['s6'] },
+    { id: 'w6', sessionIds: ['s7'] },
+  ]
+  const summaries = [
+    { sessionId: 's1', blank: true, updatedAt: 10 },
+    { sessionId: 's2', blank: true, updatedAt: 20 },
+    { sessionId: 's3', blank: false, updatedAt: 30 },
+    { sessionId: 's4', blank: true, origin: 'subagent', updatedAt: 40 },
+    { sessionId: 's5', blank: true, parentSessionId: 'parent', updatedAt: 50 },
+    { sessionId: 's6', blank: true, updatedAt: 60 },
+    { sessionId: 's7', blank: true, updatedAt: 70 },
+  ]
+  const headers = [
+    { id: 's1', agentPreset: 'minimal' },
+    { id: 's2', agentPreset: 'ptc' },
+    { id: 's3', agentPreset: 'cordis' },
+    { id: 's4', agentPreset: 'cordis' },
+    { id: 's5', agentPreset: 'cordis' },
+    { id: 's6', agentPreset: 'global' },
+    { id: 's7', agentPreset: 'minimal', parentSession: 'parent' },
+  ]
+  assert.deepEqual(
+    collectLegacyPresetCandidates({ workspaces, summaries, headers, defaultId: 'global' }),
+    { w1: 'ptc' },
+    'newest non-delegated blank wins; the global default is inheritance, not an override',
+  )
+  assert.deepEqual(
+    collectLegacyPresetCandidates({ workspaces, summaries, headers, defaultId: undefined }),
+    { w1: 'ptc', w5: 'global' },
+    'without a known default every explicit blank preset is preserved; a header-level parent link still filters out',
+  )
+  assert.deepEqual(
+    collectLegacyPresetCandidates({ workspaces, summaries, headers: [], defaultId: 'global' }),
+    {},
+    'a blank whose header is gone contributes nothing',
+  )
+})
+
+test('legacy preset import prefers the live agentPreset projection over the creation header', () => {
+  const workspaces = [
+    { id: 'w1', sessionIds: ['s1'] },
+    { id: 'w2', sessionIds: ['s2'] },
+    { id: 'w3', sessionIds: ['s3'] },
+  ]
+  const summaries = [
+    // Choosing a workspace default appends agent-preset/selected and leaves the
+    // creation header untouched, so the projection is the authoritative value.
+    {
+      sessionId: 's1', blank: true, updatedAt: 10,
+      projections: { kind: 'cached', asOfSeq: 4, values: { agentPreset: 'minimal' } },
+    },
+    { sessionId: 's2', blank: true, updatedAt: 20, projections: { values: {} } },
+    { sessionId: 's3', blank: true, updatedAt: 30, projections: { values: { agentPreset: 'cordis' } } },
+  ]
+  const headers = [
+    { id: 's1', agentPreset: 'standard' },
+    { id: 's2', agentPreset: 'ptc' },
+    // s3 has no persisted header at all; the projection alone must carry it.
+  ]
+  assert.deepEqual(
+    collectLegacyPresetCandidates({ workspaces, summaries, headers, defaultId: 'standard' }),
+    { w1: 'minimal', w2: 'ptc', w3: 'cordis' },
+    'projection wins, an empty projection falls back to the header, and a projection without a header still migrates',
+  )
+})
+
+test('legacy preset import reads summaries, headers, and the host default once', async () => {
+  const workspaces = [{ id: 'w1', sessionIds: ['s1'] }]
+  const store = {
+    imported: null,
+    needsLegacyImport: () => true,
+    async importLegacy(candidates) { this.imported = candidates; return {} },
+  }
+  const ctx = {
+    inject(names, callback) {
+      assert.deepEqual(names, ['workspaceRegistry', 'sessionController', 'sessionPersistence'])
+      callback({
+        workspaceRegistry: { list: () => workspaces },
+        sessionController: {
+          async list() {
+            return { items: [{
+              sessionId: 's1', blank: true, updatedAt: 1,
+              projections: { values: { agentPreset: 'minimal' } },
+            }] }
+          },
+        },
+        sessionPersistence: { async list() { return [{ header: { id: 's1', agentPreset: 'standard' } }] } },
+        get(name) { return name === 'agentPresets' ? { defaultId: 'global' } : undefined },
+        effect(callback) { callback() },
+      })
+    },
+  }
+  await importLegacyWorkspacePresets(ctx, store, { timeoutMs: 500 })
+  assert.deepEqual(store.imported, { w1: 'minimal' }, 'the async path reads the projection, not the creation header')
+})
+
+test('workspace preset inheritance waits for the one-shot legacy import', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const calls = []
+  const workspaces = [{ id: 'w1', path: '/repo' }]
+  const sessionController = {
+    async create(request) { calls.push(request); return { sessionId: 's' } },
+  }
+  const ctx = {
+    inject(names, callback) {
+      assert.deepEqual(names, ['workspaceRegistry', 'sessionController'])
+      callback({
+        workspaceRegistry: { list: () => workspaces, async resolveByPath() { return undefined } },
+        sessionController,
+        effect(callback) { callback() },
+      })
+    },
+  }
+  installWorkspacePresetInheritance(ctx, {
+    getOverrides: () => ({ w1: 'ptc' }),
+    whenReady: () => gate,
+  })
+  const pending = sessionController.create({ workspaceId: 'w1' })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls.length, 0, 'creation is gated until the import settles')
+  release()
+  await pending
+  assert.equal(calls[0].agentPreset, 'ptc')
+})
+
+test('host create interception injects the inherited preset and respects explicit ones', async () => {
+  const workspaces = [
+    { id: 'outer', path: '/repo' },
+    { id: 'app', path: '/repo/app' },
+  ]
+  const calls = []
+  let failNext = null
+  const sessionController = {
+    async create(request) {
+      calls.push(request)
+      if (failNext !== null) { const error = failNext; failNext = null; throw error }
+      return { sessionId: 's' }
+    },
+  }
+  const workspaceRegistry = {
+    list: () => workspaces,
+    async resolveByPath(path) { return workspaces.find((workspace) => workspace.path === path) },
+  }
+  const ctx = {
+    inject(names, callback) {
+      assert.deepEqual(names, ['workspaceRegistry', 'sessionController'])
+      callback({
+        workspaceRegistry,
+        sessionController,
+        effect(callback) { callback() },
+      })
+    },
+  }
+  installWorkspacePresetInheritance(ctx, { getOverrides: () => ({ outer: 'ptc' }) })
+
+  await sessionController.create({ workspaceId: 'app' })
+  assert.equal(calls.at(-1).agentPreset, 'ptc', 'an inner workspace inherits the outer override')
+
+  await sessionController.create({ cwd: '/repo/app' })
+  assert.equal(calls.at(-1).agentPreset, 'ptc', 'cwd is resolved through the registry')
+
+  await sessionController.create({ workspaceId: 'app', agentPreset: 'cordis' })
+  assert.equal(calls.at(-1).agentPreset, 'cordis', 'an explicit preset is never replaced')
+
+  await sessionController.create({ workspaceId: 'elsewhere' })
+  assert.equal(calls.at(-1).agentPreset, undefined, 'an unknown workspace keeps the host default')
+
+  const deleted = Object.assign(new Error('unknown preset'), { code: 'agent-preset/not-found' })
+  failNext = deleted
+  await sessionController.create({ workspaceId: 'app' })
+  assert.equal(calls.at(-1).agentPreset, undefined, 'a stale override falls back to the original request')
 })

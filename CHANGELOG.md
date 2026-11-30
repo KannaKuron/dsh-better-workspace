@@ -5,17 +5,20 @@
 
 ## v0.46.0 — 2026-11-28
 
-**类型**:chore / breaking(适配 dsh `0.2.3-alpha.3`,抬高宿主下限)
+**类型**:chore / breaking + feat(适配 dsh `0.2.3-alpha.3`,并并入 main 的工作区默认预设继承)
 
 - **版本门**:自本版起只服务 dsh `>=0.2.3-alpha.3` / Node.js >= 24.9.0;`engines.dsh`、`peerDependencies["@deepseek-ai/dsh"]` 与 `dsh.plugin.json` 的 `engines.dsh` 同步抬高,旧宿主不再保留双分支。
 - **side 会话(v0.46.0 功能修正)**:alpha.3 的 `SessionOrigin` 新增 `'side'`。侧栏可见性与官方 `ui-workspace` `sessionVisible` 对齐——`subagent` 与 `side` 都不进入浏览器列表;`mainSessionIdOf` 改为官方 `currentRowSessionId` 语义:命中 `retainedBy.mainView` 的 side/subagent 行时沿 `parentId` 上溯到所属可见父行,`seen` 防环。修掉了 side 会话被当作普通行显示并计入工作区计数、以及当前行高亮落在不可见子行上的问题。
 - **标准 hook 透传**:行内复刻的官方座位占用者不再只传 `useSessionAccess`,而是按宿主实际提供的 `useTheme` / `useMediaQuery` / `useMobile` / `useContextMenu` / `useWorkspaceAccess` / `useDocumentPortal` / `useDocumentViewport` / `useSessionRetainInfo` / `useResource` 等一并透传。
 - **弹层锚点单代**:alpha.3 的 `Menu` 契约只剩 `anchorRef` / `anchorPoint`,已删除两处旧的 `getAnchorRect`;对话空态选择器只发 `anchorRef`,工作区/会话右键菜单只发 `anchorPoint`。
 - **启动图声明**:`dsh.client.inject` 补上 `@deepseek-ai/dsh-client-ui-primitives`。alpha.3 把它改为立即加载的动态客户端包,自定义 roster 未声明时客户端图标/基础组件会永久降级。
+- **并入 main v0.45.0 的工作区默认预设继承([PR #32](https://github.com/KannaKuron/dsh-better-workspace/pull/32))**:工作区默认 agent 预设沿磁盘父级链继承——外层工作区设一次,内层自动跟随;内层可显式覆盖,下拉框选「继承自上层」即清除自己的覆盖。显式覆盖存于插件自有 store(`$DSH_HOME/storages/better-workspace/presets.json`),经认证的 POST 路由 `/api/better-workspace/presets/{list,set}` 读写,不占用宿主 Config;`sessionController.create` 注入有效预设,请求显式带 `agentPreset` 时原样放行。
+- **旧默认一次性迁移**:首次启动从 blank 会话的 `agentPreset` 投影读取旧默认(投影缺失才回退 `sessionPersistence.list` 的会话头),写入 `legacyImportedAt`;已有显式条目绝不覆盖,用户主动清除后不迁回,与 `agentPresets.defaultId` 相同的 blank 视为继承。Windows 盘符/UNC 路径按大小写不敏感比较,POSIX 保持敏感。
 - **文档**:README / README_EN 的「版本兼容」段落到 alpha.3(运行时下限、side 会话、单代锚点、标准 hook);AGENTS.md 的当前下限、不变量 10 与可见性/锚点描述同步。
-- **测试**:`npm test` **117/117** 全绿;冒烟测试新增 side 可见性、side/subagent 上溯与环、`ui-primitives` inject、无 `getAnchorRect` 断言;peer / manifest / engines 三处断言锁到 `>=0.2.3-alpha.3`;`node --check` 与 `git diff --check` 通过。
+- **测试**:`npm test` **126/126** 全绿;覆盖 alpha.3 的 side 可见性、side/subagent 上溯与环、`ui-primitives` inject、无 `getAnchorRect`,以及并入的预设继承 / store / 投影迁移 / `whenReady` / Windows 大小写;peer / manifest / engines 三处断言锁到 `>=0.2.3-alpha.3`;`node --check` 与 `git diff --check` 通过。
 - **真机**:dsh 0.2.3-alpha.3 隔离实例(端口 3101,`/tmp/alpha3-home`)装上 0.46.0 后,插件详情页显示 v0.46.0,设置卡 `.bw-plugin-card` 渲染 3 个 fold(`树与列表` / `会话交互` / `外观`),侧栏 `sidebar.workspaces` 树显示「默认工作区 / 新会话」、2 个 `.bw-row` 与 1 个 `.bw-sessionRow`;0 pageerror,控制台只有 3 条 macOS 非 win32 的 `/dsh-gitbash-shell/api/status` 404。
-- **分支**:仅提交到 `alpha适配`;本版不合并 `main`、不发 npm(等 dsh 0.2.3 正式版)。
+- **真机边界**:并入的预设继承功能沿用 main v0.45.0 在 dsh 0.2.2-rc.5 隔离 profile 的真机验证;本轮合并后只跑自动化测试(126/126),未在 alpha.3 真机重跑父/子工作区继承 UI。
+- **分支**:仅提交到 `alpha适配`;已并入 `main` v0.45.0 的两个提交(预设继承功能),但不合并回 `main`、不发 npm(等 dsh 0.2.3 正式版)。
 
 ## v0.45.0 — 2026-11-28
 

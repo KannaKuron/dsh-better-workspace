@@ -7,6 +7,8 @@
  * valid Node entry and so Config metadata is available to the Loader.
  */
 import { registerTitleSource } from './title-source.js'
+import { openPresetStore } from './preset-store.js'
+import { importLegacyWorkspacePresets, installWorkspacePresetInheritance, registerWorkspacePresetApi } from './workspace-presets.js'
 
 export const name = 'dsh-better-workspace'
 
@@ -56,7 +58,39 @@ export async function apply(ctx) {
   const log = ctx && ctx.logger && typeof ctx.logger.info === 'function'
     ? (msg) => ctx.logger.info(msg)
     : (msg) => console.log(msg)
+  const warn = ctx && ctx.logger && typeof ctx.logger.warn === 'function'
+    ? (msg) => ctx.logger.warn(msg)
+    : (msg) => console.warn(msg)
   const registered = await registerTitleSource(ctx, log)
+
+  // Workspace preset overrides are runtime state, not configuration: one
+  // plugin-owned document under $DSH_HOME/storages/better-workspace/. The
+  // browser edits it through authenticated POST routes; the host applies the
+  // resulting hierarchy when it creates a session.
+  let presetStore = null
+  try {
+    presetStore = await openPresetStore({ warn })
+  } catch (error) {
+    warn('[dsh-better-workspace] workspace preset store unavailable: ' + (error && error.message || String(error)))
+  }
+  // One-shot upgrade path: the old per-workspace default lived only in the
+  // resident blank Session. Recover it into explicit overrides BEFORE the
+  // first create can read the store; create itself awaits this readiness.
+  const legacyReady = presetStore === null
+    ? Promise.resolve()
+    : importLegacyWorkspacePresets(ctx, presetStore, { warn, log })
+  const inheritance = presetStore === null
+    ? false
+    : installWorkspacePresetInheritance(ctx, {
+      warn,
+      getOverrides: () => presetStore.map(),
+      whenReady: () => legacyReady,
+    })
+  const presetApi = presetStore === null
+    ? false
+    : registerWorkspacePresetApi(ctx, presetStore, { warn })
   log('[dsh-better-workspace] host half loaded; UI runs in the browser (client half)'
-    + (registered ? '; session title provenance projection registered' : '; title provenance unavailable'))
+    + (registered ? '; session title provenance projection registered' : '; title provenance unavailable')
+    + (inheritance ? '; workspace preset inheritance armed' : '; workspace preset inheritance unavailable')
+    + (presetApi ? '; preset store API registered' : '; preset store API unavailable'))
 }

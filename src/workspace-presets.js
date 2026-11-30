@@ -26,17 +26,24 @@
  *    instead of being re-targeted by the workspace default.
  *
  * The browser reaches the map through two authenticated POST routes in the
- * same style as the official settings surface: `ctx.connection.fetch` when the
- * carrier is mounted, with a loopback-checked `webServer` fallback. The module
- * is plain JavaScript so the ancestry fold can be unit-tested without Cordis;
- * the installer is best-effort and leaves a host without either service
- * working with no inheritance.
+ * same style as the official settings surface: the host's authenticated
+ * `connection.fetch` carrier when mounted, with a loopback-checked
+ * `webServer` fallback. The module is plain JavaScript so the ancestry fold
+ * can be unit-tested without Cordis; the installer is best-effort and leaves a
+ * host without either service working with no inheritance.
  */
+
+import { normalizePresetId } from './preset-store.js'
 
 export const PRESET_API_PREFIX = '/api/better-workspace/presets'
 const PRESET_BODY_LIMIT = 64 * 1024
 
-/** Normalize a disk path for prefix comparison (mirrors the client helper). */
+/**
+ * Normalize a disk path for prefix comparison (mirrors the client helper).
+ * Windows paths (drive-letter or UNC) fold case: the registry stores a
+ * realpath, but the same directory can still arrive as C:/Repo vs c:/repo.
+ * POSIX stays case-sensitive, where two spellings are two directories.
+ */
 export function normalizeWorkspacePath(path) {
   const text = String(path || '')
   const windows = (text.length > 2 && text.charCodeAt(1) === 58 && (text.charAt(2) === '/' || text.charAt(2) === '\\'))
@@ -44,7 +51,8 @@ export function normalizeWorkspacePath(path) {
   const unified = windows ? text.split('\\').join('/') : text
   let end = unified.length
   while (end > 0 && unified.charAt(end - 1) === '/') end -= 1
-  return unified.slice(0, end)
+  const trimmed = unified.slice(0, end)
+  return windows ? trimmed.toLowerCase() : trimmed
 }
 
 /** Workspace id from either the registry entity (`id`) or a client row (`workspaceId`). */
@@ -119,7 +127,9 @@ function warn(options, message, error) {
  * Uses a soft `ctx.inject` for the two optional services: a profile without
  * either of them still mounts the plugin and keeps its client half.
  * @param ctx - the plugin host context
- * @param options - `{ getOverrides, warn }`; `getOverrides` returns the live map
+ * @param options - `{ getOverrides, whenReady, warn }`; `getOverrides`
+ *   returns the live map and `whenReady` gates creation on the one-shot
+ *   legacy import so an upgraded profile never sees an empty store first
  * @returns whether an injection was scheduled
  */
 export function installWorkspacePresetInheritance(ctx, options = {}) {
@@ -156,6 +166,23 @@ function installOn(ctx, getOverrides, options) {
     }
   }
 
+  // The legacy import runs asynchronously; gate the first creates on it so a
+  // profile upgraded from the blank-Session era never gets an inherited value
+  // because the store was still empty. A failed import resolves (warned) and
+  // creation proceeds with whatever the store currently holds.
+  let readiness
+  const waitForReady = () => {
+    if (typeof options.whenReady !== 'function') return Promise.resolve()
+    if (readiness === undefined) {
+      readiness = Promise.resolve()
+        .then(() => options.whenReady())
+        .catch((error) => {
+          warn(options, '[dsh-better-workspace] legacy preset readiness failed; continuing', error)
+        })
+    }
+    return readiness
+  }
+
   const effectivePresetOf = (workspaceId) => {
     let workspaces
     try {
@@ -172,6 +199,7 @@ function installOn(ctx, getOverrides, options) {
     const originalCreate = controller.create
     const patchedCreate = async function create(request = {}) {
       if (!request || request.agentPreset !== undefined) return await originalCreate.call(controller, request)
+      await waitForReady()
       let workspaceId = request.workspaceId
       try {
         if (workspaceId === undefined && request.cwd !== undefined) workspaceId = await workspaceIdOf(request.cwd)
@@ -196,6 +224,202 @@ function installOn(ctx, getOverrides, options) {
       if (controller.create === patchedCreate) controller.create = originalCreate
     }
   }, 'dsh-better-workspace: workspace preset inheritance')
+}
+
+/* ------------------------------------------------------------------ */
+/* One-shot legacy default-preset import (pre-v0.45)                   */
+/* ------------------------------------------------------------------ */
+
+/** Workspace id carried by a legacy blank summary. */
+function summaryWorkspaceIdOf(summary, workspaces) {
+  const sessionId = summary && (summary.sessionId !== undefined ? summary.sessionId : summary.id)
+  if (sessionId === undefined) return undefined
+  for (const workspace of workspaces) {
+    if (Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId)) return idOf(workspace)
+  }
+  return undefined
+}
+
+/**
+ * Recover the pre-v0.45 workspace defaults from standing blank Sessions.
+ *
+ * Before this store existed the dialog wrote straight into the workspace's
+ * resident blank Session. The live `agentPreset` projection is the surviving
+ * record of that choice: selecting a default appends `agent-preset/selected`
+ * without rewriting the Session header, so the header keeps the preset the
+ * blank was originally created with. Headers are therefore only a fallback for
+ * listings that omit projections. A blank that still carries the host's global
+ * default is not an override and is skipped; a blank that is seeded, delegated,
+ * or belongs to no registered workspace is ignored. The newest blank per
+ * workspace wins.
+ *
+ * Pure and synchronous so the shape can be unit-tested without Cordis.
+ * @param input - object with workspaces, summaries, headers, and defaultId
+ * @returns sparse workspaceId -> presetId map
+ */
+export function collectLegacyPresetCandidates(input = {}) {
+  const workspaces = Array.isArray(input.workspaces) ? input.workspaces : []
+  const summaries = Array.isArray(input.summaries) ? input.summaries : []
+  const headers = input.headers instanceof Map
+    ? input.headers
+    : new Map((Array.isArray(input.headers) ? input.headers : []).map((header) => [header.id, header]))
+  const globalDefault = normalizePresetId(input.defaultId)
+  const candidates = {}
+  const chosenAt = {}
+  for (const summary of summaries) {
+    if (summary === null || typeof summary !== 'object') continue
+    if (summary.blank !== true) continue
+    if (summary.origin !== undefined || summary.parentSessionId !== undefined) continue
+    const sessionId = summary.sessionId !== undefined ? summary.sessionId : summary.id
+    const header = headers.get(sessionId)
+    if (header !== undefined && header !== null
+      && (header.origin !== undefined || header.parentSession !== undefined)) continue
+    const projected = summary.projections !== null && typeof summary.projections === 'object'
+      && summary.projections.values !== null && typeof summary.projections.values === 'object'
+      ? summary.projections.values.agentPreset
+      : undefined
+    const presetId = normalizePresetId(projected) !== undefined
+      ? normalizePresetId(projected)
+      : normalizePresetId(header && header.agentPreset)
+    if (presetId === undefined) continue
+    // A blank on the global default is inheritance, not an explicit choice.
+    if (globalDefault !== undefined && presetId === globalDefault) continue
+    const workspaceId = summaryWorkspaceIdOf(summary, workspaces)
+    if (workspaceId === undefined || workspaceId === '') continue
+    const headerCreatedAt = header !== null && header !== undefined && typeof header.createdAt === 'number'
+      ? header.createdAt
+      : 0
+    const updatedAt = typeof summary.updatedAt === 'number' && Number.isFinite(summary.updatedAt)
+      ? summary.updatedAt
+      : headerCreatedAt
+    if (chosenAt[workspaceId] !== undefined && updatedAt < chosenAt[workspaceId]) continue
+    chosenAt[workspaceId] = updatedAt
+    candidates[workspaceId] = presetId
+  }
+  return candidates
+}
+
+/**
+ * Run the one-shot import once the services are ready.
+ *
+ * Returns a promise that settles after the attempt (or after a short grace
+ * period when the services never arrive). Session creation awaits it, so the
+ * very first create after an upgrade already sees the migrated defaults. Any
+ * failure leaves the marker unwritten, and the next start retries.
+ *
+ * @param ctx - plugin host context
+ * @param store - handle from openPresetStore
+ * @param options - object with warn, log, and optional timeoutMs
+ * @returns readiness promise (never rejects)
+ */
+export function importLegacyWorkspacePresets(ctx, store, options = {}) {
+  let settle
+  const ready = new Promise((resolve) => { settle = resolve })
+  let finished = false
+  const finish = () => {
+    if (finished) return
+    finished = true
+    settle()
+  }
+  if (!ctx || typeof ctx.inject !== 'function' || !store || typeof store.importLegacy !== 'function') {
+    finish()
+    return ready
+  }
+  if (typeof store.needsLegacyImport === 'function' && !store.needsLegacyImport()) {
+    finish()
+    return ready
+  }
+  const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs >= 0 ? options.timeoutMs : 5000
+  const timer = setTimeout(finish, timeoutMs)
+  if (typeof timer.unref === 'function') timer.unref()
+  try {
+    ctx.inject(['workspaceRegistry', 'sessionController', 'sessionPersistence'], (child) => {
+      try {
+        child.effect(() => {
+          const abort = new AbortController()
+          const run = async () => {
+            try {
+              const imported = await runLegacyImport(child, store, options, abort.signal)
+              if (imported !== undefined && typeof options.log === 'function') {
+                options.log('[dsh-better-workspace] legacy workspace presets imported: ' + imported + ' workspace(s)')
+              }
+            } finally {
+              clearTimeout(timer)
+              finish()
+            }
+          }
+          void run()
+          return () => abort.abort()
+        }, 'dsh-better-workspace: legacy preset import')
+      } catch (error) {
+        clearTimeout(timer)
+        warn(options, '[dsh-better-workspace] legacy preset import wiring failed', error)
+        finish()
+      }
+    })
+  } catch (error) {
+    clearTimeout(timer)
+    warn(options, '[dsh-better-workspace] legacy preset import soft injection failed', error)
+    finish()
+  }
+  return ready
+}
+
+/** Read one optional service without turning absence into a thrown proxy access. */
+function serviceOf(ctx, name) {
+  try { return ctx.get(name) } catch { return undefined }
+}
+
+/** Execute the migration once; returns the imported candidate count, or undefined on deferral. */
+async function runLegacyImport(ctx, store, options, signal) {
+  const registry = ctx.workspaceRegistry
+  const controller = ctx.sessionController
+  const persistence = ctx.sessionPersistence
+  if (!registry || !controller || !persistence
+    || typeof registry.list !== 'function' || typeof controller.list !== 'function'
+    || typeof persistence.list !== 'function') {
+    warn(options, '[dsh-better-workspace] legacy preset import deferred: host services unavailable')
+    return undefined
+  }
+  let workspaces
+  try {
+    workspaces = registry.list()
+  } catch (error) {
+    if (!signal.aborted) warn(options, '[dsh-better-workspace] legacy preset import deferred: workspace registry read failed', error)
+    return undefined
+  }
+  if (!Array.isArray(workspaces) || workspaces.length === 0) {
+    // A fresh home can legitimately have no workspace yet; retry next start.
+    warn(options, '[dsh-better-workspace] legacy preset import deferred: workspace registry is empty')
+    return undefined
+  }
+  const presets = serviceOf(ctx, 'agentPresets')
+  const defaultId = presets && typeof presets.defaultId === 'string' ? presets.defaultId : undefined
+  if (defaultId === undefined) {
+    warn(options, '[dsh-better-workspace] legacy preset import deferred: default preset unavailable')
+    return undefined
+  }
+  let listed
+  let snapshots
+  try {
+    [listed, snapshots] = await Promise.all([
+      controller.list({}, signal),
+      persistence.list({ signal }),
+    ])
+  } catch (error) {
+    if (!signal.aborted) warn(options, '[dsh-better-workspace] legacy preset import deferred: session listing failed', error)
+    return undefined
+  }
+  if (signal.aborted) return undefined
+  const summaries = listed && Array.isArray(listed.items) ? listed.items : []
+  const headers = new Map()
+  for (const snapshot of Array.isArray(snapshots) ? snapshots : []) {
+    const header = snapshot && snapshot.header
+    if (header !== null && typeof header === 'object' && header.id !== undefined) headers.set(header.id, header)
+  }
+  const candidates = collectLegacyPresetCandidates({ workspaces, summaries, headers, defaultId })
+  await store.importLegacy(candidates)
+  return Object.keys(candidates).length
 }
 
 /* ------------------------------------------------------------------ */

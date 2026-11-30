@@ -859,7 +859,12 @@ window.__ModuleLoader__.load({
      * two disk levels happen to hold same-named name groups.
      */
     const DISK_SEP = String.fromCharCode(92) // windows backslash
-    /** Normalize a disk path for prefix comparison: separators to "/", trailing separators stripped. */
+    /**
+     * Normalize a disk path for prefix comparison: separators to "/", trailing
+     * separators stripped, and Windows drive/UNC paths case-folded. The host
+     * canonicalizes realpaths, but the same directory can still arrive as
+     * C:/Repo vs c:/repo; POSIX stays case-sensitive.
+     */
     const normDiskPath = (p) => {
       const s = String(p || '')
       const windows = (s.length > 2 && s.charCodeAt(1) === 58 && (s.charAt(2) === '/' || s.charAt(2) === DISK_SEP))
@@ -867,7 +872,8 @@ window.__ModuleLoader__.load({
       const t = windows ? s.split(DISK_SEP).join('/') : s
       let end = t.length
       while (end > 0 && t.charAt(end - 1) === '/') end -= 1
-      return t.slice(0, end)
+      const trimmed = t.slice(0, end)
+      return windows ? trimmed.toLowerCase() : trimmed
     }
     /** Nearest registered ancestor workspace id per workspace (undefined at top level). */
     const diskParentMapOf = (items) => {
@@ -890,7 +896,7 @@ window.__ModuleLoader__.load({
       return map
     }
     /**
-     * Nearest explicit workspace preset on the ANCESTOR chain (v0.44.0).
+     * Nearest explicit workspace preset on the ANCESTOR chain (v0.45.0).
      * Sibling name groups are not ancestors: only disk nesting carries a
      * default down. The first override wins, so an outer workspace can set
      * the default once and an inner workspace can break the link by storing
@@ -1559,8 +1565,11 @@ window.__ModuleLoader__.load({
       notifyWorkspacePresetOverrides()
     }
     const getWorkspacePresetOverrides = () => workspacePresetOverrides
-    // Desktop shells carry host routes through their page transport; the web
-    // page reaches the same relative URL with the browser's own fetch.
+    // A worker carrier may expose transport.fetch because it has no same-origin
+    // page to reach the host; the ordinary web/desktop page uses the browser's
+    // own fetch against the same relative URL. __DSH_TRANSPORT__ carries no
+    // ConnectionHandle here — connection.fetch.register is the HOST-side route
+    // registrar, used by registerWorkspacePresetApi on the other half.
     const presetRequest = async (method, payload) => {
       const init = {
         method: 'POST',
@@ -4122,9 +4131,10 @@ window.__ModuleLoader__.load({
       // workspace row's open state, while the bridge carries the live bw
       // extras into the apply-level contribution.
       const activeContextMenu = useActiveContextMenu(contextMenuFaceOf)
-      // Explicit per-workspace preset overrides (v0.44.0), read reactively
-      // from this profile's ConfigForm. The host applies the same map when it
-      // creates a session; the dialog below is only the editing surface.
+      // Explicit per-workspace preset overrides (v0.45.0), read reactively
+      // from the plugin-owned store over authenticated POST routes. The host
+      // applies the same map when it creates a session; the dialog below is
+      // only the editing surface.
       const workspacePresetOverrides = useWorkspacePresetOverrides()
 
       if (typeof useWorkspaces !== 'function' || typeof useSessions !== 'function') {

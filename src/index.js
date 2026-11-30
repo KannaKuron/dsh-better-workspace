@@ -8,7 +8,7 @@
  */
 import { registerTitleSource } from './title-source.js'
 import { openPresetStore } from './preset-store.js'
-import { installWorkspacePresetInheritance, registerWorkspacePresetApi } from './workspace-presets.js'
+import { importLegacyWorkspacePresets, installWorkspacePresetInheritance, registerWorkspacePresetApi } from './workspace-presets.js'
 
 export const name = 'dsh-better-workspace'
 
@@ -73,11 +73,18 @@ export async function apply(ctx) {
   } catch (error) {
     warn('[dsh-better-workspace] workspace preset store unavailable: ' + (error && error.message || String(error)))
   }
+  // One-shot upgrade path: the old per-workspace default lived only in the
+  // resident blank Session. Recover it into explicit overrides BEFORE the
+  // first create can read the store; create itself awaits this readiness.
+  const legacyReady = presetStore === null
+    ? Promise.resolve()
+    : importLegacyWorkspacePresets(ctx, presetStore, { warn, log })
   const inheritance = presetStore === null
     ? false
     : installWorkspacePresetInheritance(ctx, {
       warn,
       getOverrides: () => presetStore.map(),
+      whenReady: () => legacyReady,
     })
   const presetApi = presetStore === null
     ? false

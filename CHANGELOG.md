@@ -3,6 +3,20 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.45.0 — 2026-11-30
+
+**类型**:feat / fix([PR #32](https://github.com/KannaKuron/dsh-better-workspace/pull/32):工作区默认预设沿磁盘层级继承)
+
+- **默认预设可继承**:工作区默认 agent 预设新增磁盘父级链继承——外层工作区设一次,内层工作区自动跟随;内层可显式覆盖,下拉框选「继承自上层」即清除自己的覆盖。显式覆盖存于插件自有 store($DSH_HOME/storages/better-workspace/presets.json),经认证的 POST 路由 `/api/better-workspace/presets/{list,set}` 读写,不占用宿主 Config;宿主在 `sessionController.create` 注入有效预设,请求显式带了 `agentPreset` 时原样放行。
+- **旧默认不丢(review blocker)**:旧版的「工作区默认预设」只存在于该工作区常驻 blank 会话的 `agentPreset` 里,升级后 store 初始为空会把旧值当成未覆盖。现在首次启动从 `sessionController.list` 的 blank 会话 **`agentPreset` 投影**迁移一次——设置默认预设只追加 `agent-preset/selected` 事件,会话头仍是创建时的预设,因此投影才是存活记录,仅在投影缺失时回退 `sessionPersistence.list` 的会话头;写入 `legacyImportedAt` 标记。已有显式条目绝不覆盖,用户主动清除后不会被迁回;与 `agentPresets.defaultId` 相同的 blank 视为继承、不写条目。工作区注册表为空、服务未就绪或读取失败时只记录日志并**不写 marker**,下次启动重试;首次建会话会等迁移就绪(5s 上限),迁移失败不阻塞建会话。
+- **Windows 路径大小写**:父级链比较对盘符/UNC 路径统一小写后再找最近祖先(host 与 client 同规则),避免 `C:/Repo` 与 `c:/repo/app` 断链;POSIX 路径保持大小写敏感。
+- **客户端**:继承/覆盖 store 通过浏览器同源 `fetch` 读取(worker carrier 有 `transport.fetch` 时优先),不依赖宿主侧 `connection.fetch`;清除覆盖、覆盖失效与回继承都在同一对话框完成。
+- **文档**:README / README_EN 补充继承、store 位置、认证路由与旧默认迁移说明。
+- **真机验证**(dsh 0.2.2-rc.5 隔离 profile):删除 store 后重启,旧「极简」默认自动迁移为显式覆盖,设置对话框显示「极简模式」;在对话框改回「使用全局默认」后重启,store 保持空、`legacyImportedAt` 不变,不迁回;全程 0 pageerror。父/子工作区的继承链由纯函数与集成测试覆盖,未在真机 UI 里再建嵌套工作区。
+- **测试**:`npm test` **126/126**;新增旧默认迁移一次性、候选收集、投影优先于会话头、与全局默认相同视为继承、`whenReady` 建会话门控与 Windows 大小写父链断言。
+
+**链接**:[PR #32](https://github.com/KannaKuron/dsh-better-workspace/pull/32)
+
 ## v0.44.2 — 2026-11-28
 
 **类型**:fix([PR #31](https://github.com/KannaKuron/dsh-better-workspace/pull/31):添加工作区面板不再自行跳回 `~`)

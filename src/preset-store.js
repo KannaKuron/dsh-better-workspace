@@ -11,9 +11,12 @@
  * hierarchy / global default", never "set everything to null".
  *
  * The file format is intentionally boring and forward-compatible:
- *   { version: 1, workspaces: { [workspaceId]: { presetId, updatedAt } } }
+ *   { version: 1, workspaces: { [workspaceId]: { presetId, updatedAt } },
+ *     legacyImportedAt?: string }
  * Unknown keys are ignored on read, and malformed records are dropped instead
- * of failing the whole plugin.
+ * of failing the whole plugin. `legacyImportedAt` is the one-shot marker for
+ * the pre-v0.45 blank-session migration: once written, a workspace whose
+ * override the user later clears is never re-imported.
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -34,6 +37,14 @@ export function emptyPresetStore() {
   return { version: PRESET_STORE_VERSION, workspaces: {} }
 }
 
+/** Copy the one-shot migration marker onto a rebuilt document. */
+function withLegacyMarker(store, source) {
+  if (typeof source.legacyImportedAt === 'string' && source.legacyImportedAt !== '') {
+    store.legacyImportedAt = source.legacyImportedAt
+  }
+  return store
+}
+
 /** Accept only a usable preset identity. */
 export function normalizePresetId(value) {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
@@ -46,6 +57,9 @@ export function normalizePresetId(value) {
 export function normalizePresetStore(raw) {
   const store = emptyPresetStore()
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return store
+  if (typeof raw.legacyImportedAt === 'string' && raw.legacyImportedAt !== '') {
+    store.legacyImportedAt = raw.legacyImportedAt
+  }
   const records = raw.workspaces
   if (records === null || typeof records !== 'object' || Array.isArray(records)) return store
   for (const [workspaceId, record] of Object.entries(records)) {
@@ -130,13 +144,13 @@ export async function openPresetStore(options = {}) {
       const id = typeof workspaceId === 'string' ? workspaceId.trim() : ''
       const preset = normalizePresetId(presetId)
       if (id === '' || preset === undefined) throw new Error('workspaceId and presetId are required')
-      return await mutate((current) => ({
+      return await mutate((current) => withLegacyMarker({
         version: PRESET_STORE_VERSION,
         workspaces: {
           ...current.workspaces,
           [id]: { presetId: preset, updatedAt: new Date().toISOString() },
         },
-      }))
+      }, current))
     },
     /** Remove one explicit override, restoring inheritance. */
     async clearOverride(workspaceId) {
@@ -146,7 +160,44 @@ export async function openPresetStore(options = {}) {
         if (current.workspaces[id] === undefined) return current
         const workspaces = { ...current.workspaces }
         delete workspaces[id]
-        return { version: PRESET_STORE_VERSION, workspaces }
+        return withLegacyMarker({ version: PRESET_STORE_VERSION, workspaces }, current)
+      })
+    },
+    /** True until the pre-v0.45 blank-session migration has run once. */
+    needsLegacyImport() {
+      return typeof data.legacyImportedAt !== 'string' || data.legacyImportedAt === ''
+    },
+    /**
+     * One-shot import of the pre-v0.45 workspace defaults.
+     *
+     * The old default lived only in the workspace's standing blank Session, so
+     * an empty new store would otherwise make every workspace look inherited
+     * and silently replace the user's choice. `candidates` is the sparse map
+     * recovered from those blanks. Existing explicit entries always win; the
+     * marker is written even when nothing was recovered, so a later clear is
+     * never undone by a second import.
+     */
+    async importLegacy(candidates) {
+      const source = candidates !== null && typeof candidates === 'object' && !Array.isArray(candidates)
+        ? candidates
+        : {}
+      return await mutate((current) => {
+        // The marker is authoritative even if a caller forgets to check
+        // needsLegacyImport(): once imported, a user's later clear stands.
+        if (typeof current.legacyImportedAt === 'string' && current.legacyImportedAt !== '') return current
+        const workspaces = { ...current.workspaces }
+        const now = new Date().toISOString()
+        for (const [workspaceId, value] of Object.entries(source)) {
+          const id = typeof workspaceId === 'string' ? workspaceId.trim() : ''
+          const presetId = normalizePresetId(value)
+          if (id === '' || presetId === undefined || workspaces[id] !== undefined) continue
+          workspaces[id] = { presetId, updatedAt: now }
+        }
+        return withLegacyMarker({
+          version: PRESET_STORE_VERSION,
+          workspaces,
+          legacyImportedAt: now,
+        }, current)
       })
     },
     /** The file this handle persists to (diagnostics/tests). */

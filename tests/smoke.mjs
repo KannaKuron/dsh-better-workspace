@@ -1078,9 +1078,45 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   assert.deepEqual(groupedWs.folders.map((f) => f.id), ['wg_web'])
   assert.equal(groupedWs.folders[0].name, 'web')
   assert.equal(groupedWs.folders[0].workspaces[0].workspaceId, 'a')
-  assert.equal(groupedWs.folders[0].workspaces[0].leaf, 'web/前端', 'the group never trims the title')
+  assert.equal(groupedWs.folders[0].workspaces[0].leaf, '前端',
+    'a migrated title under the matching group path shows its leaf')
+  assert.equal(groupedWs.folders[0].workspaces[0].title, 'web/前端',
+    'the host title itself is never rewritten')
   assert.deepEqual(buildTree(items, 'disk', null, null, wsGroups).folders, [], 'disk mode hides groups')
   assert.deepEqual(buildTree(items, 'slash', null, null, wsGroups).folders.map((f) => f.id), ['wg_web'])
+
+  // v0.47.1: the display leaf is compatibility for titles migrated from the
+  // old "/" hierarchy. It applies only while the live parentId chain still
+  // equals the title prefix; the title stays intact and a slash typed after
+  // v0.47.0 (or a group renamed later) keeps the whole string visible.
+  const legacyItems = [{ workspaceId: 'legacy', title: 'web/前端/登录', path: '/tmp/legacy' }]
+  const legacyGroups = {
+    ...wsGroups,
+    workspaceGroups: {
+      ...wsGroups.workspaceGroups,
+      wg_fe: { scopeKey: '', parentId: 'wg_web', name: '前端', order: 0 },
+    },
+    workspaceMembers: { legacy: { scopeKey: '', groupId: 'wg_fe' } },
+  }
+  const legacyTree = buildTree(legacyItems, 'disk-slash', null, null, legacyGroups)
+  assert.equal(legacyTree.folders[0].folders[0].workspaces[0].leaf, '登录',
+    'legacy title under matching groups shows only the leaf')
+  assert.equal(legacyTree.folders[0].folders[0].workspaces[0].title, 'web/前端/登录',
+    'shortening is display-only')
+  const renamedGroups = {
+    ...legacyGroups,
+    workspaceGroups: {
+      ...legacyGroups.workspaceGroups,
+      wg_fe: { ...legacyGroups.workspaceGroups.wg_fe, name: '改名' },
+    },
+  }
+  assert.equal(buildTree(legacyItems, 'disk-slash', null, null, renamedGroups)
+    .folders[0].folders[0].workspaces[0].leaf, 'web/前端/登录',
+  'a renamed group no longer claims the old title prefix')
+  const typedItems = [{ workspaceId: 'typed', title: 'custom/name', path: '/tmp/typed' }]
+  const typedGroups = { ...wsGroups, workspaceMembers: { typed: { scopeKey: '', groupId: 'wg_web' } } }
+  assert.equal(buildTree(typedItems, 'disk-slash', null, null, typedGroups).folders[0].workspaces[0].leaf,
+    'custom/name', 'an arbitrary slash is not a legacy title prefix')
 
   const rows = [
     { id: '1', title: 'proj/设计' },

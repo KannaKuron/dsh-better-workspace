@@ -156,6 +156,27 @@ window.__ModuleLoader__.load({
       for (const seg of splitPlainSegs(plain)) out.push(seg)
       return out
     }
+    /**
+     * v0.47.1: label compatibility for titles migrated from the old "/" tree.
+     * The migration turns a title prefix into explicit groups but deliberately
+     * leaves `workspace.title` untouched, so a member used to show the whole
+     * legacy path ("工作/平行帮/Web") inside its own group path
+     * (工作 > 平行帮). Display the LAST segment ONLY when the live group path
+     * still equals that title prefix; the title itself, the row's placement
+     * and every group record stay unchanged. A title that no longer matches
+     * (renamed group, moved row, or a "/" the user typed after v0.47.0)
+     * renders whole, exactly as v0.47.0 does.
+     */
+    const legacyGroupLeafOf = (title, groupNames) => {
+      const raw = String(title || '')
+      if (raw === '' || !Array.isArray(groupNames) || groupNames.length === 0) return raw
+      const segs = splitTitleSegs(raw)
+      if (segs.length !== groupNames.length + 1) return raw
+      for (let i = 0; i < groupNames.length; i += 1) {
+        if (segs[i] !== groupNames[i]) return raw
+      }
+      return segs[segs.length - 1] || raw
+    }
     const normPath = (p) => splitTitleSegs(p).join('/')
 
     // One-shot import of the pre-v0.47 title hierarchy. The old tree was a
@@ -930,6 +951,7 @@ window.__ModuleLoader__.load({
           nodes.set(group.id, {
             path: group.id,
             id: group.id,
+            parentId: group.parentId || null,
             name: group.name,
             folders: [],
             workspaces: [],
@@ -969,6 +991,19 @@ window.__ModuleLoader__.load({
           const groupId = workspaceGroupIdOf(groups, workspace.workspaceId, scopeKey)
           const node = groupId ? nodes.get(groupId) : null
           if (node) {
+            // Walk the live group path (parentId chain, never a joined name
+            // lookup) so a legacy title shows only its leaf while it still
+            // describes exactly these groups.
+            const groupNames = []
+            let cursor = node
+            let guard = 0
+            while (cursor && guard < 64) {
+              groupNames.unshift(String(cursor.name || ''))
+              cursor = cursor.parentId ? nodes.get(cursor.parentId) : null
+              guard += 1
+            }
+            const leaf = legacyGroupLeafOf(entry.title, groupNames)
+            if (leaf !== entry.title) entry.leaf = leaf
             entry.folderPath = groupId
             entry.groupId = groupId
             node.workspaces.push(entry)

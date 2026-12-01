@@ -1,7 +1,7 @@
 {
   "name": "dsh-better-workspace",
-  "version": "0.45.0",
-  "description": "侧边栏工作区树:按官方磁盘目录嵌套(官方 workspace-tree 语义),可选按名称中的 / 分组(默认关闭,设置里开启);新会话页的工作区选择器同树(同一份视图选项即时同步);添加工作区走官方目录流。Workspace tree for the DSH sidebar: disk-path nesting (official workspace-tree semantics), with optional \"/\"-name grouping (off by default), and the same tree in the New Session workspace picker; add-workspace rides the official directory flow.",
+  "version": "0.47.0",
+  "description": "侧边栏工作区树:按官方磁盘目录嵌套(官方 workspace-tree 语义),并用宿主持久化的显式分组组织工作区与会话(新建、拖拽、移动维护;名称中的 / 只是普通文字);新会话页的工作区选择器同树(同一份视图选项即时同步);添加工作区走官方目录流。Workspace tree for the DSH sidebar: official disk-path nesting plus explicit, host-persisted groups for workspaces and sessions (created by new/move/drag; a \"/\" in a name is plain text), and the same tree in the New Session workspace picker; add-workspace rides the official directory flow.",
   "type": "module",
   "repository": {
     "type": "git",
@@ -45,6 +45,8 @@
     "src/title-source.js",
     "src/preset-store.js",
     "src/workspace-presets.js",
+    "src/group-store.js",
+    "src/group-api.js",
     "cordis.patch.yml",
     "dsh.plugin.json",
     "README.md",

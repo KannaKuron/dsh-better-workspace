@@ -168,7 +168,10 @@ test('hero picker: the sidebar tree shadows the shipped flat picker (v0.22.0)', 
   // The tree reads the SAME view-store selectors the sidebar reads, so a view
   // option changed on either surface moves both.
   assert.match(text, /workspaceGroupModeOf\(state && state\.workspaceGroupMode, state && state\.workspaceTitleSlash\)/)
-  assert.match(text, /materializeChain\(compressTree\(f\)\)/)
+  // v0.47.0: explicit groups keep one row each; the picker must not merge
+  // a parent away (that hid its rename/delete/move entry points).
+  assert.doesNotMatch(hero, /compressTree|materializeChain/)
+  assert.match(hero, /buildTree\(items, groupMode, wsFolders, pickerFolderOrder, groups\)/)
   // Rows are the primitives' keyboard currency, and a host without that Menu
   // keeps the shipped picker instead of being left with no popover.
   assert.match(text, /role: 'menuitem'/)
@@ -264,43 +267,54 @@ test('splitTitleSegs: paired quotes verbatim, lone quotes are plain text', () =>
   assert.deepEqual(splitTitleSegs('web/“读一下 /Users/mars/a.md”'), ['web', '“读一下 /Users/mars/a.md”'])
 })
 
-test('v0.39.2: host title provenance, not title text, decides grouping (issue #19)', () => {
+test('v0.47.0: provenance only gates the one-shot migration (issue #19)', () => {
   const text = clientText()
   assert.match(text, /const TITLE_SOURCE_KEY = 'betterWorkspace\/titleSource'/)
   assert.match(text, /const titleSourceOf = \(summary\) => \{/)
-  assert.match(text, /const groupsAllowedFor = \(summary\) => \{/)
-  assert.match(text, /source === undefined \|\| source === 'user'/)
-  // Both row families (ungrouped and inside a workspace) carry the decision.
-  assert.equal((text.match(/allowGroups: groupsAllowedFor\(summary\)/g) || []).length, 2,
-    'ungrouped and workspace session rows both carry provenance')
-  assert.match(text, /splitTitleSegs\(row\.title, row\.allowGroups !== false\)/)
-  assert.match(text, /if \(session\.allowGroups === false\) continue/,
-    'opaque titles are not offered as group suggestions')
+  // v0.47.0: membership is explicit, so an automatic title must never hide a
+  // grouping action. Provenance survives only as the migration filter.
+  assert.doesNotMatch(text, /groupsAllowedFor/, 'the live provenance gate is gone')
+  assert.match(text, /if \(titleSourceOf\(summary\) !== 'user'\) continue/,
+    'only a host-recorded user title may be migrated')
+  // Titles are labels now: the session tree never splits one into groups.
+  const treeStart = text.indexOf('function buildSessionTree(')
+  const treeEnd = text.indexOf('function reorderIds', treeStart)
+  assert.ok(treeStart !== -1 && treeEnd > treeStart)
+  assert.doesNotMatch(text.slice(treeStart, treeEnd), /splitTitleSegs|sessionGroupParentPath|sessionGroupLeafName/,
+    'the live tree no longer parses title text')
+  // A title is only parsed once, by the one-shot migration planner.
+  const planAt = text.indexOf('const legacyGroupPlan = (')
+  assert.ok(planAt !== -1, 'the migration planner exists')
+  assert.ok(text.indexOf('splitTitleSegs(member.title', planAt) !== -1
+    || text.indexOf('splitTitleSegs(row.title', planAt) !== -1,
+  'the migration planner is the only title parser')
+  // Regression: the disk-parent map carries a key for EVERY workspace (its
+  // value is undefined at the root), so a `has()` test found zero roots and
+  // migrated only declared groups, silently dropping every title prefix.
+  assert.match(text, /const roots = storedItems\.filter\(\(workspace\) => diskParentMap\.get\(workspace\.workspaceId\) === undefined\)/,
+    'root workspaces are the ones whose disk parent VALUE is undefined')
+  assert.doesNotMatch(text, /!diskParentMap\.has\(/, 'the map is keyed for every workspace, so has() never means root')
   // The old text heuristic wrote a synthetic “…” title and pinned the host
-  // name for 20 seconds. It is gone: a user rename now reaches the host, whose
-  // session/title source becomes 'user' and permits grouping on the next list.
+  // name for 20 seconds. It is gone: a user rename reaches the host, whose
+  // session/title source becomes 'user' (and becomes migratable on the next
+  // list tick).
   assert.doesNotMatch(text, /blankSeenRef|humanTouchedRef|TITLE_STABLE_MS|stableTick|quote-on-land/)
   assert.doesNotMatch(text, /renameSession\([^)]*[“”]/)
   assert.match(text, /const renameByUser = \(sessionId, title\) => \{/)
-  // v0.44.0 (issue #29) added three: commitSgroupPlace re-titles a MOVED
-  // group's members one by one, and both batch paths (the move dialog's
-  // 'batch' target and a dragged multi-selection landing on a group row) do
-  // the same for a multi-selected set. Every call site is a user-initiated
-  // rename (never an auto-title write).
-  assert.equal((text.match(/renameByUser\(/g) || []).length, 11, 'exactly 11 user call sites')
+  assert.equal((text.match(/renameByUser\(/g) || []).length, 1, 'only the official rename dialog still renames')
 
-  // Run the two pure readers for real.
+  // The pure reader still reports the host's provenance verbatim.
   const start = text.indexOf('const TITLE_SOURCE_KEY')
   const end = text.indexOf('const splitPlainSegs')
   assert.ok(start !== -1 && end > start, 'provenance helpers stay self-contained')
-  const { groupsAllowedFor } = new Function(text.slice(start, end) + '\nreturn { groupsAllowedFor }')()
+  const { titleSourceOf } = new Function(text.slice(start, end) + '\nreturn { titleSourceOf }')()
   const row = (source) => ({ projectionValues: { 'betterWorkspace/titleSource': source } })
-  assert.equal(groupsAllowedFor(row('user')), true, 'a user rename may group')
-  assert.equal(groupsAllowedFor(row('fallback')), false, 'a fallback auto-title never groups')
-  assert.equal(groupsAllowedFor(row('provider')), false, 'a provider auto-title never groups')
-  assert.equal(groupsAllowedFor(row(null)), false, 'an explicit null never groups')
-  assert.equal(groupsAllowedFor({}), true, 'a missing projection keeps the legacy text fallback')
-  assert.equal(groupsAllowedFor({ projectionValues: null }), true)
+  assert.equal(titleSourceOf(row('user')), 'user')
+  assert.equal(titleSourceOf(row('fallback')), 'fallback')
+  assert.equal(titleSourceOf(row('provider')), 'provider')
+  assert.equal(titleSourceOf(row(null)), null)
+  assert.equal(titleSourceOf({}), undefined, 'a missing projection reads as undefined')
+  assert.equal(titleSourceOf({ projectionValues: null }), undefined)
 })
 
 test('v0.39.2: title provenance projection folds session/title source.kind', async () => {
@@ -513,15 +527,14 @@ test('title cache: persisted key, batch learning, debounced save, bounded evicti
   assert.match(text, /if \(!summary \|\| summary\.blank\) continue/)
   assert.match(text, /typeof title !== 'string' \|\| title === ''\) continue/)
   assert.match(text, /titleCacheRef\.rememberAllTitles\(list\)/)
-  // Rows render through the remembered fallback.
-  // Rows render through the grafting wrapper (v0.30.2): display wins while
-  // the wire title stays group-less; the fallback stays sessionTitleOf.
-  assert.match(text, /const rowTitleOf = \(id, summary, graftedOn\) => \{/)
-  assert.match(text, /return sessionTitleOf\(summary, t, rememberedTitleOf\(id\)\)/)
-  assert.match(text, /title: rowTitleOf\(id, summary, prefsMap\.graftTitlePrefix !== false\)/)
-  assert.match(text, /leaf: rowTitleOf\(id, summary, prefsMap\.graftTitlePrefix !== false\)/)
-  assert.match(text, /rowTitleOf\(dialog\.sessionId, summary, prefsMap\.graftTitlePrefix !== false\)/)
-  // Manual renames forget the grafted display AND update the cached baseline
+  // Rows render through the remembered fallback (v0.47.0: titles are plain
+  // labels — no grafting wrapper, no title-derived grouping).
+  assert.match(text, /const rowTitleOf = \(id, summary\) => sessionTitleOf\(summary, t, rememberedTitleOf\(id\)\)/)
+  assert.match(text, /title: rowTitleOf\(id, summary\)/)
+  assert.match(text, /leaf: rowTitleOf\(id, summary\)/)
+  assert.match(text, /rowTitleOf\(dialog\.sessionId, summary\)/)
+  assert.doesNotMatch(text, /graftedOn|graftTitleDisplay|rememberedDisplayOf/)
+  // Manual renames forget the cached display AND update the cached baseline
   // with the typed title (issue #25).
   assert.match(text, /forgetDisplay\(String\(sessionId\), title\)/)
   assert.match(text, /forgetDisplay: \(id, title\) => \{/)
@@ -535,11 +548,10 @@ test('title cache: persisted key, batch learning, debounced save, bounded evicti
     getItem: (k) => (saved.has(k) ? saved.get(k) : null),
     setItem: (k, v) => { saved.set(k, String(v)) },
   }
-  const scope = new Function('localStorage', 'setTimeout', 'clearTimeout', 'titleSourceOf',
+  const scope = new Function('localStorage', 'setTimeout', 'clearTimeout',
     text.slice(start, end)
-    + '\nreturn { titleCache, loadTitleCache, rememberAllTitles, graftTitleDisplay, TITLE_CACHE_LIMIT, TITLE_CACHE_KEEP }')
-  const api = scope(fakeLocalStorage, setTimeout, clearTimeout,
-    (summary) => summary && summary.projectionValues ? summary.projectionValues['betterWorkspace/titleSource'] : undefined)
+    + '\nreturn { titleCache, loadTitleCache, rememberAllTitles, TITLE_CACHE_LIMIT, TITLE_CACHE_KEEP }')
+  const api = scope(fakeLocalStorage, setTimeout, clearTimeout)
   // Hydration: existing persisted state replaces the empty seed.
   saved.set('dsh.betterWorkspace.titles.v1', JSON.stringify({ byId: { old: { title: 'a/b', at: 1 } } }))
   api.loadTitleCache()
@@ -564,41 +576,20 @@ test('title cache: persisted key, batch learning, debounced save, bounded evicti
   assert.ok(saved.has('dsh.betterWorkspace.titles.v1'), 'debounced save persisted')
   const persisted = JSON.parse(saved.get('dsh.betterWorkspace.titles.v1'))
   assert.ok(persisted && typeof persisted.byId === 'object')
-  // v0.30.2 grafting: a fresh group-less title after a grouped one learns a
-  // display entry; a grouped title stands verbatim and clears any display.
-  assert.equal(typeof api.graftTitleDisplay, 'function')
-  assert.equal(api.graftTitleDisplay('A/old', 'fresh'), 'A/fresh')
-  assert.equal(api.graftTitleDisplay('A/B/old', 'fresh'), 'A/B/fresh')
-  assert.equal(api.graftTitleDisplay('plain', 'fresh'), undefined, 'no prefix: nothing to keep')
-  assert.equal(api.graftTitleDisplay(undefined, 'fresh'), undefined)
-  assert.equal(api.graftTitleDisplay('A/old', ''), undefined, 'blank next never grafts')
-  assert.equal(api.graftTitleDisplay('A/old', 'X/new'), undefined, 'a grouped next stands verbatim')
-  assert.equal(api.graftTitleDisplay('A/', 'fresh'), undefined, 'empty leaf: no prefix to keep')
-  const list2 = { byId: { g1: { title: 'A/one' }, g2: { title: 'X/two' } } }
-  api.rememberAllTitles(list2)
-  assert.equal(api.titleCache.byId.g1.display, undefined, 'first learn has no previous display')
-  const list3 = { byId: { g1: { title: 'leafonly' } } }
-  api.rememberAllTitles(list3)
-  assert.equal(api.titleCache.byId.g1.title, 'leafonly')
-  assert.equal(api.titleCache.byId.g1.display, 'A/leafonly', 'grafted display learned')
-  const list4 = { byId: { g1: { title: 'Other/renamed' } } }
-  api.rememberAllTitles(list4)
-  assert.equal(api.titleCache.byId.g1.title, 'Other/renamed')
-  assert.equal(api.titleCache.byId.g1.display, undefined, 'grouped rename clears the display')
-  // issue #25: a user rename is authoritative. It never grafts, and a stale
-  // display left by a previous automatic rename is dropped on the next snapshot.
-  const userSource = { projectionValues: { 'betterWorkspace/titleSource': 'user' } }
-  api.titleCache.byId.g1 = { title: '技术/旧会话', at: 1 }
-  api.rememberAllTitles({ byId: { g1: { ...userSource, title: 'Ghostty 使用' } } })
-  assert.equal(api.titleCache.byId.g1.title, 'Ghostty 使用')
-  assert.equal(api.titleCache.byId.g1.display, undefined, 'a user rename never grafts the old prefix')
-  api.titleCache.byId.g1.display = '技术/Ghostty 使用'
-  api.rememberAllTitles({ byId: { g1: { ...userSource, title: 'Ghostty 使用' } } })
-  assert.equal(api.titleCache.byId.g1.display, undefined, 'a poisoned display self-heals for a user title')
-  // Provider titles keep the automatic graft feature.
-  api.titleCache.byId.g1 = { title: 'A/old', at: 1 }
-  api.rememberAllTitles({ byId: { g1: { title: 'leaf', projectionValues: { 'betterWorkspace/titleSource': 'provider' } } } })
-  assert.equal(api.titleCache.byId.g1.display, 'A/leaf', 'provider auto-renames still keep the group prefix')
+  // v0.47.0: titles are plain labels. A display field written by the old
+  // grafting experiment is dropped on the next snapshot, and nothing ever
+  // writes one again; "/" in a title carries no special meaning.
+  api.titleCache.byId.g1 = { title: 'A/one', at: 1, display: 'A/one' }
+  assert.equal(api.rememberAllTitles({ byId: { g1: { title: 'A/one' } } }), true,
+    'a legacy record carrying a display is rewritten')
+  assert.equal(api.titleCache.byId.g1.title, 'A/one')
+  assert.equal(api.titleCache.byId.g1.display, undefined, 'the legacy display is dropped')
+  api.titleCache.byId.g2 = { title: 'A/one', at: 1 }
+  assert.equal(api.rememberAllTitles({ byId: { g2: { title: 'A/two' } } }), true)
+  assert.equal(api.titleCache.byId.g2.title, 'A/two', 'a slash title is stored verbatim')
+  assert.equal(api.titleCache.byId.g2.display, undefined, 'no display is ever grafted')
+  assert.equal(api.rememberAllTitles({ byId: { g2: { title: 'A/two' } } }), false,
+    'a clean record with the same title is a no-op')
 })
 
 /**
@@ -678,7 +669,7 @@ test('appearance: stroke ships OFF (v0.31.0, legacy ON preserved), gray color de
   // Fresh installs never hydrate: createViewStore's init bakes the shipped
   // default (stroke OFF) into prefs.appearance, and the baked literal must
   // stay in lockstep with DEFAULT_APPEARANCE.
-  const initPrefs = /prefs: \{ compactChains: true, sessionLimit: 0, sessionAgeDays: 0, appearance: \{([^}]*)\}/.exec(text)
+  const initPrefs = /prefs: \{ sessionLimit: 0, sessionAgeDays: 0, appearance: \{([^}]*)\}/.exec(text)
   assert.ok(initPrefs, 'init must bake an appearance record for fresh installs')
   const baked = {}
   for (const pair of initPrefs[1].matchAll(/(\w+): ('[^']*'|[^,}]+)/g)) baked[pair[1]] = String(pair[2]).replace(/^'|'$/g, '')
@@ -876,7 +867,7 @@ test('session reorder: host action preferred, browser-local order as the fallbac
   // where the host no longer injects one.
   assert.match(text, /typeof insertSessionBefore === 'function' \? \[\] : sessionOrderOf\(workspace\.workspaceId\)/,
     'the host order must win wherever the action exists')
-  assert.match(text, /actions\.setSessionOrder\(workspaceId, reorderIds\(flat\.map/,
+  assert.match(text, /actions\.setSessionOrder\(workspaceId, reorderIds\(sessionsOf\(workspace\)\.map/,
     'the fallback commits the move into the local order')
   assert.match(text, /const sessionOrderMap = useStore \? \(useStore\(s => s\.sessionOrder\) \|\| \{\}\) : \{\}/,
     'the browser subscribes to the local order')
@@ -894,13 +885,13 @@ test('session reorder: host action preferred, browser-local order as the fallbac
 })
 
 /**
- * The two-layer tree (v0.12.0). Disk nesting follows the official
+ * The two-layer tree (v0.47.0). Disk nesting follows the official
  * owningParentFolder semantics — a workspace row nests under its nearest
  * registered ancestor directory, no virtual nodes for unregistered paths —
- * while name groups ("/" in titles) live INSIDE each level. This drives
- * buildTree for real across both layers.
+ * while EXPLICIT groups live INSIDE each level. Titles are labels: a "/" in
+ * one neither creates nor nests anything. This drives buildTree for real.
  */
-test('buildTree: disk nesting + name groups inside each level (0.12.0)', () => {
+test('v0.47.0: disk nesting + explicit workspace groups at each level', () => {
   const text = clientText()
   const helpers = new Function(text.slice(
     text.indexOf('const basename ='),
@@ -911,6 +902,9 @@ test('buildTree: disk nesting + name groups inside each level (0.12.0)', () => {
   ) + text.slice(
     text.indexOf('const DISK_SEP ='),
     text.indexOf('const countWorkspaces ='),
+  ) + text.slice(
+    text.indexOf('const groupOrderCompare ='),
+    text.indexOf('// rc.1: the shared context menu'),
   ) + '\nreturn { buildTree, diskParentMapOf, normDiskPath }')()
   const { buildTree, diskParentMapOf, normDiskPath } = helpers
 
@@ -936,29 +930,69 @@ test('buildTree: disk nesting + name groups inside each level (0.12.0)', () => {
   assert.equal(parents.get('d'), 'b')
   assert.equal(parents.get('top'), undefined)
 
-  const tree = buildTree(items)
-  // Root level: one name group (web) holding a and c; the standalone row.
+  // Explicit groups at two disk levels. Titles keep their '/' verbatim and
+  // never decide where a row goes (v0.47.0).
+  const groups = {
+    version: 1,
+    revision: 3,
+    sessionGroups: {},
+    sessionMembers: {},
+    workspaceGroups: {
+      wg_web: { scopeKey: '', parentId: null, name: 'web', order: 0 },
+      wg_fe: { scopeKey: '', parentId: 'wg_web', name: '前端', order: 0 },
+      wg_other_level: { scopeKey: 'a', parentId: null, name: 'ignored-elsewhere', order: 0 },
+      wg_deep: { scopeKey: 'a//b', parentId: null, name: 'deep', order: 0 },
+    },
+    workspaceMembers: {
+      a: { scopeKey: '', groupId: 'wg_fe' },
+      c: { scopeKey: '', groupId: 'wg_web' },
+      d: { scopeKey: 'a//b', groupId: 'wg_deep' },
+    },
+    migration: {},
+  }
+  const tree = buildTree(items, 'disk-slash', null, null, groups)
+  // Root level: the explicit group web (with its nested 前端) comes first;
+  // the bare workspace keeps registry order after it.
   assert.deepEqual(tree.folders.map((f) => f.name), ['web'])
-  assert.deepEqual(tree.folders[0].workspaces.map((w) => w.workspaceId), ['a', 'c'])
+  assert.deepEqual(tree.folders.map((f) => f.id), ['wg_web'])
+  assert.deepEqual(tree.folders[0].workspaces.map((w) => w.workspaceId), ['c'])
+  assert.deepEqual(tree.folders[0].folders.map((f) => f.name), ['前端'])
+  assert.deepEqual(tree.folders[0].folders[0].workspaces.map((w) => w.workspaceId), ['a'])
   assert.deepEqual(tree.workspaces.map((w) => w.workspaceId), ['top'])
-  // a's disk children form a nested LEVEL with its own name groups.
-  const a = tree.folders[0].workspaces[0]
+  assert.deepEqual(tree.seq.map((s) => s.kind), ['folder', 'ws'], 'groups render before bare workspaces')
+  const a = tree.folders[0].folders[0].workspaces[0]
+  assert.equal(a.leaf, 'web/前端', 'a title is a label, not a path')
+  assert.equal(a.levelKey, 'wg_fe')
   assert.ok(a.sub, 'a has nested workspaces')
+  // Disk nesting still decides levels: b is a's child and its own sub level
+  // is the scope 'a//b' where the deep group lives.
   assert.deepEqual(a.sub.workspaces.map((w) => w.workspaceId), ['b'])
-  assert.deepEqual(a.sub.folders, [], "b's title has no '/', so a's nested level holds no name groups")
-  // Sub-level folder identity keys carry the owning chain so same-named
-  // groups in different levels never share expansion/styling state.
-  // (checked on b's nested level below, where d's title forms groups)
-  // d (b's disk child) sits inside b's sub level, inside the deep group.
+  assert.deepEqual(a.sub.folders.map((f) => f.name), ['ignored-elsewhere'],
+    'a group belongs to the disk level named by its scopeKey')
   const b = a.sub.workspaces[0]
+  assert.equal(b.levelKey, 'a')
   assert.ok(b.sub)
-  // d's title 'deep/nested/x' forms the chain deep → nested inside b's level.
   assert.deepEqual(b.sub.folders.map((f) => f.name), ['deep'])
-  assert.deepEqual(b.sub.folders[0].folders.map((f) => f.name), ['nested'])
-  assert.deepEqual(b.sub.folders[0].folders[0].workspaces.map((w) => w.workspaceId), ['d'])
-  assert.equal(b.sub.folders[0].idPath, 'a//b//deep')
+  assert.equal(b.sub.folders[0].idPath, 'wg_deep', 'group identity is the id, never a path')
+  assert.deepEqual(b.sub.folders[0].workspaces.map((w) => w.workspaceId), ['d'])
+  assert.equal(b.sub.folders[0].workspaces[0].levelKey, 'wg_deep')
+  assert.equal(b.sub.folders[0].workspaces[0].folderPath, 'wg_deep')
+  // A group declared for another scope never leaks into this level.
+  assert.equal(b.sub.folders.some((f) => f.id === 'wg_other_level'), false,
+    "another level's group never leaks down")
   // c has no nested level: sub is null, the row stays a leaf.
-  assert.equal(tree.folders[0].workspaces[1].sub, null)
+  assert.equal(tree.folders[0].workspaces[0].sub, null)
+
+  // 'disk' hides the explicit group layer and keeps only official nesting.
+  const diskOnly = buildTree(items, 'disk', null, null, groups)
+  assert.deepEqual(diskOnly.folders, [])
+  assert.deepEqual(diskOnly.workspaces.map((w) => w.workspaceId), ['a', 'c', 'top'])
+  assert.equal(diskOnly.workspaces[0].sub.workspaces[0].workspaceId, 'b')
+  // 'slash' drops disk nesting but still renders explicit groups at the root.
+  const slashOnly = buildTree(items, 'slash', null, null, groups)
+  assert.deepEqual(slashOnly.workspaces.map((w) => w.workspaceId), ['b', 'd', 'top'])
+  assert.deepEqual(slashOnly.folders.map((f) => f.name), ['web'])
+  assert.equal(slashOnly.workspaces[0].sub, null, 'no disk levels in slash mode')
 })
 
 /**
@@ -970,10 +1004,9 @@ test('buildTree: disk nesting + name groups inside each level (0.12.0)', () => {
  */
 test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   const text = clientText()
-  // v0.15: the workspace name layer ships OFF (see the opt-in test below);
-  // session grouping keeps its 0.13 default (v0.37.2 protects path titles at
-  // the SPLIT layer instead of turning the feature off — issue #17).
-  assert.match(text, /groupBy: 'workspace-tree', orderBy: 'manual', archivedFilter: 'default', workspaceArchivedFilters: \{\}, workspaceGroupMode: 'disk', sessionTitleSlash: true, workspaceTitleSlash: false, ungroupedOpen: true/)
+  // v0.47.0: the modern shape (disk + explicit groups) is the default and the
+  // session toggle still governs whether explicit session groups render.
+  assert.match(text, /groupBy: 'workspace-tree', orderBy: 'manual', archivedFilter: 'default', workspaceArchivedFilters: \{\}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true/)
   // v0.20.0: the archived filter rides the same store (official mirror).
   assert.match(text, /setArchivedFilter: \(d, value\)/)
   assert.match(text, /useStore\(s => s\.archivedFilter\) \|\| 'default'/)
@@ -981,7 +1014,7 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   assert.match(text, /setWorkspaceGroupMode: \(d, value\)/)
   assert.match(text, /setUngroupedOpen: \(d, value\)/)
   // v0.31.0: init bakes prefs.appearance (stroke ships OFF) for fresh installs.
-  assert.match(text, /prefs: \{ compactChains: true, sessionLimit: 0, sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \} \}/)
+  assert.match(text, /prefs: \{ sessionLimit: 0, sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \} \}/)
   assert.match(text, /useStore\(s => s\.ungroupedOpen\) !== false/)
   for (const action of ['setGroupBy', 'setOrderBy', 'setSessionTitleSlash', 'setWorkspaceTitleSlash']) {
     assert.ok(text.includes(action + ': (d, value)'), 'store action ' + action)
@@ -1001,6 +1034,9 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   ) + text.slice(
     text.indexOf('const DISK_SEP ='),
     text.indexOf('const countWorkspaces ='),
+  ) + text.slice(
+    text.indexOf('const groupOrderCompare ='),
+    text.indexOf('// rc.1: the shared context menu'),
   ) + '\nreturn { buildTree, buildSessionTree }')()
   const { buildTree, buildSessionTree } = helpers
 
@@ -1008,41 +1044,71 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
     { workspaceId: 'a', title: 'web/前端', path: '/home/u/web' },
     { workspaceId: 'b', title: 'api', path: '/home/u/web/api' },
   ]
-  // 'disk' strategy: no name layer — workspaces mount straight at their disk
-  // level; the DISK layer is a filesystem fact and survives.
+  // Titles never create the name layer, so with no persisted groups all
+  // three strategies differ only in DISK nesting.
   const flat = buildTree(items, 'disk')
-  assert.deepEqual(flat.folders, [], 'no name groups')
+  assert.deepEqual(flat.folders, [], 'the title slash creates no group')
   assert.deepEqual(flat.workspaces.map((w) => w.workspaceId), ['a'])
   assert.equal(flat.workspaces[0].leaf, 'web/前端', 'leaf keeps the full title')
   assert.equal(flat.workspaces[0].folderPath, '')
   assert.ok(flat.workspaces[0].sub, 'disk nesting survives')
   assert.equal(flat.workspaces[0].sub.workspaces[0].leaf, 'api')
-  // 'slash' strategy (issue #7): name groups WITHOUT disk nesting — b is no
-  // longer inferred to be a's child from the shared directory.
+  // 'slash' drops disk nesting; without explicit groups the rows flatten.
   const slashOnly = buildTree(items, 'slash')
-  assert.equal(slashOnly.workspaces.map((w) => w.workspaceId).join(','), 'b', 'no disk inference at the root')
-  assert.equal(slashOnly.folders.length, 1, 'the slash of the title groups')
-  assert.equal(slashOnly.folders[0].name, 'web')
-  assert.equal(slashOnly.folders[0].workspaces[0].leaf, '前端')
-  assert.equal(slashOnly.folders[0].workspaces[0].sub, null, 'no disk children exist')
-  // 'disk-slash' strategy: both layers, the historical workspaceSlash-on shape.
+  assert.deepEqual(slashOnly.workspaces.map((w) => w.workspaceId), ['a', 'b'], 'no disk inference')
+  assert.deepEqual(slashOnly.folders, [], 'no title-derived folder')
+  assert.equal(slashOnly.workspaces[0].sub, null, 'no disk children exist')
+  // 'disk-slash' is disk nesting plus the explicit group layer.
   const both = buildTree(items, 'disk-slash')
-  assert.equal(both.folders[0].workspaces[0].leaf, '前端')
-  assert.ok(both.folders[0].workspaces[0].sub, 'disk nesting survives under the name folder')
-  assert.equal(both.folders[0].workspaces[0].sub.workspaces[0].leaf, 'api')
+  assert.deepEqual(both.folders, [], 'still no title-derived folder')
+  assert.ok(both.workspaces[0].sub, 'disk nesting survives')
+
+  // Explicit state is the only source of groups, in every mode that shows the
+  // name layer.
+  const wsGroups = {
+    version: 1,
+    revision: 1,
+    sessionGroups: {},
+    sessionMembers: {},
+    workspaceGroups: { wg_web: { scopeKey: '', parentId: null, name: 'web', order: 0 } },
+    workspaceMembers: { a: { scopeKey: '', groupId: 'wg_web' } },
+    migration: {},
+  }
+  const groupedWs = buildTree(items, 'disk-slash', null, null, wsGroups)
+  assert.deepEqual(groupedWs.folders.map((f) => f.id), ['wg_web'])
+  assert.equal(groupedWs.folders[0].name, 'web')
+  assert.equal(groupedWs.folders[0].workspaces[0].workspaceId, 'a')
+  assert.equal(groupedWs.folders[0].workspaces[0].leaf, 'web/前端', 'the group never trims the title')
+  assert.deepEqual(buildTree(items, 'disk', null, null, wsGroups).folders, [], 'disk mode hides groups')
+  assert.deepEqual(buildTree(items, 'slash', null, null, wsGroups).folders.map((f) => f.id), ['wg_web'])
 
   const rows = [
     { id: '1', title: 'proj/设计' },
     { id: '2', title: 'plain' },
   ]
-  // Session slash toggle OFF: every row at the root, full title as leaf.
+  // The session toggle still decides whether the explicit layer renders.
   const sess = buildSessionTree(rows, false)
   assert.deepEqual(sess.groups, [])
   assert.deepEqual(sess.sessions.map((s) => s.leaf), ['proj/设计', 'plain'])
-  // Default (toggle on) keeps the founding grouping behavior.
-  const grouped = buildSessionTree(rows, true)
+  // Toggle ON with no persisted groups leaves every row at the root: the
+  // title slash no longer groups.
+  const ungrouped = buildSessionTree(rows, true)
+  assert.deepEqual(ungrouped.groups, [])
+  assert.deepEqual(ungrouped.sessions.map((s) => s.id), ['1', '2'])
+  const sessGroups = {
+    version: 1,
+    revision: 1,
+    sessionGroups: { sg_proj: { workspaceId: '', parentId: null, name: 'proj', order: 0 } },
+    sessionMembers: { 1: { workspaceId: '', groupId: 'sg_proj' } },
+    workspaceGroups: {},
+    workspaceMembers: {},
+    migration: {},
+  }
+  const grouped = buildSessionTree(rows, true, null, null, null, sessGroups)
   assert.equal(grouped.groups.length, 1)
   assert.equal(grouped.groups[0].name, 'proj')
+  assert.deepEqual(grouped.groups[0].sessions.map((s) => s.id), ['1'])
+  assert.deepEqual(grouped.sessions.map((s) => s.id), ['2'])
 
   // The menu mirrors the official ViewOptionsMenu and feature-probes Menu;
   // options that cannot affect the current mode render disabled.
@@ -1439,17 +1505,22 @@ test('group move: the header "New group" button doubles as the drop slot', () =>
   assert.match(text, /\.bw-drop-into-strong\{outline:2px solid var\(--dsw-alias-brand-primary/, 'drop highlight')
 })
 
-test('group move: user renames ride renameByUser, host reorder stays optional', () => {
+test('v0.47.0: move-to-group writes membership, never titles', () => {
   const text = clientText()
   const start = text.indexOf('const submitGroupMove = (target, rawGroup) =>')
   const end = text.indexOf('/* ------------------------- drag & drop --------------------------')
   assert.ok(start !== -1 && end > start, 'submitGroupMove sits before the drag section')
   const body = text.slice(start, end)
-  assert.match(body, /renameWorkspace\(target\.id, next\)/, 'workspace move is a plain rename')
-  assert.match(body, /typeof insertWorkspaceBefore === 'function'/, 'host reorder action stays optional')
-  assert.match(body, /renameByUser\(target\.id, next\)/, 'single session move is pinned against the auto-quote effect')
-  assert.match(body, /await renameByUser\(row\.id, next \+ row\.title\.slice\(target\.path\.length\)\)/, 'session-group batch move is pinned too')
-  assert.match(body, /for \(const w of affected\)[\s\S]*renameWorkspace\(w\.workspaceId, next \+ String\(w\.title\)\.slice\(target\.path\.length\)\)/, 'workspace-group batch move rewrites every member')
+  // The dialog input is a group NAME, not a path: it is resolved (or created)
+  // inside the target scope, then assigned. '/' is ordinary text.
+  assert.match(body, /ensureGroupPath\('session', target\.workspaceId, path\)/, 'sessions resolve their group in one workspace')
+  assert.match(body, /ensureGroupPath\('workspace', scope, path\)/, 'workspaces resolve their group in one disk level')
+  assert.match(body, /\{ type: 'assignSession', sessionId, workspaceId: target\.workspaceId, groupId \}/, 'batch move assigns membership')
+  assert.match(body, /\{ type: 'assignSession', sessionId: target\.id, workspaceId, groupId \}/, 'single session move assigns membership')
+  assert.match(body, /\{ type: 'assignWorkspace', workspaceId: target\.id, groupId \}/, 'workspace move assigns membership')
+  assert.match(body, /\{ type: 'moveGroup', groupId, parentId: dest \}/, 'a group move re-parents the record')
+  assert.doesNotMatch(body, /renameWorkspace|renameByUser|splitTitleSegs|retitleGroupMember/,
+    'moving never rewrites a title')
 })
 
 /**
@@ -1507,7 +1578,7 @@ test('current session: mainView retention decides', () => {
  */
 test('workspace "/" grouping: opt-in default, pre-0.13 snapshots stay on', () => {
   const text = clientText()
-  assert.match(text, /workspaceGroupMode: 'disk', sessionTitleSlash: true, workspaceTitleSlash: false, ungroupedOpen: true/, 'init ships the disk-only workspace default plus the declared-group bags')
+  assert.match(text, /workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true/, 'init shows disk nesting plus explicit groups')
   assert.match(text, /const workspaceSlashOf = \(value\) => value === undefined \? true : value === true/, 'tri-state read')
   const start = text.indexOf('const workspaceSlashOf = (value) =>')
   const end = text.indexOf('\n', start)
@@ -1537,19 +1608,22 @@ test('workspace "/" grouping: opt-in default, pre-0.13 snapshots stay on', () =>
 })
 
 /**
- * Disk-only safety: with the workspace name layer OFF the tree renders no name
- * groups, so a workspace drop must be PURE REORDERING. The drag source still
- * derives its leaf from the raw title (it must — a compressed row lies about
- * it), which means a stale folderPath would make every drop read as a
- * cross-group move and silently rewrite the title ("web/前端" -> "前端") with
- * no group visible to explain it. The arming site and the commit site must
- * agree that there is no folder to cross.
+ * v0.47.0: a workspace drag carries the PERSISTED group id, never a path
+ * derived from its title. With explicit groups a drop is a membership change
+ * or a pure registry reorder, so no title is ever rewritten to make a row
+ * "belong" somewhere.
  */
-test('workspace drag: disk-only mode reorders, never rewrites titles', () => {
+test('v0.47.0: workspace drag source carries the persisted group id', () => {
   const text = clientText()
-  assert.match(text, /const sourceFolder = workspaceSlash && segs\.length > 1 \? segs\.slice\(0, -1\)\.join\('\/'\) : ''/, 'drag source drops the folder while the layer is off')
-  assert.match(text, /const sameFolder = !workspaceSlash \|\| targetFolder === source\.folderPath/, 'commit forces the reorder path')
-  assert.match(text, /hint: workspaceSlash \? t\('ws\.rename\.hint'\) : null/, 'the rename dialog stops advertising "/"')
+  const start = text.indexOf('const workspaceDragEvents = (workspace) => ({')
+  const end = text.indexOf('onDragEnd:', start)
+  assert.ok(start !== -1 && end > start, 'workspaceDragEvents sits before onDragEnd')
+  const body = text.slice(start, end)
+  assert.match(body, /groupId: workspace\.groupId \|\| null/, 'the source records the group id')
+  assert.match(body, /folderPath: workspace\.groupId \|\| ''/, 'folderPath mirrors the id for legacy readers')
+  assert.match(body, /levelKey: workspace\.levelKey \|\| ''/, 'the level key stays for sibling reorders')
+  assert.match(body, /disk: diskParentMap\.get\(workspace\.workspaceId\)/, 'disk ancestry is an official fact')
+  assert.doesNotMatch(body, /splitPlainSegs|sourceFolder|title\s*\.\s*split/, 'no title parsing in the drag source')
 })
 
 /**
@@ -1621,64 +1695,61 @@ test('official "workspace" grouping: flat rows carry a label', () => {
  * "create a group" had nothing to write. The store gained a `folders` bag for
  * the declaration; these tests drive the real reducer and the real tree walk.
  */
-test('declared groups: the store writes and prunes them, descendants included (v0.17.0)', () => {
+test('v0.47.0: group records own create/rename/delete, memberships own placement', () => {
   const text = clientText()
-  const start = text.indexOf('        addFolder: (d, kind, scope, path) => {')
-  const end = text.indexOf('\n      },', start)
-  assert.ok(start !== -1 && end > start, 'the two folder actions sit in the store')
-  // The path helper is a module-scope sibling of the store, so inject it
-  // separately: the slice between it and the actions crosses the store's head.
-  const helperFrom = text.indexOf('    const declaredPathOf = (raw) =>')
-  const helperTo = text.indexOf('\n\n', helperFrom)
-  const helper = text.slice(helperFrom, helperTo)
-  const { addFolder, removeFolder } = new Function(helper + '\nreturn {' + text.slice(start, end).replace(/,\s*$/, '') + '}')()
-  const d = {}
-  addFolder(d, 'workspace', '', 'design')
-  addFolder(d, 'workspace', '', 'design/sub')
-  addFolder(d, 'workspace', 'ws-1', 'inner')
-  addFolder(d, 'session', 'ws-9', '前端')
-  assert.deepEqual(d.folders.ws[''], ['design', 'design/sub'], 'workspace declarations accumulate per scope')
-  assert.deepEqual(d.folders.ws['ws-1'], ['inner'], 'a disk level has its own bag')
-  assert.deepEqual(d.folders.sess['ws-9'], ['前端'], 'session declarations key on the workspace')
-  addFolder(d, 'workspace', '', 'design')
-  assert.deepEqual(d.folders.ws[''], ['design', 'design/sub'], 're-declaring is a no-op')
-  addFolder(d, 'workspace', '', '  ')
-  assert.deepEqual(d.folders.ws[''], ['design', 'design/sub'], 'a blank name never lands')
-  removeFolder(d, 'workspace', '', 'design')
-  assert.equal(d.folders.ws[''], undefined, 'deleting a branch takes its descendants and drops the empty bag')
-  assert.deepEqual(d.folders.ws['ws-1'], ['inner'], 'other scopes are untouched')
+  // The UI no longer writes the old declared-path bags: every action is one
+  // explicit op against the host group store.
+  assert.doesNotMatch(text, /actions\.addFolder|actions\.removeFolder/,
+    'no UI path declares a group through the legacy folder bags')
+  assert.match(text, /\{ type: 'createGroup', kind, workspaceId: scope/, 'session group create')
+  assert.match(text, /\{ type: 'createGroup', kind, scopeKey: scope/, 'workspace group create')
+  assert.match(text, /commitGroupOps\(\[\{ type: 'renameGroup', groupId, name \}\]\)/, 'rename changes only the record name')
+  assert.match(text, /commitGroupOps\(\[\{ type: 'deleteGroup', groupId: dialog\.groupId \}\]\)/, 'folder delete removes the record')
+  assert.match(text, /commitGroupOps\(\[\{ type: 'deleteGroup', groupId: dialog\.target\.id \|\| dialog\.target\.path \}\]\)/, 'session-group delete removes the record')
+  // The store's delete lifts children and members; nothing here deletes a
+  // session or a workspace.
+  assert.match(text, /sessionGroupsOf\(getGroupState\(\), workspace\.workspaceId\)\.length === 0/,
+    'empty session workspaces still short-circuit unless real group records exist')
 })
 
-test('declared groups: they render even with no members to project from (v0.17.0)', () => {
+test('v0.47.0: a member-less group still renders', () => {
   const text = clientText()
-  const start = text.indexOf('    const EMPTY_FOLDERS = Object.freeze({})')
-  const end = text.indexOf('    function buildTree(')
-  assert.ok(start !== -1 && end > start, 'the resolvers sit above buildTree')
-  const { hasDeclared, explicitSegsOf, EMPTY_FOLDERS } =
-    new Function(text.slice(start, end) + '\nreturn { hasDeclared, explicitSegsOf, EMPTY_FOLDERS }')()
-  assert.equal(hasDeclared(EMPTY_FOLDERS, ''), false, 'a pre-0.17 snapshot declares nothing')
-  assert.equal(hasDeclared({ '': [] }, ''), false, 'an empty list is not a declaration')
-  assert.equal(hasDeclared({ '': ['a'] }, ''), true)
-  assert.deepEqual(explicitSegsOf({ '': ['a/b'] }, ''), [['a', 'b']], 'a declared path splits into levels')
-  assert.deepEqual(explicitSegsOf(EMPTY_FOLDERS, ''), [], 'missing keys resolve to nothing')
+  assert.doesNotMatch(text, /hasDeclared|explicitSegsOf/, 'the old title-projection resolvers are gone')
+  // The empty-workspace guard now asks whether any group RECORD exists.
+  assert.match(text, /sessionGroupsOf\(getGroupState\(\), workspace\.workspaceId\)\.length === 0/,
+    'an empty workspace hides groups only when none were declared')
 
-  // The tree walk must ingest them, or an empty group is invisible.
-  assert.match(text, /for \(const segs of explicitSegsOf\(explicitWs, idPrefix\)\) ensure\(segs\)/,
-    'workspace levels declare their empty groups before the members')
-  assert.match(text, /for \(const segs of explicitSegsOf\(explicitSess, groupScope\)\) ensure\(segs\)/,
-    'session trees do the same')
-  // A workspace whose sessions are all gone still shows its declared groups.
-  assert.match(text, /if \(full\.length === 0 && !hasDeclared\(sessFolders, workspace\.workspaceId\)\) return \[\]/,
-    'empty session rows no longer short-circuit a declared group away')
-  // Every caller threads the bag through.
-  // v0.36.11: the sidebar resolves its tree mode through groupBy first
-  // ("workspaces" + a name layer = 'slash'), picker keeps its own variable.
-  assert.match(text, /const treeMode = groupBy === 'workspace' && workspaceGroupMode !== 'disk'\n          \? 'slash'\n          : workspaceGroupMode\n        const built = buildTree\(items, treeMode, wsFolders, folderOrderMap\)/,
-    'the main tree passes the workspace bag and the persisted group order')
-  // v0.44.0 (issue #29) added sessionGroupTreeOf, the single reader the group
-  // drag commits order/nesting from — it is the fifth caller of this shape.
-  assert.equal((text.match(/buildSessionTree\([^\n]*?(?:sessionsOf|visibleSessionsOf)\(workspace\)/g) || []).length, 5,
-    'every session-tree caller passes the session bag and its workspace scope')
+  const helpers = new Function(text.slice(
+    text.indexOf('const basename ='),
+    text.indexOf('const splitPlainSegs ='),
+  ) + text.slice(
+    text.indexOf('const splitPlainSegs ='),
+    text.indexOf('const normPath ='),
+  ) + text.slice(
+    text.indexOf('function buildSessionTree'),
+    text.indexOf('function reorderIds'),
+  ) + text.slice(
+    text.indexOf('const DISK_SEP ='),
+    text.indexOf('const countWorkspaces ='),
+  ) + text.slice(
+    text.indexOf('const groupOrderCompare ='),
+    text.indexOf('// rc.1: the shared context menu'),
+  ) + '\nreturn { buildTree, buildSessionTree }')()
+  const groups = {
+    version: 1,
+    revision: 1,
+    sessionGroups: { sg_empty: { workspaceId: 'w', parentId: null, name: 'empty', order: 0 } },
+    sessionMembers: {},
+    workspaceGroups: { wg_empty: { scopeKey: '', parentId: null, name: 'empty', order: 0 } },
+    workspaceMembers: {},
+    migration: {},
+  }
+  const wsTree = helpers.buildTree([{ workspaceId: 'w', title: 'x', path: '/x' }], 'disk-slash', null, null, groups)
+  assert.deepEqual(wsTree.folders.map((f) => f.id), ['wg_empty'])
+  assert.deepEqual(wsTree.folders[0].workspaces, [])
+  const sessTree = helpers.buildSessionTree([], true, null, 'w', null, groups)
+  assert.deepEqual(sessTree.groups.map((g) => g.id), ['sg_empty'])
+  assert.deepEqual(sessTree.groups[0].sessions, [])
 })
 
 /**
@@ -1687,125 +1758,91 @@ test('declared groups: they render even with no members to project from (v0.17.0
  * from a flat dropdown lost the "under which workspace / which group" reading.
  * The move dialog keeps its own shape; the two are separate entry points now.
  */
-test('new group: icon button, live tooltip, layer switch and a tree picker (v0.17.0)', () => {
+test('v0.47.0: new-group dialog picks a parent id and writes one group record', () => {
   const text = clientText()
   assert.match(text, /function GroupNewDialog\(props\)/, 'the dialog exists')
   assert.match(text, /const newGroupLayers = \(\) => \(workspaceSlash && sessionSlash \? \['session', 'workspace'\]/, 'both layers are offered when both are live')
   assert.match(text, /layer: defaultNewGroupLayer\(\)/, 'the header hands the dialog its default layer')
-  // One live layer means no switch at all — a two-option control with one
-  // option is noise, and the tooltip already names the single layer.
   assert.match(text, /kinds\.length > 1 \? E\('div', \{ className: 'bw-seg'/, 'the switch renders only with two layers')
   assert.match(text, /function GroupNewDialog[\s\S]*?treeOf\(kind\)/, 'the container tree follows the selected layer')
   assert.match(text, /const pick = \(node\) => \{ if \(node\.pickable === false\) return; setPicked\(node\); setError\(''\) \}/, 'clicking a node picks the container (containers refuse)')
-  // The session layer has no "top level": folders.sess is keyed by workspaceId,
-  // so a declaration filed under '' would never be read by any render path. Its
-  // introduction is a plain HINT, not a header row that reads as a node.
-  // The container tree mirrors the sidebar's view mode, and the session layer
-  // walks the SAME tree the sidebar renders (disk nesting included) instead of
-  // the flat registry list — a child workspace must nest under its parent.
   assert.match(text, /const treeView = groupBy === 'workspace-tree'\n          \|\| \(groupBy === 'workspace' && workspaceGroupMode !== 'disk'\)/,
-    'the dialog follows the live view mode (v0.36.11: "workspaces" + name layer included)')
+    'the dialog follows the live view mode')
   assert.match(text, /if \(treeView\) return \{ hint: t\('group\.new\.pickWorkspace'\), nodes: sessNodesOf\(rawTree\) \}/,
     'tree view: session layer walks the tree')
-  // The dialog walks the UNCOMPRESSED tree: a merged single-child chain row
-  // stands for a group AND its only workspace at once, which cannot be one
-  // selectable and one unselectable node.
-  assert.match(text, /const rawTree = React\.useMemo\(\(\) => buildTree\(\n        items,\n        groupBy === 'workspace' && workspaceGroupMode !== 'disk' \? 'slash' : workspaceGroupMode,\n        wsFolders,\n        folderOrderMap,\n      \)/,
-    'an uncompressed tree exists for the dialog (same groupBy-aware mode as the render)')
-  assert.match(text, /const folderLabelOf = \(node\) => String\(node\.name \|\| \(Array\.isArray\(node\.segs\)/,
-    'labels survive a node shape that carries segs but no name')
+  assert.match(text, /const rawTree = React\.useMemo\(\(\) => buildTree\(\n        items,\n        groupBy === 'workspace' && workspaceGroupMode !== 'disk' \? 'slash' : workspaceGroupMode,\n        wsFolders,\n        folderOrderMap,\n        groups,\n      \)/,
+    'the dialog walks the uncompressed tree with the persisted groups')
+  assert.match(text, /const folderLabelOf = \(node\) => String\(node\.name \|\| \(Array\.isArray\(node\.segs\)/, 'labels survive a node shape that carries segs but no name')
   assert.match(text, /const sessNodesOf = \(node\) => \{/, 'the recursive walk exists')
-  assert.match(text, /children: \[\.\.\.inner, \.\.\.subNodes\]/, 'a workspace node carries its session groups AND its disk-nested children')
+  assert.match(text, /for \(const f of node\.folders \|\| \[\]\) out\.push\(\.\.\.sessNodesOf\(f\)\)/,
+    'a workspace filed inside an explicit group is still listed by the session-group picker')
+  assert.match(text, /children: \[\.\.\.sessGroupNodesOf\(w\.workspaceId\), \.\.\.subNodes\]/, 'a workspace node carries its session groups AND its disk-nested children')
   assert.match(text, /const flat = \[\]/, 'one-level modes fall back to a flat list')
-  assert.match(text, /if \(!picked\) \{ setError\(t\('group\.new\.pickFirst'\)\); return \}/,
-    'commit refuses an unpicked container')
-  assert.match(text, /plan\.nodes\.length > 0 \? renderNodes\(plan\.nodes, 0\) : E\('div', \{ className: 'bw-gn-empty' \}/,
-    'an empty workspace list explains itself instead of rendering nothing')
-  assert.match(text, /onConfirm\(kind, picked\.scope, picked\.path === '' \? clean : picked\.path \+ '\/' \+ clean\)/,
-    'the name is appended to the picked container path')
-  assert.match(text, /actions\.addFolder\(kind, scope, path\)/, 'confirm writes the declaration')
-  // The tree carries the exact write targets.
-  // Workspace-GROUP containers list name-group folders ONLY: a workspace title
-  // is "group/leaf", so with members A/B, A/C, D and E/F the only groups are A
-  // and E — B/C/D/F are leaves and must not be offered as containers.
-  assert.match(text, /const wsFolderNodesOf = \(node\) => \(node\.folders \|\| \[\]\)\.map/, 'workspace container walk covers groups only')
-  assert.doesNotMatch(text, /wsGroupNodesOf/, 'the walk must not fall back to listing workspaces as containers')
-  // A dedicated top-level row carries "new group NEXT TO A and E"; the walk
-  // supplies the existing top-level groups beside it.
-  // It sits LAST: "one more, belonging to none of the above".
-  assert.match(text, /nodes: \[\.\.\.groups, \{ id: '@top', scope: '', path: '', label: t\('group\.new\.independent'\), kind: 'new', children: \[\] \}\]/,
+  assert.match(text, /if \(!picked\) \{ setError\(t\('group\.new\.pickFirst'\)\); return \}/, 'commit refuses an unpicked container')
+  assert.match(text, /plan\.nodes\.length > 0 \? renderNodes\(plan\.nodes, 0\) : E\('div', \{ className: 'bw-gn-empty' \}/, 'an empty workspace list explains itself')
+  assert.match(text, /onConfirm\(kind, picked\.scope, picked\.parentId \|\| '', clean\)/, 'the picked node contributes a parent id, not a title path')
+  assert.doesNotMatch(text, /picked\.path \+ '\/' \+ clean/, 'the name is not spliced into a path')
+  assert.match(text, /const groupChildNodes = \(kind, scope, parentId\) => siblingGroupIdsOf\(getGroupState\(\), kind, scope, parentId\)\.map/,
+    'container rows come from the group records')
+  assert.match(text, /parentId: id, label:/, 'picking a group means create INSIDE it, not beside it')
+  assert.match(text, /children: groupChildNodes\(kind, scope, id\)/, 'nesting recurses by parent id')
+  assert.match(text, /const sessGroupNodesOf = \(workspaceId\) => groupChildNodes\('session', workspaceId, null\)/, 'session container walk is per workspace')
+  assert.match(text, /nodes: \[\.\.\.groups, \{ id: '@top', scope: '', parentId: '', label: t\('group\.new\.independent'\), kind: 'new', children: \[\] \}\]/,
     'the dedicated top-level row exists and trails the containers')
-  assert.match(text, /const groups = treeView \? wsFolderNodesOf\(rawTree\) : \[\]/, 'the workspace layer uses the group-only walk')
+  assert.match(text, /const groups = treeView \? wsGroupNodesOf\(\) : \[\]/, 'the workspace layer lists group rows only')
   assert.match(text, /node\.kind === 'new' \? icon\('IconPlusOutline16', 15\)/, 'the top-level row reads as an action, not a folder')
-  assert.match(text, /const sessGroupNodesOf = \(node, workspaceId\)/, 'session container walk')
-  assert.match(text, /scope: workspaceId, path: g\.path/, 'a session group files under its workspace')
-  // Menu hygiene (user report): the plugin's own entries sit AFTER the
-  // separator, and the move entry must carry a glyph the host actually has.
+  assert.match(text, /const id = newGroupId\(kind\)/, 'the client mints the record id')
+  assert.match(text, /\? \{ type: 'createGroup', kind, workspaceId: scope, parentId: parentId \|\| null, name, id \}/, 'session groups file under a workspace')
+  assert.match(text, /: \{ type: 'createGroup', kind, scopeKey: scope, parentId: parentId \|\| null, name, id \}/, 'workspace groups file under a disk scope')
+  assert.doesNotMatch(text, /actions\.addFolder/, 'the old declaration writer is gone')
   assert.match(text, /icon\('IconFolderOpenOutline16', 16\) \}/, 'move-to-group uses a glyph this host ships')
   assert.doesNotMatch(text, /icon\('IconFolderOutline16'/, 'the retired glyph must not come back')
-  assert.match(text, /id: 'delete-folder', label: t\('menu\.deleteGroup'\)/, 'an empty group can be deleted')
-  assert.match(text, /ctx\.payload\.empty \? \[deleteFolderEntry\] : \[\]/, 'delete is offered for empty groups only')
+  assert.match(text, /id: 'delete-folder', label: t\('menu\.deleteGroup'\)/, 'the workspace group delete entry exists')
+  assert.match(text, /deleteFolderEntry,\n          \{ type: 'separator'/, 'any workspace group can be deleted, not only an empty one')
+  assert.match(text, /deleteSgroupEntry,\n          \.\.\.sgroupItems/, 'any session group can be deleted too')
+  assert.doesNotMatch(text, /ctx\.payload\.empty/, 'menu gating no longer pretends only empty groups are deletable')
 })
 
 /**
- * Group-leaving drags (v0.18.0). The visible order of session rows is decided
- * by the name groups, so the old cross-group drop — which only reordered the
- * flat list — left the row exactly where it was and read as "the drag did
- * nothing" (user report: dragging a session out of 测试1 kept it inside).
+ * Group-leaving drags (v0.18.0, reworked in v0.47.0). Removing a session from
+ * a group is a membership write now; the old implementation rewrote the title
+ * prefix and that is exactly how a blank session got a bogus manual title
+ * (issue #33).
  */
-test('session drag out of a group: cross-group drops move the row, the workspace row takes it out (v0.18.0)', () => {
+test('v0.47.0: leaving a group writes membership, never titles (issue #33)', () => {
   const text = clientText()
-  // A drop on a row of another group rewrites the prefix (the move), and only
-  // then applies the order.
-  assert.match(text, /const titleMovedToGroup = \(title, anchorTitle, opts = \{\}\) => \{/)
-  assert.match(text, /const nextTitle = sessionSlash && target \? titleMovedToGroup\(source\.title, target\.title, \{ sourceOpaque: source\.allowGroups === false, anchorOpaque: target\.allowGroups === false \}\) : null/)
-  // A drag is itself an explicit grouping act, but the source's automatic
-  // provenance still decides whether its own "/" was a hierarchy (issue #19).
-  assert.match(text, /allowGroups: session\.allowGroups !== false/)
-  assert.match(text, /drag\.source\.allowGroups === false \|\|/)
-  assert.match(text, /chain\.then\(reorder\)\.catch\(fail\)/)
-  // The workspace row is the root of the session tree: the one drop target
-  // that always exists OUTSIDE every group.
+  assert.doesNotMatch(text, /titleMovedToGroup/, 'the title-prefix mover is gone')
+  // The drag source remembers which group the row lives in.
+  assert.match(text, /groupId: session\.groupId \|\| null/)
+  // A cross-group drop is a membership write; a same-group drop is a reorder.
+  assert.match(text, /const targetGroup = target\.groupId \|\| null/)
+  assert.match(text, /if \(source\.groupId === targetGroup\) \{/)
+  assert.match(text, /const ops = source\.groupId !== targetGroup\n          \? \[\{ type: 'assignSession', sessionId: source\.sessionId, workspaceId, groupId: targetGroup \}\]\n          : \[\]/,
+    'cross-group drops assign a group id')
+  assert.match(text, /insertSessionBefore\(workspaceId, source\.sessionId, anchor\)/, 'the row still lands at the drop anchor')
+  // The workspace row is the root of the session tree: the drop that always
+  // exists OUTSIDE every group.
   assert.match(text, /const commitSessionMoveOut = \(workspaceId\) => \{/)
-  // v0.44.0 (issue #29): the workspace row is also the way OUT for a NESTED
-  // session group, so this probe accepts both kinds.
+  assert.match(text, /commitGroupOps\(\[\{ type: 'assignSession', sessionId: source\.sessionId, workspaceId, groupId: null \}\]\)/,
+    'moving out clears the membership')
+  assert.match(text, /insertSessionBefore\(workspaceId, source\.sessionId\) : undefined/)
   assert.match(text, /const wsRootDropActive = \(workspaceId\) => drag !== null && drag\.over !== null && drag\.over\.kind === 'ws-root' && drag\.over\.target === workspaceId && \(dragMatches\('session'\) \|\| dragMatches\('sgroup'\)\)/)
   assert.match(text, /over: \{ kind: 'ws-root', target: workspace\.workspaceId \}/)
-  assert.match(text, /dropInto: wsRootDropActive\(workspace\.workspaceId\)/)
+  assert.match(text, /dropInto: wsRootDropActive\(workspace\.workspaceId\) \|\| wsGroupIntoActive\(workspace\.workspaceId\)/)
   assert.match(text, /dropInto && 'bw-drop-into'/)
-  // ...and the same move is reachable from the context menu, for users who
-  // would rather not drag at all.
-  assert.match(text, /\{ id: 'move-out', label: t\('menu\.moveOutGroup'\)/)
-  // v0.34.0: every session verb routes through the shared dispatcher;
-  // the context-menu branch just hands off (an unknown id falls through).
-  assert.match(text, /else if \(kind === 'session'\) \{/)
+  assert.match(text, /\{ id: 'move-out', label: t\('menu\.moveOutGroup'\)/, 'the same move is reachable from the context menu')
+  // Every session verb routes through the shared dispatcher.
+  assert.match(text, /const pickSessionAction = \(payload, id\) => \{/)
   assert.match(text, /if \(!pickSessionAction\(payload, id\)\) return/)
-  // Outside every group is still a way out: the tree container itself accepts
-  // the drop (row handlers stopPropagation, so only unclaimed drops reach it)
-  // and marks itself while such a drag is in flight.
-  assert.match(text, /const sessionCouldLeaveGroup = dragMatches\('session'\) && sessionSlash/)
-  // v0.44.0 (issue #29): a NESTED session group leaves its nesting the same
-  // way, so the exit marker is now the union of both.
+  // Outside every group is a way out; a nested session group leaves the same way.
+  assert.match(text, /const sessionCouldLeaveGroup = dragMatches\('session'\) && sessionSlash && drag\.source && !!drag\.source\.groupId/)
+  assert.match(text, /const sgroupCouldLeaveGroup = dragMatches\('sgroup'\) && sessionSlash && drag\.source && groupParent\(drag\.source\.id\) !== null/)
   assert.match(text, /const couldLeaveGroup = sessionCouldLeaveGroup \|\| sgroupCouldLeaveGroup/)
   assert.match(text, /couldLeaveGroup && 'bw-root-drop-out'/)
-
-  // Pure helper: the leaf's own text survives, the group comes from the anchor
-  // row ('' = the root level, i.e. out of every group).
-  const segsSrc = text.slice(text.indexOf('const splitPlainSegs ='), text.indexOf('const normPath ='))
-  const helpersSrc = text.slice(text.indexOf('const groupPrefixOf ='), text.indexOf('const collectGroupPaths ='))
-  assert.ok(segsSrc.length > 0 && helpersSrc.length > 0, 'the title helpers are missing')
-  const { titleMovedToGroup } = new Function(segsSrc + helpersSrc + '\nreturn { titleMovedToGroup }')()
-  assert.equal(titleMovedToGroup('组/A', 'B/x'), 'B/A', 'the anchor row decides the group')
-  assert.equal(titleMovedToGroup('组/A', '裸行'), 'A', 'an anchor at the root pulls the row out')
-  assert.equal(titleMovedToGroup('A', 'B/x'), 'B/A', 'a root row can be moved in')
-  assert.equal(titleMovedToGroup('组/A', ''), 'A', 'an empty anchor keeps the leaf as it is')
-  // An auto-titled source is opaque: its own "/" is prose, so the whole text
-  // is the leaf and gets quotes only when it must become a group member.
-  assert.equal(titleMovedToGroup('目标/显示', 'B/x', { sourceOpaque: true }), 'B/“目标/显示”')
-  assert.equal(titleMovedToGroup('目标/显示', '', { sourceOpaque: true }), '“目标/显示”')
-  assert.equal(titleMovedToGroup('组/A', '裸/行', { anchorOpaque: true }), 'A',
-    'an opaque anchor sits at the root')
+  // The context-menu path writes the same membership clear, not a title.
+  assert.match(text, /type: 'assignSession', sessionId: payload\.id, workspaceId, groupId: null/)
 })
+
 
 test('new-group dialog components stay at module scope (React discipline)', () => {
   const text = clientText()
@@ -2309,33 +2346,28 @@ test('customize dialog honors the Modal height contract (v0.27.1, issue #10)', (
 })
 
 
-test('v0.30.2: rowTitleOf grafts the remembered display while the wire stays group-less', () => {
+test('v0.47.0: rowTitleOf is a plain label lookup, never a grafting wrapper', () => {
   const text = clientText()
   const start = text.indexOf('const remembered = (titleCacheRef')
   const end = text.indexOf('// Learn real titles from every snapshot')
   assert.ok(start !== -1 && end !== -1 && start < end, 'rowTitleOf block not found')
-  const { rowTitleOf } = new Function('sessionTitleOf', 'titleCacheRef', 't', 'titleSourceOf',
+  // The real sessionTitleOf already prefers the wire title and only falls
+  // back to the remembered one; this mock mirrors that contract.
+  const { rowTitleOf } = new Function('sessionTitleOf', 'titleCacheRef', 't',
     text.slice(start, end) + '\nreturn { rowTitleOf }')(
-    (summary, t, remembered) => 'fallback:' + (summary && summary.title),
-    { getSnapshot: () => ({ byId: { s1: { title: 'A/prev', display: 'A/prev' } }, rememberAllTitles() {} }) },
-    (k) => k,
-    (summary) => summary && summary.projectionValues ? summary.projectionValues['betterWorkspace/titleSource'] : undefined)
-  const provider = { title: 'bare', projectionValues: { 'betterWorkspace/titleSource': 'provider' } }
-  const user = { title: 'bare', projectionValues: { 'betterWorkspace/titleSource': 'user' } }
-  assert.equal(rowTitleOf('s1', provider, true), 'A/prev',
-    'group-less provider title + remembered display: the grafted title wins')
-  assert.equal(rowTitleOf('s1', user, true), 'fallback:bare',
-    'a user rename ignores the remembered display (issue #25)')
-  assert.equal(rowTitleOf('s1', { title: 'bare' }, true), 'A/prev',
-    'a missing provenance keeps the legacy shape-based graft')
-  assert.equal(rowTitleOf('s1', { title: 'A/kept' }, true), 'fallback:A/kept',
-    'a grouped wire title always stands (the display is not consulted)')
-  assert.equal(rowTitleOf('s1', { title: 'X/newgroup/leaf' }, true), 'fallback:X/newgroup/leaf',
-    'a deliberately regrouped wire title stands verbatim')
-  assert.equal(rowTitleOf('s1', { title: 'bare' }, false), 'fallback:bare',
-    'grafting off: plain fallback even with a display present')
-  assert.equal(rowTitleOf('s1', undefined, true), 'fallback:undefined',
-    'a blank summary never consults the display')
+    (summary, t, remembered) => (summary && summary.title) || remembered || 'none',
+    { getSnapshot: () => ({ byId: { s1: { title: 'cached/title', display: 'ignored/display' } }, rememberAllTitles() {} }) },
+    (k) => k)
+  assert.equal(rowTitleOf('s1', { title: 'wire title' }), 'wire title',
+    'the wire title always wins')
+  assert.equal(rowTitleOf('s2', {}), 'none', 'no wire title and no cache: the fallback')
+  assert.equal(rowTitleOf('s1', {}), 'cached/title',
+    'a cold-start fallback uses the cached title, never a display field')
+  assert.equal(rowTitleOf('s1', undefined), 'cached/title',
+    'a missing summary falls back to the cache')
+  assert.equal(rowTitleOf('s1', { title: 'web/前端/登录页' }), 'web/前端/登录页',
+    'slashes are ordinary text and stand verbatim')
+  assert.doesNotMatch(text, /graftedOn|graftTitleDisplay|rememberedDisplayOf/)
 })
 
 test('issue #12: the in-row "..." menu is retired, row.action seat renders in a boundary', () => {
@@ -2447,496 +2479,94 @@ test('issue #13: local reads and writes ride the PRIVATE store instance', () => 
 
 /* ------------------------------ v0.36.0 ------------------------------ */
 
-test('v0.36.0: sub-level folder appearance saves by the RENDER key (idPath)', () => {
+test('v0.47.0: workspace and folder drops write ids and registry order, never titles', () => {
   const text = clientText()
-  // keyOf must produce the SAME key the render side reads (renderPlainFolder
-  // reads 'folder:' + idPath; idPath = node.idPath || node.path). Saving by
-  // payload.path alone parked sub-level group styling under a key the render
-  // never reads (issue: name-slash group appearance never applied).
-  assert.match(text, /if \(kind === 'folder'\) return 'folder:' \+ \(payload\.idPath \|\| payload\.path\)/,
-    'the appearance entryKey must fall back through idPath exactly like the render side')
+  // A workspace drag remembers its membership and its level.
+  assert.match(text, /groupId: workspace\.groupId \|\| null/)
+  assert.match(text, /levelKey: workspace\.levelKey \|\| ''/)
+  // Dropped on a row: join that row's group, anchor in the host registry.
+  assert.match(text, /const targetGroup = targetWorkspace\.groupId \|\| null/)
+  assert.match(text, /type: 'assignWorkspace', workspaceId: source\.workspaceId, groupId: targetGroup/)
+  assert.match(text, /insertWorkspaceBefore\(source\.workspaceId, anchor\)/)
+  // Dropped on a group edge: join the group's PARENT, anchor beside the block.
+  assert.match(text, /const targetParent = groupParent\(targetIdPath\)/)
+  assert.match(text, /const members = node \? collectMemberIds\(node\) : \[\]/)
+  assert.match(text, /nextRegistryIdAfter\(members\[members\.length - 1\]\)/)
+  // Dropped INTO a group: the assignment is the whole move.
+  assert.match(text, /const commitWorkspaceMoveInto = \(folderIdPath\) => \{/)
+  assert.match(text, /type: 'assignWorkspace', workspaceId: source\.workspaceId, groupId: folderIdPath/)
+  // Group moves only ever place a group id under a parent id.
+  assert.match(text, /const targetLevel = workspace\.levelKey \|\| ''/)
+  assert.match(text, /const targetParent = levelParentOf\(targetLevel\)/)
+  assert.match(text, /if \(groupScope\(source\.id\) !== targetScope\)/)
+  assert.match(text, /isGroupDescendant\(targetParent, source\.id\)/)
+  assert.match(text, /placeGroup\(source\.id, targetParent, zone === 'after' \? 'after' : 'before', null\)/)
+  assert.match(text, /placeGroup\(source\.id, targetIdPath, 'into', null\)/)
+  assert.match(text, /if \(groupParent\(source\.id\) !== parent\)/)
+  assert.match(text, /placeGroup\(source\.id, parent, zone, targetIdPath\)/)
+  const start = text.indexOf('const commitWorkspaceDrop')
+  const end = text.indexOf('/* ---------------------- session drag & drop')
+  assert.ok(start !== -1 && end > start, 'the commit block exists')
+  assert.doesNotMatch(text.slice(start, end), /renameWorkspace|renameByUser|retitleGroupMember/, 'no commit path rewrites a title')
 })
 
-test('v0.36.0: folder rows drag as whole groups (members retitled under the target prefix)', () => {
+test('v0.47.0: group hover refuses only self, descendants and cross-scope drops', () => {
   const text = clientText()
-  // The row must be draggable and arm the same one-frame drag state the
-  // workspace drag uses (Chromium cancels a drag whose source moves).
-  assert.match(text, /const folderDropEvents = \(idPath, path, node\) => \(\{\n        draggable: !searching,/,
-    'folder rows carry draggable gated on search only')
-  assert.match(text, /setDrag\(\{ kind: 'folder', source: \{ idPath, path, memberIds: collectMemberIds\(node\), levelKey: parentKeyOf\(idPath\) \}, over: null \}\)/,
-    'the drag source records the render idPath, the semantic name path, the member block and its level key')
-  // Batch move = the drag twin of submitFolderRename: every member title is
-  // rewritten under the target prefix.
-  assert.match(text, /const commitFolderMoveInto = \(source, targetIdPath\) => \{/,
-    'the commit helper exists (source passed in, not closed over)')
-  assert.match(text, /const affected = \(items \|\| \[\]\)\.filter\(\(w\) => String\(w\.title \|\| ''\)\.startsWith\(prefix\)\)/,
-    'members are swept by title prefix over all items')
-  assert.match(text, /const newSourcePath = targetPath \+ '\/' \+ sourceLeaf/,
-    'v0.36.10 nest semantics: the group lands UNDER the target as target/leaf')
-  assert.match(text, /await renameWorkspace\(w\.workspaceId, newSourcePath \+ String\(w\.title\)\.slice\(source\.path\.length\)\)/,
-    'each member is retitled target/leaf + its relative title (cannot collide with the target children)')
-  // Dropping a group into itself, its own descendant OR its own ancestor
-  // would loop or duplicate a name segment: refused at hover (no
-  // preventDefault) AND again at commit (belt and braces).
-  const hoverCount = (text.match(/drag\.source\.path\.startsWith\(targetPath \+ '\/'\)/g) || []).length
-  assert.equal(hoverCount, 1, 'the hover refuses self/descendant/ancestor targets exactly once')
-  const commitCount = (text.match(/(?<!drag\.)source\.path\.startsWith\(targetPath \+ '\/'\)/g) || []).length
-  assert.equal(commitCount, 1, 'the commit re-checks self/descendant/ancestor targets exactly once')
-  // The namePath helper is shared by hover refusal and the commit.
-  assert.equal((text.match(/const namePathOf = \(folderIdPath\) => \{/g) || []).length, 1,
-    'namePathOf is defined once')
-  // Folder rows light up for both drop kinds — the INTO band only.
-  assert.match(text, /const wsDropInto = \(path\) => \(dragMatches\('workspace'\) \|\| dragMatches\('folder'\)\) && drag\.over && drag\.over\.kind === 'folder' && drag\.over\.target === path && \(!drag\.over\.zone \|\| drag\.over\.zone === 'into'\)/,
-    'the folder drop highlight accepts both drag kinds on the into band')
-  // The render passes BOTH keys plus the node: idPath for the drag/highlight
-  // state, node.path for the batch rename prefix, node for member collection.
-  assert.match(text, /dragEvents: folderDropEvents\(idPath, node\.path, node\)/,
-    'the render hands the row both keys and the node')
+  assert.match(text, /const folderDropEvents = \(idPath, path, node\) => \(\{/)
+  assert.match(text, /idPath,\n                id: idPath,\n                path: idPath,\n                memberIds: collectMemberIds\(node\),\n                levelKey: groupParent\(idPath\) \|\| '',/,
+    'the drag source is a group id')
+  assert.match(text, /if \(source\.id === idPath\) \{ clearOver\('folder', idPath\); return \}/, 'a group cannot land on itself')
+  assert.match(text, /if \(isGroupDescendant\(idPath, source\.id\)\) \{ clearOver\('folder', idPath\); return \}/, 'nor inside its own subtree')
+  assert.match(text, /if \(isGroupDescendant\(source\.id, idPath\) && zone !== 'into'\) \{ clearOver\('folder', idPath\); return \}/, 'on an ancestor only INTO is meaningful')
+  assert.match(text, /if \(isOwnDescendantScope\(diskScopeOf\(idPath\), drag\.source\.workspaceId\)\) \{ clearOver\('folder', idPath\); return \}/, 'a workspace cannot enter its own disk subtree')
+  assert.match(text, /if \(isOwnDescendantScope\(diskScopeOf\(idPath\), drag\.source\.workspaceId\)\) return/)
+  // Session-group hover: same rule, and the parent decides the level.
+  assert.match(text, /const parentPath = zone === 'into' \? path : groupParent\(path\)/)
+  assert.match(text, /if \(parentPath === source\.id \|\| isGroupDescendant\(parentPath, source\.id\)\) \{/)
+  assert.match(text, /parentPath, anchorId: zone === 'into' \? null : path/)
 })
 
-test('v0.36.1: group rows use a content-band hover (outer reorder + middle into) with a growing slot', () => {
+test('v0.47.0: group order is persisted per level, groups never interleave with workspaces', () => {
   const text = clientText()
-  // v0.36.4 judges the bands against the row's ORIGINAL position: an open
-  // slot pads the row with one logical row (--bw-row-h) via PADDING, so the
-  // row box is twice as tall while the original position is the half the
-  // content did NOT slide into (pad above for a before-slot, remaining
-  // content box for an after-slot). Judging there keeps a still pointer from
-  // flipping the slot when it opens (the "抽搐" report) and still lets the
-  // pointer cross the original midpoint to switch direction; the vacated
-  // half answers null so the caller keeps its current target.
-  assert.match(text, /const originalBoxOf = \(el\) => \{/,
-    'the original-position helper exists')
-  assert.match(text, /if \(padTop > 0\) return \{ top: rect\.top, bottom: rect\.top \+ padTop \}/,
-    'a before-slot judges the pad half (its original position)')
-  assert.match(text, /if \(padBottom > 0\) return \{ top: rect\.top, bottom: rect\.bottom - padBottom \}/,
-    'an after-slot judges the content-box half (its original position)')
-  assert.match(text, /const rowZone = \(event\) => \{/,
-    'a band-split rowZone helper exists')
-  assert.match(text, /if \(y < box\.top \|\| y > box\.bottom\) return null/,
-    'the vacated half answers null instead of a stale band')
-  assert.match(text, /if \(h < 2\) return 'into'/,
-    'a zero-height row answers into')
-  assert.match(text, /const rel = \(y - box\.top\) \/ h\n        if \(rel < 0\.3\) return 'before'\n        if \(rel > 0\.7\) return 'after'\n        return 'into'/,
-    'the original row is split 30/40/30 into before/into/after')
-  assert.match(text, /if \(half === null\) return/,
-    'a workspace row keeps its slot while the pointer rests in the vacated half')
-  assert.match(text, /if \(zone === null\) \{/,
-    'a group row keeps its slot while the pointer rests in the vacated half')
-  // Siblings only for a band reorder: the target must share the parent whose
-  // name list is being permuted, or no list position exists for the source.
-  assert.match(text, /zone !== 'into' && parentKeyOf\(idPath\) !== parentKeyOf\(drag\.source\.idPath\)/,
-    'edge-band reorder is only armed between sibling groups')
-  assert.match(text, /const commitFolderReorder = \(source, targetIdPath, zone, targetNode\) => \{/,
-    'the reorder commit exists (source passed in, not closed over)')
-  assert.match(text, /if \(ownerPrefixOf\(source\.idPath\) !== ownerPrefixOf\(targetIdPath\)\) \{ console\.warn/,
-    'the reorder commit re-checks the same-level gate (refusals warn, never silent)')
-  assert.match(text, /if \(parentKeyOf\(source\.idPath\) !== parentKeyOf\(targetIdPath\)\) \{ console\.warn\('\[bw\] folder reorder refused: cross-parent target'\)/,
-    'the reorder commit re-checks the same-parent gate')
-  assert.match(text, /collectMemberIds\(targetNode\)\.filter\(\(id\) => !sourceSet\.has\(id\)\)/,
-    'the source subtree is filtered out of the target block before anchoring')
-  assert.match(text, /const anchor = zone === 'after'\n          \? targetMembers\[targetMembers\.length - 1\]\n          : targetMembers\[0\]/,
-    'before anchors the surviving block head, after its tail')
-  // Slot visuals: the row keeps its logical height and grows by PADDING
-  // (transitionable; align-items cannot animate), so the total box is two
-  // rows and the original position stays addressable by originalBoxOf. The
-  // gap itself is the feedback: a faint brand wash, no insert line.
-  assert.match(text, /\.bw-slot-above\{padding-top:var\(--bw-row-h,34px\);background:linear-gradient/,
-    'the above slot slides content down and washes the gap')
-  assert.match(text, /\.bw-slot-below\{padding-bottom:var\(--bw-row-h,34px\);background:linear-gradient/,
-    'the below slot slides content up and washes the gap')
-  assert.doesNotMatch(text, /height:calc\(var\(--bw-row-h,34px\)\*2\)/,
-    'the slot never doubles the declared height (padding alone grows the box)')
-  assert.match(text, /transition:height \.15s ease-out,padding \.15s ease-out/,
-    'the row height and content slide are both animated')
-  assert.match(text, /dropSlot === 'before' && 'bw-slot-above'/,
-    'FolderRow opens the slot the moment the band is hit')
-  assert.match(text, /dropHalf === 'before' && 'bw-slot-above'/,
-    'WorkspaceRow opens the slot the same way (the blue line is gone)')
-  assert.match(text, /dropSlot: wsFolderSlotOf\(idPath\)/,
-    'the render derives the slot from the hover zone')
-  assert.doesNotMatch(text, /slotArmed|wsFolderSlotArmed/,
-    'no armed flag survives: the slot is immediate')
-  assert.doesNotMatch(text, /scheduleFolderHoverExpand|folderHoverTimer|folderSlotLock/,
-    'no hover auto-expand and no band lock survive')
-  assert.doesNotMatch(text, /actions\.setExpanded\(targetIdPath, true\)/,
-    'a successful move-into does NOT auto-open the target group')
-  assert.doesNotMatch(text, /draggingWorkspace/,
-    'the tree no longer reshapes itself while a workspace drag runs')
+  // v0.47.0: single-child chains are NOT merged — a parent that disappeared
+  // into "parent/child" could no longer be renamed, moved or deleted.
+  assert.doesNotMatch(text, /compressTree|materializeChain/)
+  assert.match(text, /const reorderGroupsOp = \(kind, scope, parentId, ids\) => \(kind === 'session'/)
+  assert.match(text, /\? \{ type: 'reorderGroups', kind, workspaceId: scope, parentId: parentId \|\| null, ids \}/)
+  assert.match(text, /: \{ type: 'reorderGroups', kind, scopeKey: scope, parentId: parentId \|\| null, ids \}/)
+  assert.match(text, /const ids = siblingGroupIdsOf\(groupState, kind, scope, parentId \|\| null\)/)
+  assert.match(text, /\{ type: 'moveGroup', groupId, parentId: parentId \|\| null \},/)
+  // The rendered level is groups first, then bare workspaces in registry order.
+  assert.match(text, /node\.seq = node\.folders\.map\(\(child\) => \(\{ kind: 'folder', node: child \}\)\)\n            \.concat\(node\.workspaces\.map\(\(entry\) => \(\{ kind: 'ws', entry \}\)\)\)/)
+  assert.doesNotMatch(text, /orderTokensWith|orderTokensWithout|writeLevelOrder/, 'the mixed-token ordering machinery is gone')
 })
 
-test('v0.36.2: edge-band reorder needs no hover intent; refusals warn loudly', () => {
+test('v0.47.0: a container workspace cannot be dropped inside its own disk subtree', () => {
   const text = clientText()
-  // v0.36.4 retired the 200ms intent timer: a resting pointer on a band
-  // opens the slot on the first dragover frame. Waiting made a fast drag
-  // read as "只有一条蓝线" while a slow one read as "抽搐" — the feedback
-  // itself has to be immediate for the drop position to be predictable.
-  assert.doesNotMatch(text, /folderArmTimer|clearFolderArmTimer/,
-    'the 200ms intent timer is retired')
-  assert.doesNotMatch(text, /armed: true/,
-    'nothing arms a band any more')
-  assert.match(text, /const wsFolderSlotOf = \(folderIdPath\) => \(\(dragMatches\('folder'\) \|\| dragMatches\('workspace'\)\) && drag\.over && drag\.over\.kind === 'folder' && drag\.over\.target === folderIdPath && \(drag\.over\.zone === 'before' \|\| drag\.over\.zone === 'after'\)\) \? drag\.over\.zone : null/,
-    'wsFolderSlotOf answers the band immediately for both drag kinds')
-  // Silent returns are gone: every refusal says why in the console.
-  assert.match(text, /console\.warn\('\[bw\] folder reorder refused: cross-level target'\)/,
-    'cross-level reorder refusal warns')
-  assert.match(text, /console\.warn\('\[bw\] folder reorder refused: cross-parent target'\)/,
-    'cross-parent reorder refusal warns')
-  assert.match(text, /console\.warn\('\[bw\] folder reorder refused: empty source block'\)/,
-    'empty source refusal warns')
-  assert.match(text, /console\.warn\('\[bw\] folder reorder refused: target has no members to anchor against'\)/,
-    'anchor-less target refusal warns')
-  assert.match(text, /console\.warn\('\[bw\] folder move refused: target is self, descendant or ancestor of', source\.path\)/,
-    'loop/duplicate move refusal warns')
+  assert.match(text, /const diskScopeOf = \(id\) => \{\n        const scope = groupScope\(id\)\n        return scope && diskParentMap\.has\(scope\) \? scope : null\n      \}/)
+  assert.match(text, /const isOwnDescendantScope = \(diskScope, workspaceId\) => \{/)
+  assert.match(text, /if \(isOwnDescendantScope\(diskScopeOf\(idPath\), drag\.source\.workspaceId\)\) \{ clearOver\('folder', idPath\); return \}/)
+  assert.match(text, /if \(isOwnDescendantScope\(diskScopeOf\(idPath\), drag\.source\.workspaceId\)\) return/)
+  assert.equal((text.match(/isOwnDescendantScope\(/g) || []).length, 4, 'one definition, three drop gates')
 })
 
-test('v0.36.3/0.36.7: an ancestor row only answers the framed INTO on the DIRECT parent', () => {
+test('v0.47.0: a level-mate group nests, lifts and survives a resting drag', () => {
   const text = clientText()
-  // v0.36.3 briefly opened the DIRECT parent's edge bands as a drag-out;
-  // v0.36.4 closed it again. v0.36.7 reopens ONLY the parent's MIDDLE band,
-  // and only as the framed INTO: "放进那个组" = move the block to the tail of
-  // the container it already lives in (no rename). A further ancestor, or
-  // either edge band on the parent, still refuses — moving a group to another
-  // LEVEL is a title rewrite (the rename gesture), not an order change.
-  assert.match(text, /if \(drag\.source\.path === targetPath \|\| targetPath\.startsWith\(drag\.source\.path \+ '\/'\)\) \{ clearOver\('folder', idPath\); return \}/,
-    'self and descendant targets refuse first')
-  assert.match(text, /if \(targetPath !== directParent \|\| zone !== 'into'\) \{ clearOver\('folder', idPath\); return \}/,
-    'only the direct parent\'s middle band is accepted; every other ancestor refuses')
-  assert.match(text, /const cutAt = drag\.source\.path\.lastIndexOf\('\/'\)\n              const directParent = cutAt === -1 \? '' : drag\.source\.path\.slice\(0, cutAt\)/,
-    'the direct-parent carve-out is derived from the source name path')
-  assert.match(text, /const sourceSet = new Set\(sourceIds\)\n        const targetMembers = collectMemberIds\(targetNode\)\.filter\(\(id\) => !sourceSet\.has\(id\)\)/,
-    'the reorder commit still filters the source block out of its anchor')
-  assert.doesNotMatch(text, /folderHoverTimer|scheduleFolderHoverExpand/,
-    'the hover auto-expand machinery is fully retired')
-})
-
-test('v0.36.4: group order is persisted per parent and drives the tree sort', () => {
-  const text = clientText()
-  // THE bug behind "工作区文件夹完全没法改排序": buildTree sorted every level
-  // by name, so a SUCCESSFUL commitFolderReorder (a registry edit) changed
-  // nothing the user could see. The visible order now lives in the view
-  // store, keyed by the PARENT identity, and buildTree sorts by it.
-  assert.match(text, /folders: \{ ws: \{\}, sess: \{\} \}, folderOrder: \{\}/,
-    'the store carries a persisted per-parent order map')
-  assert.match(text, /setFolderOrder: \(d, parentKey, names\) => \{/,
-    'an action writes it')
-  assert.match(text, /const key = String\(parentKey == null \? '' : parentKey\)/,
-    'the root level keys as the empty string')
-  assert.match(text, /const folderOrderMap = useStore \? \(useStore\(s => s\.folderOrder\) \|\| EMPTY_FOLDERS\) : EMPTY_FOLDERS/,
-    'the sidebar subscribes to it')
-  assert.match(text, /const pickerFolderOrder = typeof useStore === 'function'/,
-    'the workspace picker shares the same order')
-  assert.match(text, /const orderOf = \(parentKey\) => \{/,
-    'buildTree reads the order map per level')
-  assert.match(text, /const ra = rank\.has\(a\.name\) \? rank\.get\(a\.name\) : names\.length/,
-    'known names rank by list position')
-  assert.match(text, /sortRec\(child, child\.idPath\)/,
-    'each child level sorts by its own idPath')
-  assert.match(text, /sortRec\(root, idPrefix\)/,
-    'the top level sorts by its idPrefix')
-  // The commit writes the SIBLING list it just permuted BEFORE touching the
-  // registry, so the drop is visible on the spot.
-  assert.match(text, /const orderParent = parentKeyOf\(source\.idPath\)/,
-    'the commit resolves the parent whose list it permutes')
-  assert.match(text, /writeLevelOrder\(orderParent, sourceName, targetName, zone\)/,
-    'the commit persists the new sibling order (mixed token list)')
-  assert.match(text, /const folderContainerOf = \(key\) => \{/,
-    'a level is resolvable by parent key')
-  assert.match(text, /const parentKeyOf = \(folderIdPath\) => \{/,
-    'the parent identity helper exists')
-  // The padded source row must not swallow its own target: the slot grows a
-  // row by a full logical row, so the row the drag started on covers the
-  // pointer's first stop and commitWorkspaceDrop would no-op on itself.
-  assert.match(text, /if \(drag\.source && drag\.source\.workspaceId === workspace\.workspaceId\) return/,
-    'the dragged workspace row is never its own drop target')
-  // Persistence: the same store key the view options already ride.
-  assert.match(text, /persist: 'dsh\.betterWorkspace\.view\.v1'/,
-    'the order rides the existing persisted view store')
-})
-
-test('v0.36.4: an open reorder slot splits the original row at its midpoint (no INTO flip)', () => {
-  const text = clientText()
-  // fail() lives in BetterBrowser; setFlowOpen lives in WorkspacePicker. Crossing that
-  // fiber boundary threw ReferenceError on every failure path (v0.36.4 fix).
-  assert.doesNotMatch(text, /const fail = \(text\) => \{ setFlowOpen/,
-    'fail() must not reach for the picker-scoped setFlowOpen')
-  assert.match(text, /const fail = \(text\) => \{ settleWorkspaceRequest\(\); setDialog\(null\); setErrorText/,
-    'fail() settles a bridged request, closes the dialog and surfaces the error text')
-  // THE flicker behind "变下级还是会被撑开" on the row being reordered: the
-  // three bands were re-judged on the PADDED row, so a still pointer sitting
-  // in the middle band flipped the just-opened slot to INTO on the next
-  // dragover frame — the slot closed, and the drop handed
-  // commitFolderMoveInto (a same-level no-op) instead of the reorder the
-  // user aimed at.
-  assert.equal((text.match(/const slotOpen = /g) || []).length, 1,
-    'the slot-open probe exists exactly once')
-  assert.match(text, /const slotOpen = drag\.over !== null && drag\.over\.kind === 'folder' && drag\.over\.target === idPath && \(drag\.over\.zone === 'before' \|\| drag\.over\.zone === 'after'\)/,
-    'the row knows whether it already holds this drag slot')
-  assert.match(text, /const pointerInRowBox = \(event\) => \{/,
-    'v0.36.10: a helper tells the slot padding apart from the content box')
-  assert.match(text, /const zone = slotOpen\n            \? \(pointerInRowBox\(event\) \? rowZone\(event\) : rowHalf\(event\)\)\n            : rowZone\(event\)/,
-    'an open slot keeps its verdict on the padding band but RE-JUDGES the three bands in the content box — the INTO middle stays reachable after entering through an edge')
-  // rowHalf is the plain midpoint split of the ORIGINAL position: no INTO band.
-  assert.match(text, /return y < \(box\.top \+ box\.bottom\) \/ 2 \? 'before' : 'after'/,
-    'rowHalf splits at the original midpoint with no middle band')
-  // The pointer in the vacated half must keep the slot: re-deciding on the
-  // padded geometry is exactly what flickered.
-  assert.match(text, /if \(zone === null\) \{\n              if \(drag\.over && drag\.over\.kind === 'folder' && drag\.over\.target === idPath && \(drag\.over\.zone === 'before' \|\| drag\.over\.zone === 'after'\)\) \{/,
-    'a pointer in the vacated half keeps this row open slot')
-})
-
-test('v0.36.5: a level is ONE mixed sequence (bare workspaces interleave with group rows)', () => {
-  const text = clientText()
-  // THE bug behind "插到第一个永远失败": every level painted all group rows
-  // first and every bare workspace after, so a workspace dropped ABOVE a group
-  // committed its registry edit but still painted last. A level now carries one
-  // persisted sequence whose tokens are group names (the historical format) or
-  // "w:<workspaceId>" — the same list drives the render AND the reorder commit.
-  assert.match(text, /const wsById = new Map\(node\.workspaces\.map\(\(w\) => \[w\.workspaceId, w\]\)\)/,
-    'the level indexes its bare workspaces by id')
-  assert.match(text, /if \(token\.startsWith\('w:'\)\) \{/,
-    'a persisted token may name a bare workspace')
-  assert.match(text, /const id = token\.slice\(2\)/,
-    'the workspace token carries the workspaceId after the prefix')
-  assert.match(text, /seq\.push\(\{ kind: 'ws', entry \}\)/,
-    'a workspace token produces a workspace entry in the mixed sequence')
-  assert.match(text, /for \(const child of node\.folders\) if \(!seenFolders\.has\(child\.name\)\) seq\.push\(\{ kind: 'folder', node: child \}\)/,
-    'groups the list does not mention append after it')
-  assert.match(text, /for \(const w of node\.workspaces\) if \(!seenWorkspaces\.has\(w\.workspaceId\)\) seq\.push\(\{ kind: 'ws', entry: w \}\)/,
-    'workspaces the list does not mention append in registry order')
-  assert.match(text, /node\.seq = seq/,
-    'the mixed sequence rides the level node')
-  // The drag payload has to name the LEVEL it came from: the mixed reorder is
-  // siblings-only, so both drop gates compare that key.
-  assert.match(text, /for \(const w of node\.workspaces\) w\.levelKey = parentKey/,
-    'every workspace entry records the level it renders in')
-  // One token helper shared by renderer and commit: what the user sees and what
-  // the drop edits cannot drift apart.
-  assert.match(text, /const levelTokenOf = \(item\) => item\.kind === 'ws' \? 'w:' \+ item\.entry\.workspaceId : item\.node\.name/,
-    'a level item tokenizes as a group name or a w:<id> token')
-  assert.match(text, /const levelSeqOf = \(level\) => \(level && Array\.isArray\(level\.seq\)\)/,
-    'levels without a sequence fall back to groups-then-workspaces')
-  // v0.36.11 adds a fourth walk: "workspaces" + a name layer renders the
-  // root-level name tree through the same loop. v0.36.12 adds a fifth:
-  // nodeHoldsCurrent walks it to light ancestor folders holding the session.
-  assert.equal((text.match(/for \(const item of levelSeqOf\(/g) || []).length, 6,
-    'render, active path, and branch quota reset all walk the same mixed sequence')
-  // Chain compression rebuilds the folder nodes; the sequence must keep the
-  // compressed stand-ins in place or a bare workspace lands next to the wrong row.
-  assert.match(text, /const seq = Array\.isArray\(built\.seq\)/,
-    'chain compression repoints the sequence instead of dropping it')
-  assert.match(text, /return \{ \.\.\.built, folders, workspaces: built\.workspaces, seq \}/,
-    'the compressed tree carries the mixed sequence forward')
-})
-
-test('v0.36.11: "workspaces" + a name layer renders the root-level name tree', () => {
-  const text = clientText()
-  // THE bug behind "切到按工作区后树完全散开": the workspace branch hard-coded
-  // the official scatter (every workspace at the root) and ignored the name
-  // layer the user had enabled. The tree memo now resolves its mode through
-  // groupBy — disk nesting OFF (official) but the name tree ON — and the
-  // branch renders that same tree instead of the flat list.
-  assert.match(text, /const treeMode = groupBy === 'workspace' && workspaceGroupMode !== 'disk'/,
-    'the tree memo folds groupBy into its mode')
-  assert.match(text, /\} else if \(groupBy === 'workspace'\) \{\n        if \(workspaceGroupMode === 'disk'\) \{/,
-    'the workspace branch keeps the official scatter only when the name layer is off')
-  assert.match(text, /for \(const item of levelSeqOf\(tree\)\) \{\n            bodyRows\.push\(\.\.\.\(item\.kind === 'ws'\n              \? renderWorkspaceEntry\(\{ workspace: item\.entry \}, 0, wsPulseOf\(item\.entry\)\)\n              : renderPlainFolder\(item\.node, 0\)\)\)\n          \}\n        \}\n        bodyRows\.push\(\.\.\.renderUngroupedBlock\(\)\)\n      \} else \{/,
-    'a name layer turns the workspace branch into the same render loop as the tree branch')
-  // buildTree('slash') is the model: disk nesting fully off, name groups at
-  // the root, every workspace a top-level leaf.
-  assert.match(text, /const diskParentOf = diskOn \? diskParentMapOf\(list\) : new Map\(\)/,
-    'slash mode drops disk nesting at the source (empty parent map)')
-  // The new-group dialog mirrors the hierarchy the user actually sees.
-  assert.match(text, /const treeView = groupBy === 'workspace-tree'\n          \|\| \(groupBy === 'workspace' && workspaceGroupMode !== 'disk'\)/,
-    'the new-group dialog mirrors the workspace+name tree')
-  // The workspaces-layer picker keeps its own tree mode (it has no groupBy).
-  assert.match(text, /const built = buildTree\(items, groupMode, wsFolders, pickerFolderOrder\)/,
-    'the picker stays on its own groupMode variable')
-})
-
-test('v0.36.5: a workspace row and a group row reorder into each other (mixed drag)', () => {
-  const text = clientText()
-  // A workspace row now answers the reorder slot for a GROUP source too — the
-  // mirror of a group row answering a workspace source. Same pending highlight,
-  // same slot padding: one mechanism, two drag kinds.
-  assert.match(text, /const wsDropHalf = \(workspaceId\) => \{\n        if \(!dragMatches\('workspace'\) && !dragMatches\('folder'\)\) return null/,
-    'a workspace row answers the slot for both drag kinds')
-  assert.match(text, /const wsFolderSlotOf = \(folderIdPath\) => \(\(dragMatches\('folder'\) \|\| dragMatches\('workspace'\)\)/,
-    'a group row opens its slot for both drag kinds')
-  // Both directions refuse cross-level targets at hover (no preventDefault means
-  // the platform shows its own "no drop" cursor, which is the truth).
-  // v0.36.6: the hover path now also CLEARS the stale highlight on refusal (an
-  // un-preventDefaulted hover used to leave over.zone pointing at whatever band
-  // the pointer passed through, so the drop read 'into' and landed at the end).
-  // v0.36.7: the cross-level hover now has ONE meaningful target — the disk
-  // row that OWNS the group answers the framed INTO (drop = back to that
-  // level's tail); every other cross-level hover refuses and clears.
-  assert.match(text, /const sourceLevel = drag\.source\.levelKey \|\| ''\n            if \(sourceLevel !== \(workspace\.levelKey \|\| ''\)\) \{/,
-    'the group-onto-workspace hover gate splits the cross-level case')
-  assert.match(text, /if \(sourceLevel === \(workspace\.subPrefix \|\| ''\)\) \{/,
-    'the OWNING disk row is the one cross-level INTO target')
-  assert.match(text, /setDrag\(current => \(current && current\.over && current\.over\.kind === 'ws-level' && current\.over\.target === workspace\.workspaceId\)/,
-    'the owning row records a ws-level INTO hover')
-  assert.match(text, /clearOver\('workspace', workspace\.workspaceId\)\n\s+clearOver\('ws-level', workspace\.workspaceId\)/,
-    'every other cross-level hover clears the stale highlight')
-  assert.match(text, /commitFolderMoveToLevelEnd\(drag\.source\)/,
-    'the owning row drop commits the block back to its level tail')
-  // v0.36.6: a workspace edge band on a group row accepts a same-DISK source so
-  // the workspace can be lifted out of its name group into the parent level —
-  // that lift (not INTO) is what makes "insert at the top" reachable.
-  assert.match(text, /if \(zone !== 'into' && \(drag\.source\.levelKey \|\| ''\) !== parentKeyOf\(idPath\) && \(ownerPrefixOf\(idPath\) \|\| ''\) !== \(drag\.source\.disk \|\| ''\)\) \{ clearOver\('folder', idPath\); return \}/,
-    'a workspace reaching a group edge band reorders in-level or lifts within the same disk level')
-  assert.match(text, /commitWorkspaceLift\(drag\.source, idPath, zone\)/,
-    'the cross-level edge-band drop commits the lift')
-  // The middle band keeps its old meaning; only the edge bands became reorder.
-  assert.match(text, /const reorder = zone !== 'into'/,
-    'the INTO band still means move-into, not reorder')
-  assert.match(text, /commitLevelReorder\(\{ kind: 'workspace', source: drag\.source \}, \{ kind: 'folder', target: idPath \}, zone\)/,
-    'a workspace dropped on a group edge band reorders the level')
-  assert.match(text, /commitLevelReorder\(\{ kind: 'folder', source: drag\.source \}, \{ kind: 'workspace', workspace \}, half \|\| 'before'\)/,
-    'a group dropped on a workspace half reorders the level')
-  // The shared commit: token per kind, the container decided by the TARGET, and
-  // the same-level re-check as belt and braces.
-  assert.match(text, /const commitLevelReorder = \(sourceRef, targetRef, zone\) => \{/,
-    'one commit serves both mixed directions')
-  assert.match(text, /const sourceToken = wsSource \? 'w:' \+ sourceRef\.source\.workspaceId : namePathOf\(sourceRef\.source\.idPath\)\.split\('\/'\)\.pop\(\)/,
-    'the source token is a workspace id or the group leaf name')
-  assert.match(text, /const containerKey = folderTarget \? parentKeyOf\(targetRef\.target\) : \(targetRef\.workspace\.levelKey \|\| ''\)/,
-    'the target names the level the list is written under')
-  assert.match(text, /if \(sourceLevelKey !== containerKey\) \{ console\.warn\('\[bw\] level reorder refused: cross-level target', sourceLevelKey, containerKey\); return \}/,
-    'the commit re-checks the level and says why it refused')
-  // The write itself: re-read the level's OWN tokens, move the one token,
-  // persist. Reading live tokens (not a stale index) is what keeps positions of
-  // every other row intact.
-  assert.match(text, /const tokens = levelSeqOf\(container\)\.map\(levelTokenOf\)/,
-    'the write starts from the level current token list')
-  assert.match(text, /tokens\.splice\(zone === 'after' \? targetAt \+ 1 : targetAt, 0, sourceToken\)/,
-    'the moved token lands before or after its target')
-  assert.match(text, /actions\.setFolderOrder\(containerKey, tokens\)/,
-    'the mixed list persists through the view store')
-  assert.match(text, /console\.warn\('\[bw\] level reorder refused: source not in this level', sourceToken\)/,
-    'a stale source token warns instead of silently dropping the drag')
-  // A group reorder writes the same mixed list (it used to write only names,
-  // which erased the workspace positions of that level).
-  assert.match(text, /writeLevelOrder\(orderParent, sourceName, targetName, zone\)/,
-    'the group reorder goes through the shared mixed write')
-  // A workspace->workspace drop still edits the registry, but once the level
-  // carries mixed tokens the registry alone no longer moves the row.
-  assert.match(text, /if \(tokens\.some\(\(token\) => token\.startsWith\('w:'\)\)\) \{/,
-    'a plain workspace reorder also refreshes the mixed list when the level has one')
-  assert.match(text, /writeLevelOrder\(levelKey, 'w:' \+ source\.workspaceId, 'w:' \+ targetWorkspace\.workspaceId, half === 'after' \? 'after' : 'before'\)/,
-    'the workspace reorder mirrors itself into the mixed list')
+  assert.match(text, /setDrag\(\{ kind: 'sgroup', source: \{ workspaceId, id: path, path, name: groupNameOf\(path\) \}, over: null \}\)/)
+  assert.match(text, /if \(over\.kind === 'ws-root' && over\.target === workspaceId\) \{\n            commitSgroupPlace\(live\.source, null, null, 'after'\)/)
+  assert.match(text, /commitSgroupPlace\(live\.source, groupParent\(over\.target\), over\.target, over\.zone\)/)
+  assert.match(text, /commitSgroupPlace\(live\.source, over\.target, null, 'into'\)/)
+  assert.match(text, /const commitSgroupPlace = \(source, parentId, anchorId, zone\) => \{/)
+  assert.match(text, /const parent = parentId \|\| null/)
+  assert.match(text, /if \(isGroupDescendant\(parent, source\.id\)\) return/)
+  assert.match(text, /placeGroup\(source\.id, parent, zone === 'after' \? 'after' : 'before', anchorId \|\| null\)/)
+  const start = text.indexOf('const commitSgroupPlace')
+  const end = text.indexOf('const commitSessionMoveInto')
+  assert.ok(start !== -1 && end > start)
+  assert.doesNotMatch(text.slice(start, end), /rename|retitle/, 'a group move never touches a session title')
 })
 
 
-
-test('v0.36.6: a workspace lifts OUT of its group onto any same-disk level (insert-as-first)', () => {
-  const text = clientText()
-  // THE proven bug (probe12): hover over a group row of ANOTHER level refused
-  // without preventDefault, so {over} kept the INTO band the pointer crossed on
-  // its way down; the drop then ran move-into and left the row LAST in the
-  // group — exactly the user's "I aim at the first position and it lands at the
-  // end". A refused hover must also clear the stale highlight.
-  assert.match(text, /const clearOver = \(targetKind, target\) => setDrag\(\(current\) => \(current && current\.over && current\.over\.kind === targetKind && current\.over\.target === target\) \? \{ \.\.\.current, over: null \} : current\)/,
-    'refusals clear a stale highlight instead of leaving the old band to decide the drop')
-  // A workspace edge band on a group row now accepts a source from ANOTHER
-  // level as long as both live in the same disk scope; the middle band keeps
-  // move-into.
-  assert.match(text, /if \(zone !== 'into' && \(drag\.source\.levelKey \|\| ''\) !== parentKeyOf\(idPath\) && \(ownerPrefixOf\(idPath\) \|\| ''\) !== \(drag\.source\.disk \|\| ''\)\) \{ clearOver\('folder', idPath\); return \}/,
-    'the lift gate allows same-disk levels and refuses a disk crossing')
-  // Drop decides the band from the live highlight first, geometry second — a
-  // drop that arrives before any hover frame recorded a band still lands where
-  // the pointer is.
-  assert.match(text, /const overZone = drag\.over && drag\.over\.kind === 'folder' && drag\.over\.target === idPath && \(drag\.over\.zone === 'before' \|\| drag\.over\.zone === 'after'\) \? drag\.over\.zone : null/,
-    'the drop prefers the hovered band')
-  assert.match(text, /const geoZone = rowZone\(event\) \|\| 'into'/,
-    'a band-less drop falls back to the pointer geometry')
-  assert.match(text, /if \(\(drag\.source\.levelKey \|\| ''\) === parentKeyOf\(idPath\)\) commitLevelReorder\(\{ kind: 'workspace', source: drag\.source \}, \{ kind: 'folder', target: idPath \}, zone\)\n            else commitWorkspaceLift\(drag\.source, idPath, zone\)/,
-    'same level reorders, another level lifts')
-  // The lift itself: a title rewrite to the TARGET level (leaving a group is a
-  // rename, not a disk move), then a registry insert, then the level token that
-  // actually paints the row in place.
-  assert.match(text, /const commitWorkspaceLift = \(source, targetIdPath, zone, anchorWorkspaceId\) => \{/,
-    'the lift commit exists (an optional row anchor serves the workspace-row drop)')
-  // v0.36.6: a cross-LEVEL drop on a workspace row half is a placement too —
-  // renaming into the target row's group used to leave the row somewhere else
-  // inside that group (the "line here, lands there" report).
-  assert.match(text, /if \(workspaceSlash && \(targetWorkspace\.levelKey \|\| ''\) !== \(source\.levelKey \|\| ''\)\) \{\n          commitWorkspaceLift\(source, targetWorkspace\.levelKey \|\| '', half === 'after' \? 'after' : 'before', targetWorkspace\.workspaceId\)/,
-    'a cross-level workspace-row drop lifts to the target row level and anchors at that row')
-  assert.match(text, /if \(anchorWorkspaceId\) \{\n          if \(zone === 'before'\) \{\n            anchor = anchorWorkspaceId/,
-    'a row-anchored lift anchors at the dropped-on row')
-  assert.match(text, /insertLevelToken\(targetParentKey, 'w:' \+ source\.workspaceId, targetNamePath\.split\('\/'\)\.pop\(\), zone\)/,
-    'the level token lands beside the target group/token in the parent level')
-  assert.match(text, /const levelNamePath = cutAt === -1 \? targetParentKey : targetParentKey\.slice\(cutAt \+ 2\)/,
-    'the target level is read back out of the idPath')
-  assert.match(text, /const newTitle = levelNamePath !== '' \? levelNamePath \+ '\/' \+ source\.leaf : source\.leaf/,
-    'the lifted workspace is retitled to its new level (or to a bare leaf at the root)')
-  assert.match(text, /\.then\(\(\) => \(sameNameLevel \? Promise\.resolve\(\) : renameWorkspace\(source\.workspaceId, newTitle\)\)\)/,
-    'a same-name level skips the redundant rename')
-  assert.match(text, /anchor = targetMembers\[0\]/,
-    'before anchors at the target block head (so it lands first)')
-  assert.match(text, /const tailAt = registryIds\.indexOf\(targetMembers\[targetMembers\.length - 1\]\)/,
-    'after anchors at the id following the whole target block, not its head')
-  // insertLevelToken / removeLevelToken are the missing halves of writeLevelOrder:
-  // a lifted token is not in the target level yet, and the level it LEFT must
-  // not keep a stale token that a later re-group could resurrect.
-  assert.match(text, /const insertLevelToken = \(containerKey, sourceToken, targetToken, zone\) => \{/,
-    'the lift splices a token into a level that does not have it yet')
-  assert.match(text, /const tokens = levelSeqOf\(container\)\.map\(levelTokenOf\)\.filter\(\(token\) => token !== sourceToken\)/,
-    'the lift drops a duplicate token before splicing')
-  assert.match(text, /if \(targetAt === -1\) \{ console\.warn\('\[bw\] workspace lift refused: target group not in this level', targetToken\); return false \}/,
-    'a missing target token warns instead of silently misplacing the row')
-  assert.match(text, /const removeLevelToken = \(containerKey, token\) => \{/,
-    'the level the workspace LEFT is cleaned up')
-  assert.match(text, /if \(sourceKey !== targetParentKey\) removeLevelToken\(sourceKey, 'w:' \+ source\.workspaceId\)/,
-    'a lift within the same level never removes its own token')
-})
-
-
-test('v0.36.7: dropping a group on its OWN container row is the framed INTO (block goes to the level tail)', () => {
-  const text = clientText()
-  // The user's report: dragging a group row ("工作区分区") onto the workspace
-  // row that CONTAINS it showed no feedback at all, while a workspace row
-  // dropped on a group row answers the framed INTO. Same visual language now:
-  // the owning disk row lights the framed INTO and the drop puts the block at
-  // that level's tail — the only position that means "放入这个工作区下"
-  // without rewriting any title prefix.
-  assert.match(text, /const wsGroupIntoActive = \(workspaceId\) => dragMatches\('folder'\) && drag\.over !== null && drag\.over\.kind === 'ws-level' && drag\.over\.target === workspaceId/,
-    'a group hover on its owning disk row is the framed INTO state')
-  assert.match(text, /dropInto: wsRootDropActive\(workspace\.workspaceId\) \|\| wsGroupIntoActive\(workspace\.workspaceId\)/,
-    'the workspace row renders the framed INTO for both drop languages')
-  // The gesture exists only for the row that OWNS the group: sourceLevel is
-  // the level the group lives in, and a disk row owns exactly its subPrefix.
-  assert.equal((text.match(/if \(sourceLevel === \(workspace\.subPrefix \|\| ''\)\) \{/g) || []).length, 2,
-    'both the hover and the drop offer the INTO on the owning disk row')
-  // The commit: read the level tokens, move the group token to the tail.
-  assert.match(text, /const moveFolderToLevelEnd = \(source\) => \{/,
-    'the level-tail move is one shared helper')
-  assert.match(text, /const containerKey = source\.levelKey \|\| ''\n        const container = folderContainerOf\(containerKey\)/,
-    'the container is the level the group already lives in')
-  assert.match(text, /const token = namePathOf\(source\.idPath\)\.split\('\/'\)\.pop\(\)\n        const tokens = levelSeqOf\(container\)\.map\(levelTokenOf\)/,
-    'the block is identified by its level token')
-  assert.match(text, /const next = tokens\.filter\(\(entry\) => entry !== token\)\n        next\.push\(token\)/,
-    'the token is re-appended at the tail')
-  assert.match(text, /console\.warn\('\[bw\] folder move refused: group not in this level', token\)/,
-    'a stale token warns instead of silently dropping the drag')
-  assert.match(text, /const commitFolderMoveToLevelEnd = \(source\) => \{\n        setDrag\(null\)\n        moveFolderToLevelEnd\(source\)/,
-    'the disk-row drop closes the gesture and commits')
-  // The DIRECT parent group row is the same container at the name layer, and
-  // its commit (a batch move-into) must take the tail branch BEFORE the
-  // ancestor refusal — otherwise the framed INTO would die at drop time.
-  assert.match(text, /if \(targetPath === directParent\) \{ moveFolderToLevelEnd\(source\); return \}/,
-    'the direct-parent INTO commits the tail move instead of the rename')
-  // The immediate hover still opens the empty slot on edge bands (reorder);
-  // only the middle band changed meaning.
-  assert.match(text, /if \(targetPath !== directParent \|\| zone !== 'into'\) \{ clearOver\('folder', idPath\); return \}/,
-    'the parent edge bands still refuse (a rename is not an order change)')
-})
-
-/**
- * Regression: "In one list" + "Last updated" must sort across workspace
- * boundaries (and Ungrouped), rather than concatenating individually sorted
- * workspace runs. Exercise the actual client functions without a Cordis host.
- */
 test('flat last-updated order is global, preserving blank and pinned sections', () => {
   const source = clientText()
   const helperStart = source.indexOf('    const pinnedPartition = (rows) => {')
@@ -2991,90 +2621,6 @@ test('flat last-updated order is global, preserving blank and pinned sections', 
  * path even wrote the raw scope id into the title, "2d412faa…/用户目录").
  */
 
-test('v0.36.9: a container workspace cannot be dropped inside its own disk subtree', () => {
-  const text = clientText()
-  // The shared judgement: resolve a drop target's disk scope down the parent
-  // chain, then walk the disk parent map looking for the dragged workspace.
-  const diskScopeAt = text.indexOf('const diskScopeOf = (folderIdPath) => {')
-  assert.ok(diskScopeAt !== -1, 'a group row resolves to the disk scope that actually owns it')
-  assert.ok(text.indexOf('if (diskParentMap.has(current)) return current', diskScopeAt) !== -1,
-    'the scope walk stops at the first real workspace id')
-  const loopAt = text.indexOf('const isOwnDescendantScope = (diskScope, workspaceId) => {')
-  assert.ok(loopAt !== -1, 'the container check walks the disk parent map')
-  assert.ok(text.indexOf('if (current === workspaceId) return true', loopAt) !== -1,
-    'the scope chain reaching the dragged container means a loop')
-  // Group-row hover: the anti-loop gate runs BEFORE any band is answered —
-  // the INTO middle included — and clears any leftover over state.
-  const folderHoverGate = "if (isOwnDescendantScope(diskScopeOf(idPath), drag.source.workspaceId)) { clearOver('folder', idPath); return }"
-  assert.ok(text.includes(folderHoverGate), 'a container never lights any band on its own group rows')
-  assert.ok(text.indexOf(folderHoverGate) < text.indexOf("if (zone !== 'into' && (drag.source.levelKey || '') !== parentKeyOf(idPath)"),
-    'the group-row anti-loop gate precedes the lift band decision')
-  // Group-row drop: the geometry fallback must not resurrect a refused drop.
-  assert.equal(text.split('if (isOwnDescendantScope(diskScopeOf(idPath), drag.source.workspaceId)) return').length - 1, 1,
-    'the group-row drop repeats the gate before preventDefault')
-  // Workspace-row hover AND drop: the target row may sit inside the dragged
-  // container's subtree — lifting beside it would rename the container under
-  // itself. Both entry points refuse with no feedback.
-  assert.equal(text.split('if (isOwnDescendantScope(diskParentMap.get(workspace.workspaceId), drag.source.workspaceId)) return').length - 1, 2,
-    'both the workspace-row hover and its drop refuse the container ancestor')
-})
-
-test('v0.36.10: level-mate groups nest, lift and survive a resting drag', () => {
-  const text = clientText()
-  // 1) NEST — "把平行帮拖到 Fis管理后台 下面". The old prefix swap merged the
-  // members straight into the target level and died on name-conflict when the
-  // target had a child with the same leaf name (Web/Back on both sides).
-  assert.match(text, /const commitFolderLift = \(source, workspace, zone\) => \{/,
-    'the group lift commit exists (mirror of commitWorkspaceLift)')
-  assert.ok(text.includes("const cutAt = targetLevel.lastIndexOf('//')"),
-    'the lift cuts the target level key at the owner separator')
-  assert.ok(text.includes("const levelNamePath = cutAt === -1 ? '' : targetLevel.slice(cutAt + 2)"),
-    'the lift resolves the target level name path (disk root lifts to a plain top-level group)')
-  assert.match(text, /removeLevelToken\(source\.levelKey \|\| '', sourceLeaf\)\n            insertLevelToken\(targetLevel, sourceLeaf, 'w:' \+ workspace\.workspaceId, zone === 'after' \? 'after' : 'before'\)/,
-    'the lifted group token moves to the target level anchored at the row')
-  // 2) The nest commit moves the token INSIDE the target group.
-  assert.match(text, /insertLevelToken\(targetIdPath, sourceLeaf, tokens\[tokens\.length - 1\], 'after'\)/,
-    'the nested group token lands inside the target group list')
-  assert.ok(text.includes("const newKey = owner === '' ? newSourcePath : owner + '//' + newSourcePath"),
-    'member order follows the group to its new level key')
-  // 3) LIFT hover — a cross-level workspace row's EDGE band (same disk scope,
-  // not inside the source) arms a folderLift instead of silently refusing.
-  assert.match(text, /const half = rowHalf\(event\)\n                const sourceScope = diskScopeOf\(drag\.source\.idPath\)\n                const targetDisk = diskParentMap\.get\(workspace\.workspaceId\) \|\| workspace\.workspaceId\n                const targetLevel = workspace\.levelKey \|\| ''\n                const insideSource = targetLevel === drag\.source\.idPath \|\| targetLevel\.startsWith\(drag\.source\.idPath \+ '\/'\)/,
-    'the lift hover gates on the edge band, the disk scope and self-nesting')
-  assert.match(text, /over: \{ kind: 'workspace', target: workspace\.workspaceId, half, workspace, folderLift: true \}/,
-    'the lift hover arms a folderLift carrying the row object')
-  assert.match(text, /commitFolderLift\(drag\.source, workspace, over\.half\)/,
-    'the lift drop commits')
-  // 4) The middle band of an open slot stays reachable (three bands re-judged
-  // in the content box) — nesting through the natural approach path works.
-  assert.match(text, /pointerInRowBox\(event\) \? rowZone\(event\) : rowHalf\(event\)/,
-    'the content box re-judges while the padding keeps the slot')
-  // 5) A resting drag still commits: dragEnd honors the armed {over} unless a
-  // real drop ran or Escape cancelled.
-  assert.equal((text.match(/const dragStateRef = React\.useRef\(null\)/g) || []).length, 1,
-    'one drag state mirror for the dragEnd fallback')
-  // v0.44.0 (issue #29) added three session-group drops (session into a group,
-  // group reorder/nest, group lift onto a workspace row), so the marker count
-  // rises with every preventDefault drop — the point of the assertion is that
-  // NONE of them forgets to mark itself.
-  assert.equal((text.match(/dragDroppedRef\.current = true/g) || []).length, 9,
-    'every preventDefault drop marks itself (folder drop, ws drop, owning-row nest, group lift, group reorder, ws drop, session-group drops)')
-  assert.equal((text.match(/dragCancelledRef\.current = false/g) || []).length, 3,
-    'every dragEnd resets the escape flag (folder, workspace, session group)')
-  assert.match(text, /if \(committed \|\| cancelled \|\| !live \|\| live\.kind !== 'folder' \|\| !live\.over\) return/,
-    'the folder dragEnd falls back to the armed over only when no drop and no escape happened')
-  assert.match(text, /if \(over\.kind === 'folder'\) \{\n            if \(over\.zone === 'before' \|\| over\.zone === 'after'\) commitFolderReorder\(live\.source, over\.target, over\.zone, over\.node\)\n            else commitFolderMoveInto\(live\.source, over\.target\)/,
-    'the folder dragEnd replays the armed reorder or nest')
-  assert.match(text, /else if \(over\.kind === 'workspace' && over\.half && over\.folderLift && over\.workspace\) \{\n            commitFolderLift\(live\.source, over\.workspace, over\.half\)/,
-    'the folder dragEnd replays the armed lift')
-  assert.match(text, /if \(committed \|\| cancelled \|\| !live \|\| live\.kind !== 'workspace' \|\| !live\.over\) return/,
-    'the workspace dragEnd falls back the same way')
-  assert.match(text, /commitWorkspaceDrop\(over\.workspace, over\.half\)/,
-    'the workspace dragEnd replays the armed workspace reorder')
-  assert.match(text, /if \(event\.key === 'Escape'\) dragCancelledRef\.current = true/,
-    'Escape still cancels the gesture for real')
-})
-
 test('v0.36.13: every tree-shaped surface shares ONE view rule (no per-surface drift)', () => {
   const text = clientText()
   // THE recurring bug class: a surface renders a hierarchy but keeps its own
@@ -3127,7 +2673,7 @@ test('v0.39.1: only real subagents count as running children (issue #18)', () =>
   // idle parent. The walk must key on origin === 'subagent', and a live status
   // must override the summary's stale running flag.
   const start = text.indexOf('    const subagentRunningCounts =')
-  const end = text.indexOf('    /**\n     * Session nesting', start)
+  const end = text.indexOf('    /**\n     * Session tree inside one workspace', start)
   assert.ok(start !== -1 && end > start, 'subagentRunningCounts stays a self-contained helper')
   const subagentRunningCounts = new Function(
     text.slice(start, end) + '\nreturn subagentRunningCounts',
@@ -3350,7 +2896,7 @@ test('workspace preset state lives in the plugin store, not Config', () => {
   assert.match(host, /trustedNodeRequest/)
 
   const text = clientText()
-  assert.match(text, /HOST_CONFIG_FIELDS = new Set\(\['compactChains', 'statusPulse', 'styling', 'appearance'\]\)/)
+  assert.match(text, /HOST_CONFIG_FIELDS = new Set\(\['statusPulse', 'styling', 'appearance'\]\)/)
   assert.doesNotMatch(text, /scopeSet\('workspacePresets'/)
   assert.match(text, /const PRESET_API = '\/api\/better-workspace\/presets'/)
   assert.match(text, /globalThis\.__DSH_TRANSPORT__/)

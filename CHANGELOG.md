@@ -3,6 +3,27 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.47.0 — 2026-12-01
+
+**类型**:feat / breaking(结构化分组:v0.47.0 起组是宿主数据,不再从标题里的 `/` 派生;[issue #33](https://github.com/KannaKuron/dsh-better-workspace/issues/33))
+
+- **分组成为一等数据**:工作区分组与会话分组不再是从成员标题 `/` 前缀反推的「投影」,而是宿主侧持久化的显式记录(分组 id / 名称 / 父分组 / 同级顺序 + 成员关系)。新建分组、拖拽进出、上下文菜单「移动到分组…」、重命名分组与删除分组都只写这份记录,**任何路径都不再改写工作区或会话标题**;标题里的 `/` 从此只是普通文字,重命名标题不会建组、拆组或改组。
+- **宿主持久化**:新增 `$DSH_HOME/storages/better-workspace/groups.json` 与认证路由 `/api/better-workspace/groups/{snapshot,mutate,migrate}`。所有操作(createGroup / renameGroup / moveGroup / deleteGroup / assignSession / assignWorkspace / reorderGroups)在**一次 mutate 里原子执行**:任一操作失败整体不写,revision 不变;移动分组禁止移入自身后代,跨 scope 一律拒绝。删除分组只把子组与成员上移到父级,**绝不删会话或工作区**。宿主实现见 `src/group-store.js` / `src/group-api.js`。
+- **官方 workspace registry 仍然是唯一的工作区事实来源**:成员关系、工作区顺序与 `sessionIds` 永远由官方 registry 拥有,本插件只额外记录「某个工作区属于哪个显式组」;从组里拖出工作区只清成员记录并恢复 registry 顺序,不碰官方数据。
+- **旧数据一次性迁移**:升级后按 workspace 把旧快照里的 `folders.ws` 声明、旧标题 `/` 层级与 `folderOrder` 转成显式组;按 workspaceId 把旧会话标题层级与 `folders.sess` 转成会话组。workspace 迁移写 `legacyWorkspacesAt`,会话迁移按 `legacySessions[workspaceId]` 各写一次,失败不写标记、下次重试;只迁移 `titleSource === 'user'` 且非 blank 的会话标题,自动标题整条平铺。此前的 `workspaceGroupMode` / `sessionSlash` 开关在迁移时决定是否把标题层级转成组,旧 localStorage 快照保留作回滚。
+- **外观键跟着身份走**:旧 `folder:<scope//path>` / `sgroup:<workspaceId>|<path>` 样式键在首轮加载时改写为稳定的 `group:<groupId>`;分组重命名或移动不再丢外观,`workspace:` / `session:` 键不变。
+- **三态视图语义**:「磁盘目录」只显示官方磁盘层、隐藏显式组;「磁盘 + 名称」(新装默认)显示磁盘层 + 显式组;「仅名称」不显示磁盘层、只显示显式组。会话分组在三种模式下都显示(它是显式数据,不再受「是否按 / 分组」开关支配)。
+- **移除已失去意义的「自动标题保留分组前缀」实验**:标题不再产生分组,嫁接显示层只会让行标题与官方会话名不一致;相关设置开关、缓存 `display` 字段与 `graftTitleDisplay` / `rememberedDisplayOf` 一并移除,旧缓存里的 `display` 在下一次快照丢弃。手动改名仍会更新缓存基线。
+- **文档 / 文案**:21 门词典中「名称中的 / 即层级」的提示改为「名称是自由文字,分组由新建 / 拖拽 / 移动维护」;新增 `group.move.hint` 与 `group.saveFailed`,改写 `settings.workspaceGroup.hint` 的三态语义与重命名提示。README / README_EN 全面改写分组模型、迁移、外观键与模式说明。
+- **删除任意分组**:分组行不再只有空组才能删除——删除是真实结构操作,子分组与成员上移一级,会话与工作区绝不被删除;21 门 `group.delete.body` 与菜单门控同步改写。
+- **自动标题不再被运行时门控**:v0.39.2 的 `allowGroups` / `groupsAllowedFor` 与菜单里恒假的 `groupPrefix` 判断已删除——自动标题(回显首条消息 / LLM 总结)生成的会话同样能通过拖拽、菜单「移动到分组…」与「移出分组」自由分组;`betterWorkspace/titleSource` 投影只保留给旧数据迁移,运行时成员关系完全由显式操作决定。
+- **迁移根级过滤修正**:真机迁移时发现旧数据里的工作区标题层级整批丢失——根级工作区的筛选误用了 `diskParentMap.has(workspaceId)`,而这张表对**每个**工作区都写入键(根工作区的值是 `undefined`),导致根集合恒为空,只有显式声明的空组被迁移。现改为 `diskParentMap.get(workspaceId) === undefined`,标题层级、成员关系与 `folderOrder` 顺序都正常进入首个迁移计划;冒烟测试锁死该表达式并禁止 `!diskParentMap.has(` 回潮。
+- **单链压缩退役**:真机验证发现旧的「单子级合并」会把父组与子组合成 `父/子` 一行,父组的行消失后无法右键重命名 / 删除 / 移动,直接违背「任意组都可操作」。显式组的每个节点都是真实记录,合并行必然藏掉操作入口,因此 v0.47.0 删除 `compactChains` 偏好、`compressTree` / `materializeChain` 实现与设置卡开关;宿主 Config 从四个 volatile 字段减为 `statusPulse` / `styling` / `appearance` 三个。现在每个组恒占一行,组顺序只由 `reorderGroups` 维护。
+- **会话分组选择器不再漏掉组内工作区**:桌面端真机发现,一旦工作区被归入显式工作区分组,「新建会话分组」对话框就显示「还没有工作区」——选择器只递归 `node.workspaces`,而 `buildTree` 把已分组的工作区放在 `node.folders` 的组节点里。现改为先递归 `node.folders` 再收集当前层的 `node.workspaces`,会话分组选择器仍按磁盘层级列出每个工作区(会话组本身不跟随工作区分组);冒烟测试锁死该递归。
+- **测试**:`npm test` **130/130**;新增 `tests/group-store.mjs`(18 项:创建 / 重命名 / 移动环检测 / 删除上移 / 成员分配 / 同级重排 / 批量原子回滚 / 两种迁移标记幂等 / normalize 容错 / 原子写与并发串行);客户端旧「标题前缀」用例整体改写为显式分组用例,新增构建树、拖拽提交、新建 / 移动 / 重命名 / 删除对话框、空组渲染、外观键与 provenance 迁移门控断言。
+
+**链接**:[issue #33](https://github.com/KannaKuron/dsh-better-workspace/issues/33)
+
 ## v0.46.0 — 2026-11-28
 
 **类型**:chore / breaking + feat(适配 dsh `0.2.3-alpha.3`,并并入 main 的工作区默认预设继承)
@@ -20,9 +41,23 @@
 - **真机边界**:并入的预设继承功能沿用 main v0.45.0 在 dsh 0.2.2-rc.5 隔离 profile 的真机验证;本轮合并后只跑自动化测试(126/126),未在 alpha.3 真机重跑父/子工作区继承 UI。
 - **分支**:仅提交到 `alpha适配`;已并入 `main` v0.45.0 的两个提交(预设继承功能),但不合并回 `main`、不发 npm(等 dsh 0.2.3 正式版)。
 
-## v0.45.0 — 2026-11-28
+## v0.45.0 — 2026-11-30
 
-**类型**:chore / breaking(适配 dsh `0.2.3-alpha.2`,抬高宿主下限)
+**类型**:feat / fix([PR #32](https://github.com/KannaKuron/dsh-better-workspace/pull/32):工作区默认预设沿磁盘层级继承)
+
+- **默认预设可继承**:工作区默认 agent 预设新增磁盘父级链继承——外层工作区设一次,内层工作区自动跟随;内层可显式覆盖,下拉框选「继承自上层」即清除自己的覆盖。显式覆盖存于插件自有 store($DSH_HOME/storages/better-workspace/presets.json),经认证的 POST 路由 `/api/better-workspace/presets/{list,set}` 读写,不占用宿主 Config;宿主在 `sessionController.create` 注入有效预设,请求显式带了 `agentPreset` 时原样放行。
+- **旧默认不丢(review blocker)**:旧版的「工作区默认预设」只存在于该工作区常驻 blank 会话的 `agentPreset` 里,升级后 store 初始为空会把旧值当成未覆盖。现在首次启动从 `sessionController.list` 的 blank 会话 **`agentPreset` 投影**迁移一次——设置默认预设只追加 `agent-preset/selected` 事件,会话头仍是创建时的预设,因此投影才是存活记录,仅在投影缺失时回退 `sessionPersistence.list` 的会话头;写入 `legacyImportedAt` 标记。已有显式条目绝不覆盖,用户主动清除后不会被迁回;与 `agentPresets.defaultId` 相同的 blank 视为继承、不写条目。工作区注册表为空、服务未就绪或读取失败时只记录日志并**不写 marker**,下次启动重试;首次建会话会等迁移就绪(5s 上限),迁移失败不阻塞建会话。
+- **Windows 路径大小写**:父级链比较对盘符/UNC 路径统一小写后再找最近祖先(host 与 client 同规则),避免 `C:/Repo` 与 `c:/repo/app` 断链;POSIX 路径保持大小写敏感。
+- **客户端**:继承/覆盖 store 通过浏览器同源 `fetch` 读取(worker carrier 有 `transport.fetch` 时优先),不依赖宿主侧 `connection.fetch`;清除覆盖、覆盖失效与回继承都在同一对话框完成。
+- **文档**:README / README_EN 补充继承、store 位置、认证路由与旧默认迁移说明。
+- **真机验证**(dsh 0.2.2-rc.5 隔离 profile):删除 store 后重启,旧「极简」默认自动迁移为显式覆盖,设置对话框显示「极简模式」;在对话框改回「使用全局默认」后重启,store 保持空、`legacyImportedAt` 不变,不迁回;全程 0 pageerror。父/子工作区的继承链由纯函数与集成测试覆盖,未在真机 UI 里再建嵌套工作区。
+- **测试**:`npm test` **126/126**;新增旧默认迁移一次性、候选收集、投影优先于会话头、与全局默认相同视为继承、`whenReady` 建会话门控与 Windows 大小写父链断言。
+
+**链接**:[PR #32](https://github.com/KannaKuron/dsh-better-workspace/pull/32)
+
+## v0.45.0-alpha.2 — 2026-11-28
+
+**类型**:chore / breaking(适配 dsh `0.2.3-alpha.2`,抬高宿主下限;**alpha适配 分支内部版本,未发布 npm**)
 
 - **版本门**:自本版起只服务 dsh `>=0.2.3-alpha.1` / Node.js >= 24.9.0;`engines.dsh`、`peerDependencies["@deepseek-ai/dsh"]` 与 `dsh.plugin.json` 的 `engines.dsh` 同步抬高,旧宿主不再保留双分支。`settings.register` 等旧面早已删除,本轮无新增单代清理。
 - **alpha.2 契约复核**:逐项对照官方 0.2.3-alpha.2 源码复核本插件依赖的宿主面——`sessionProjections.register`(标题来源投影)、`hooks` / `contextMenus` 软探测、`sidebar.session.row.leading/trailing` 座位、`conversation.hero.workspace` 与 `sidebar.workspaces` 的 ledger 读法、`plugins.bundle.config` 卡片、`configForms` 与 `uiWorkspace.openWorkspace`。本轮未发现破坏性变化,功能代码零改动,只改版本门、注释与文档。

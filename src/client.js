@@ -58,10 +58,6 @@ window.__ModuleLoader__.load({
       const values = summary && summary.projectionValues
       return values && typeof values === 'object' ? values[TITLE_SOURCE_KEY] : undefined
     }
-    const groupsAllowedFor = (summary) => {
-      const source = titleSourceOf(summary)
-      return source === undefined || source === 'user'
-    }
     /**
      * Plain-text splitting with the URL tail kept opaque: a bare "/" split
      * shreds URLs ("https:" → empty → host → path...), so from the first
@@ -161,6 +157,85 @@ window.__ModuleLoader__.load({
       return out
     }
     const normPath = (p) => splitTitleSegs(p).join('/')
+
+    // One-shot import of the pre-v0.47 title hierarchy. The old tree was a
+    // pure projection of workspace.title / session.title, so migration turns
+    // each title prefix into an explicit group id and never touches the title
+    // itself. Ids are deterministic so the appearance keys of the old rows can
+    // be remapped without another lookup table.
+    const legacyGroupHash = (text) => {
+      let hash = 2166136261
+      const value = String(text == null ? '' : text)
+      for (let i = 0; i < value.length; i += 1) {
+        hash ^= value.charCodeAt(i)
+        hash = Math.imul(hash, 16777619)
+      }
+      return (hash >>> 0).toString(36)
+    }
+    const legacyGroupId = (kind, scope, path) => (kind === 'session' ? 'sg_' : 'wg_')
+      + 'legacy_' + legacyGroupHash(String(scope == null ? '' : scope) + '|' + path) + '_' + String(path).length.toString(36)
+    const legacyStyleKeyOf = (kind, scope, path) => kind === 'session'
+      ? 'sgroup:' + scope + '|' + path
+      : 'folder:' + (scope === '' ? path : scope + '//' + path)
+
+    /**
+     * Build one migration payload from the legacy title prefixes + declared
+     * empty groups of one scope. `members` are { key, title, allowGroups };
+     * only titles with a real prefix yield membership. Returns groups in
+     * parent-before-child order plus the old appearance key of each group.
+     */
+    const legacyGroupPlan = (kind, scope, declaredPaths, members, orderNamesOf) => {
+      const nodes = new Map()
+      const ensure = (segs) => {
+        let path = ''
+        for (const seg of segs) {
+          path = path === '' ? seg : path + '/' + seg
+          if (!nodes.has(path)) nodes.set(path, { path, name: seg, parentPath: path === seg ? '' : path.slice(0, path.length - seg.length - 1) })
+        }
+      }
+      for (const raw of Array.isArray(declaredPaths) ? declaredPaths : []) ensure(splitTitleSegs(raw, true))
+      const assignments = []
+      for (const member of members || []) {
+        const segs = splitTitleSegs(member.title, member.allowGroups !== false)
+        if (segs.length < 2) continue
+        const prefix = segs.slice(0, -1)
+        ensure(prefix)
+        assignments.push({ key: member.key, path: prefix.join('/') })
+      }
+      const groups = []
+      const styleKeys = []
+      const visit = (parentPath) => {
+        const children = []
+        for (const node of nodes.values()) if (node.parentPath === parentPath) children.push(node)
+        const names = typeof orderNamesOf === 'function' ? orderNamesOf(parentPath) : null
+        const rank = new Map()
+        for (let i = 0; i < (names || []).length; i += 1) rank.set(names[i], i)
+        children.sort((a, b) => {
+          const ra = rank.has(a.name) ? rank.get(a.name) : (names && names.length ? names.length : 0)
+          const rb = rank.has(b.name) ? rank.get(b.name) : (names && names.length ? names.length : 0)
+          return (ra - rb) || a.name.localeCompare(b.name, 'zh')
+        })
+        for (let i = 0; i < children.length; i += 1) {
+          const node = children[i]
+          const id = legacyGroupId(kind, scope, node.path)
+          const group = { id, name: node.name, parentId: parentPath === '' ? null : legacyGroupId(kind, scope, parentPath), order: i }
+          if (kind === 'session') group.workspaceId = scope
+          else group.scopeKey = scope
+          groups.push(group)
+          styleKeys.push([legacyStyleKeyOf(kind, scope, node.path), id])
+          visit(node.path)
+        }
+      }
+      visit('')
+      const membersOut = []
+      for (const assignment of assignments) {
+        const groupId = legacyGroupId(kind, scope, assignment.path)
+        membersOut.push(kind === 'session'
+          ? { sessionId: assignment.key, workspaceId: scope, groupId }
+          : { workspaceId: assignment.key, groupId })
+      }
+      return { groups, members: membersOut, styleKeys }
+    }
 
     /**
      * Resolve one configured icon value to a glyph the LOADED primitives
@@ -669,80 +744,48 @@ window.__ModuleLoader__.load({
       return counts
     }
 
+    const EMPTY_FOLDERS = Object.freeze({})
+
     /**
-     * Session nesting inside one workspace: same "/" convention as workspace
-     * titles. Groups are virtual (projection of names). Rows keep the Host
-     * workspace.sessionIds (manual) order — drag-to-reorder must be visible.
+     * Session tree inside one workspace (v0.47.0). Group membership is
+     * explicit state: a group node is rendered because groups.json says it
+     * exists, not because some title happens to contain "/". Empty groups are
+     * therefore first-class, and a title can never create or move a group.
+     *
+     * Rows keep the Host workspace.sessionIds (manual) order — drag-to-reorder
+     * must stay visible. showGroups=false flattens the workspace: every row
+     * lands at the root with its full title, exactly like the old "no slash
+     * grouping" view option.
      */
-    function buildSessionTree(rows, groupBySlash, explicitSess, groupScope, groupOrder) {
-      const root = { path: '', name: '', groups: [], sessions: [] }
-      const byPath = new Map([['', root]])
-      // Persisted sibling order (v0.44.0, issue #29): parentKey → group name
-      // list, the SAME shape as folderOrder's workspace levels. parentKey =
-      // groupScope (the workspace id) plus the parent group's path, so the
-      // root level of a workspace is its own namespace and can never collide
-      // with the workspace tree's folderOrder keys (those are idPrefixes).
-      const orderScope = groupScope == null ? '' : String(groupScope)
-      const orderOf = (parentPath) => {
-        if (!groupOrder || typeof groupOrder !== 'object') return null
-        const hit = groupOrder[orderScope + '|' + parentPath]
-        return Array.isArray(hit) ? hit : null
-      }
-      // Slash grouping OFF (v0.13 view option): every row lands at the
-      // root level and keeps its FULL title as the leaf — no levels.
-      if (groupBySlash === false) {
-        for (const row of rows || []) root.sessions.push({ ...row, leaf: row.title })
+    function buildSessionTree(rows, showGroups, explicitSess, groupScope, groupOrder, groupsParam) {
+      const root = { path: '', id: null, name: '', groups: [], sessions: [] }
+      if (showGroups === false) {
+        for (const row of rows || []) root.sessions.push({ ...row, leaf: row.title, groupId: undefined })
         return root
       }
-      // SEGMENT-driven: paths arrive as already-split segment arrays (URL-aware
-      // splitTitleSegs can yield segments containing "//", e.g. the
-      // "scheme://host" authority segment) and are joined into the path KEY
-      // verbatim — never re-split on "/", which would shred an authority
-      // segment into "https:" + "" + host.
-      const ensure = (segs) => {
-        let node = root
-        let key = ''
-        for (const seg of segs) {
-          key = key === '' ? seg : key + '/' + seg
-          let next = byPath.get(key)
-          if (!next) {
-            next = { path: key, name: seg, groups: [], sessions: [] }
-            byPath.set(key, next)
-            node.groups.push(next)
-          }
-          node = next
-        }
-        return node
+      const groups = groupsParam || (typeof groupState === 'undefined'
+        ? { sessionGroups: {}, sessionMembers: {} }
+        : groupState)
+      const workspaceId = groupScope == null ? '' : String(groupScope)
+      const records = sessionGroupsOf(groups, workspaceId)
+      const nodes = new Map()
+      for (const group of records) {
+        nodes.set(group.id, { path: group.id, id: group.id, name: group.name, groups: [], sessions: [] })
       }
-      for (const segs of explicitSegsOf(explicitSess, groupScope)) ensure(segs)
+      // sessionGroupsOf() is already sorted by (order, name); appending in that
+      // sequence keeps every sibling level ordered without a second sort.
+      for (const group of records) {
+        const node = nodes.get(group.id)
+        const parent = group.parentId ? nodes.get(group.parentId) : null
+        if (parent) parent.groups.push(node)
+        else root.groups.push(node)
+      }
       for (const row of rows || []) {
-        const segs = splitTitleSegs(row.title, row.allowGroups !== false)
-        const folderPath = segs.slice(0, -1).join('/')
-        const leaf = segs.length > 0 ? segs[segs.length - 1] : row.title
-        ensure(segs.slice(0, -1)).sessions.push({ ...row, leaf })
+        const groupId = sessionGroupIdOf(groups, row.id)
+        const node = groupId ? nodes.get(groupId) : null
+        const target = node || root
+        target.sessions.push({ ...row, leaf: row.title, groupId: groupId || undefined })
       }
-      // v0.44.0 (issue #29): persisted sibling order wins, then the name
-      // sort. Names not listed yet (a group created after the last reorder)
-      // keep the alphabetical fallback and land AFTER the ordered ones, so a
-      // drag never silently reshuffles a group the user has never touched.
-      const sortRec = (node) => {
-        const order = orderOf(node.path)
-        const sorted = node.groups.slice().sort((a, b) => a.name.localeCompare(b.name, 'zh'))
-        if (order) {
-          const byName = new Map(sorted.map((g) => [g.name, g]))
-          const placed = []
-          for (const name of order) {
-            const hit = byName.get(name)
-            if (hit) { placed.push(hit); byName.delete(name) }
-          }
-          for (const group of sorted) if (byName.has(group.name)) placed.push(group)
-          node.groups = placed
-        } else {
-          node.groups = sorted
-        }
-        for (const group of node.groups) sortRec(group)
-      }
-      sortRec(root)
       return root
     }
 
@@ -777,101 +820,22 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    /**
-     * Sibling group order, PURE (v0.44.0, issue #29). Mirrors the store's
-     * folderOrder semantics for the session tree:
-     * - the key namespaces the level: '<workspaceId>|<parent group path>' —
-     *   the workspace's ROOT level is '<workspaceId>|', so it can never
-     *   collide with a workspace-tree level key (those are idPrefixes);
-     * - an empty result returns null, never [], so callers can tell "no
-     *   stored order" (name sort) from "an explicitly empty order";
-     * - names persist verbatim: a group renamed on disk simply drops out of
-     *   the bucket on the next build, which is the shrink the caller commits.
-     */
-    function sessionGroupOrderKey(workspaceId, parentPath) {
-      return (workspaceId == null ? '' : String(workspaceId)) + '|' + (parentPath == null ? '' : String(parentPath))
-    }
 
     /**
-     * Move `name` to just before / after `targetName` inside one level's
-     * name list (pure). Unknown target = append; the mover is always removed
-     * first, so re-dropping a row on itself is a no-op that still returns a
-     * list (callers may then skip the store write when unchanged).
-     */
-    function orderTokensWith(list, name, targetName, zone) {
-      // Re-dropping a row on itself must not move it: without this guard the
-      // mover is filtered out first, its own anchor then looks unknown, and the
-      // row silently jumps to the end of the level.
-      if (name === targetName) return Array.isArray(list) ? list.slice() : []
-      const next = (Array.isArray(list) ? list : []).filter((n) => n !== name)
-      const at = next.indexOf(targetName)
-      if (at === -1) next.push(name)
-      else next.splice(zone === 'after' ? at + 1 : at, 0, name)
-      return next
-    }
-
-    /**
-     * Drop `name` out of a level's list (pure). Used when a group is lifted
-     * INTO another parent or renamed away: the token must not survive in the
-     * level it no longer lives in, or its old neighbours keep a hole.
-     */
-    function orderTokensWithout(list, name) {
-      return (Array.isArray(list) ? list : []).filter((n) => n !== name)
-    }
-
-    /**
-     * Parent path of a session sub-group path (pure, v0.44.0 issue #29):
-     * 'a/b' -> 'a', 'a' -> '' (the workspace root level). Mirrors parentKeyOf
-     * for the workspace tree, but the session tree has no disk layer, so a
-     * group's parent is purely its own prefix — no idPrefix bookkeeping.
-     */
-    function sessionGroupParentPath(path) {
-      const text = String(path == null ? '' : path)
-      const cut = text.lastIndexOf('/')
-      return cut === -1 ? '' : text.slice(0, cut)
-    }
-
-    /** Leaf name of a session sub-group path (pure): 'a/b' -> 'b'. */
-    function sessionGroupLeafName(path) {
-      const text = String(path == null ? '' : path)
-      const cut = text.lastIndexOf('/')
-      return cut === -1 ? text : text.slice(cut + 1)
-    }
-
-    /**
-     * Re-prefix one member title when its group moves (pure, v0.44.0). The
-     * source prefix must MATCH exactly: a row that never lived in that group
-     * (an auto-titled row, which groupsAllowedFor keeps flat) comes back
-     * untouched, so a group move can never staple a prefix onto a session the
-     * user did not move. An empty `toPath` lifts the row to the root level.
-     */
-    function retitleGroupMember(title, fromPath, toPath) {
-      const text = String(title == null ? '' : title)
-      const from = String(fromPath == null ? '' : fromPath)
-      if (from === '') return text
-      const prefix = from + '/'
-      if (!text.startsWith(prefix)) return text
-      const rest = text.slice(prefix.length)
-      const to = String(toPath == null ? '' : toPath)
-      return to === '' ? rest : to + '/' + rest
-    }
-
-    /**
-     * Build the hierarchy tree. Two orthogonal layers, the way the official
-     * browser composes them:
+     * Build the hierarchy tree. Two orthogonal layers:
      * - the DISK layer nests a workspace under its nearest registered
      *   ancestor directory (owningParentFolder semantics — workspace rows
      *   nest, no virtual nodes for paths nobody registered; a filesystem
      *   fact this UI never changes);
-     * - the NAME layer groups one level's workspaces by the "/" segments
-     *   of their titles (virtual folders, this plugin's founding feature;
-     *   pure projection, re-flows on rename).
+     * - the GROUP layer renders the explicit workspace groups persisted by
+     *   the host store. Group rows are keyed by id and nest by parentId;
+     *   membership is a record, not a title projection. Titles never create
+     *   or move a group (v0.47.0).
      * Returns the root level { path, name, folders, workspaces }; every
      * workspace entry carries .sub — the child LEVEL nested under that
      * workspace's directory (null when it has no nested workspaces).
-     * Folder identity keys (idPath) are prefixed with the owning workspace
-     * id inside sub-levels so expansion/styling state never collides when
-     * two disk levels happen to hold same-named name groups.
+     * Folder identity keys (idPath) are group ids, so expansion/styling
+     * state stays stable across renames and never collides between levels.
      */
     const DISK_SEP = String.fromCharCode(92) // windows backslash
     /**
@@ -946,45 +910,24 @@ window.__ModuleLoader__.load({
       folderPath: '',
     })
 
-    /**
-     * Declared-but-empty groups, resolved per level. `explicit` is the store's
-     * `folders.ws` bag (level idPrefix → path list); the empty path splits into
-     * segments the same way a title prefix does, so a declared "a/b" produces
-     * the same two-level chain a member would.
-     */
-    const EMPTY_FOLDERS = Object.freeze({})
-    /** True when this scope declares at least one group (empty groups included). */
-    const hasDeclared = (explicit, scope) => {
-      const raw = explicit && typeof explicit === 'object' ? explicit[String(scope)] : undefined
-      return Array.isArray(raw) && raw.length > 0
-    }
-
-    /**
-     * Display name of a tree folder node. compressTree materializes a
-     * single-child chain as a `kind:'ws'` row, and THAT shape carries `segs`
-     * but no `name` — reading .name alone rendered a blank row (a lone
-     * "E" above its only member F came out empty).
+    /** Display name of a tree folder node: explicit groups always carry a
+     * name; the segs/path fallbacks keep old migrated snapshots renderable.
      */
     const folderLabelOf = (node) => String(node.name || (Array.isArray(node.segs) ? node.segs.join('/') : '') || node.path || '')
 
-    const explicitSegsOf = (explicit, scope) => {
-      const raw = explicit && typeof explicit === 'object' ? explicit[String(scope)] : undefined
-      const out = []
-      for (const path of Array.isArray(raw) ? raw : []) {
-        const segs = String(path).split('/').filter((s) => s !== '')
-        if (segs.length > 0) out.push(segs)
-      }
-      return out
-    }
-
-    function buildTree(items, groupMode, explicitWs, folderOrder) {
+    function buildTree(items, groupMode, explicitWs, folderOrder, groupsParam) {
       const list = items || []
-      // Issue #7: 'disk' nests by disk only, 'disk-slash' adds the name
-      // layer on top (the historical workspaceSlash-on shape), 'slash' runs
-      // the name layer WITHOUT any disk nesting — an empty parent map puts
-      // every workspace at the root level where "/" segments group them.
+      // v0.47.0: explicit groups are application state. `groupMode` decides
+      // both layers: 'disk' shows only official disk folders (the name layer
+      // is hidden), 'disk-slash' adds explicit groups above the disk tree,
+      // 'slash' drops disk nesting and keeps explicit groups at the root. The
+      // disk layer itself is a filesystem fact and is never edited by the
+      // plugin; the group layer never rewrites a workspace title.
       const slashOn = groupMode !== 'disk'
       const diskOn = groupMode !== 'slash'
+      const groups = groupsParam || (typeof groupState === 'undefined'
+        ? { workspaceGroups: {}, workspaceMembers: {} }
+        : groupState)
       const diskParentOf = diskOn ? diskParentMapOf(list) : new Map()
       const childrenOf = new Map()
       for (const w of list) {
@@ -993,137 +936,70 @@ window.__ModuleLoader__.load({
         if (!childrenOf.has(parent)) childrenOf.set(parent, [])
         childrenOf.get(parent).push(w)
       }
-      // NAME layer inside one level: SEGMENT-driven keys (never re-split a
-      // joined path — URL authority segments would shred).
       const buildLevel = (wsList, idPrefix) => {
-        const root = { path: '', name: '', folders: [], workspaces: [] }
-        const byPath = new Map([['', root]])
-        const ensure = (segs) => {
-          let node = root
-          let key = ''
-          for (const seg of segs) {
-            key = key === '' ? seg : key + '/' + seg
-            let next = byPath.get(key)
-            if (!next) {
-              next = {
-                path: key,
-                name: seg,
-                folders: [],
-                workspaces: [],
-                idPath: (idPrefix !== '' ? idPrefix + '//' : '') + key,
-                // Declared-group scope of THIS level (v0.17.0): the exact key a
-                // new child group must be filed under in folders.ws.
-                scope: idPrefix,
-              }
-              byPath.set(key, next)
-              node.folders.push(next)
-            }
-            node = next
-          }
-          return node
+        const scopeKey = idPrefix
+        const root = { path: '', id: null, name: '', folders: [], workspaces: [], scope: scopeKey }
+        const records = slashOn ? workspaceGroupsOf(groups, scopeKey) : []
+        const nodes = new Map()
+        for (const group of records) {
+          nodes.set(group.id, {
+            path: group.id,
+            id: group.id,
+            name: group.name,
+            folders: [],
+            workspaces: [],
+            idPath: group.id,
+            scope: scopeKey,
+          })
         }
-        // Declared empty groups land BEFORE the members: a declared path that
-        // also carries members is the same node either way (ensure is
-        // idempotent), and declaring first means an empty one still renders.
-        if (slashOn) {
-          for (const segs of explicitSegsOf(explicitWs, idPrefix)) ensure(segs)
+        // Sibling order comes from workspaceGroupsOf() already sorted by
+        // (order, name); appending in sequence keeps each level ordered.
+        for (const group of records) {
+          const node = nodes.get(group.id)
+          const parent = group.parentId ? nodes.get(group.parentId) : null
+          if (parent) parent.folders.push(node)
+          else root.folders.push(node)
         }
         for (const workspace of wsList) {
-          const segs = splitTitleSegs(workspace.title)
-          const folderPath = segs.slice(0, -1).join('/')
-          const leaf = segs.length > 0 ? segs[segs.length - 1] : (basename(workspace.path) || String(workspace.title || '') || String(workspace.workspaceId || ''))
           const subList = childrenOf.get(workspace.workspaceId)
-          // The disk level this workspace OWNS — its declared groups file here.
+          // The disk level this workspace OWNS — its folders file here.
           const subPrefix = (idPrefix !== '' ? idPrefix + '//' : '') + workspace.workspaceId
+          const fallback = basename(workspace.path) || String(workspace.title || '') || String(workspace.workspaceId || '')
           const entry = {
             workspaceId: workspace.workspaceId,
             title: String(workspace.title || ''),
             path: String(workspace.path || ''),
             sessionIds: Array.isArray(workspace.sessionIds) ? workspace.sessionIds : [],
-            leaf,
-            folderPath,
+            // A title is a label, never a path: keep the whole string.
+            leaf: String(workspace.title || '') || fallback,
+            folderPath: '',
+            groupId: undefined,
             subPrefix,
             sub: subList ? buildLevel(subList, subPrefix) : null,
           }
-          // Name layer OFF ('disk' mode): skip it — workspaces mount
-          // straight at their disk level; the DISK layer is a filesystem
-          // fact and stays.
           if (!slashOn) {
-            entry.leaf = String(workspace.title || '') || leaf
-            entry.folderPath = ''
             root.workspaces.push(entry)
             continue
           }
-          ensure(segs.slice(0, -1)).workspaces.push(entry)
-        }
-        // Group order: the NAME sort is only the seed. v0.36.4 keeps a
-        // persisted per-parent name list (folderOrder) so a dragged group
-        // keeps its place — before this the drop committed the registry
-        // order but the renderer re-sorted by name, which is why dragging a
-        // group row looked like a no-op. Names absent from the stored list
-        // (a just-created group) sort after the known ones by locale.
-        // v0.36.5: the SAME list may also carry "w:<workspaceId>" tokens,
-        // which interleave a BARE workspace row with the group rows of its
-        // level. Before this a level always rendered every folder first and
-        // every workspace after, so a top-level workspace could never be
-        // dropped "as the first row" — the probe showed the commit landing
-        // but the row staying at the bottom ("插到第一个永远失败").
-        // Tokens absent from the list (a new member, a workspace that just
-        // moved in) append in the default order: groups first, then
-        // workspaces in registry order.
-        const orderOf = (parentKey) => {
-          if (!folderOrder || typeof folderOrder !== 'object') return null
-          const list = folderOrder[parentKey]
-          return Array.isArray(list) ? list : null
+          const groupId = workspaceGroupIdOf(groups, workspace.workspaceId, scopeKey)
+          const node = groupId ? nodes.get(groupId) : null
+          if (node) {
+            entry.folderPath = groupId
+            entry.groupId = groupId
+            node.workspaces.push(entry)
+          } else {
+            root.workspaces.push(entry)
+          }
         }
         const sortRec = (node, parentKey) => {
-          const order = orderOf(parentKey)
-          const names = order
-            ? order.filter((token) => typeof token === 'string' && token !== '' && !token.startsWith('w:'))
-            : null
-          if (names && names.length) {
-            const rank = new Map()
-            for (let i = 0; i < names.length; i += 1) rank.set(names[i], i)
-            node.folders.sort((a, b) => {
-              const ra = rank.has(a.name) ? rank.get(a.name) : names.length
-              const rb = rank.has(b.name) ? rank.get(b.name) : names.length
-              if (ra !== rb) return ra - rb
-              return a.name.localeCompare(b.name, 'zh')
-            })
-          } else {
-            node.folders.sort((a, b) => a.name.localeCompare(b.name, 'zh'))
-          }
-          // Level identity every workspace row carries into its drag payload:
-          // the mixed reorder is siblings-only, so the drop gate compares it
-          // with parentKeyOf(target group idPath).
+          // Level identity every workspace row carries into its drag payload;
+          // siblings-only reorder compares it with the target's levelKey.
           for (const w of node.workspaces) w.levelKey = parentKey
-          // Mixed display sequence of THIS level: the persisted order first
-          // (groups and bare workspaces interleaved), then whatever the list
-          // does not mention, groups before workspaces.
-          const folderByName = new Map(node.folders.map((child) => [child.name, child]))
-          const wsById = new Map(node.workspaces.map((w) => [w.workspaceId, w]))
-          const seq = []
-          const seenFolders = new Set()
-          const seenWorkspaces = new Set()
-          for (const token of order || []) {
-            if (typeof token !== 'string' || token === '') continue
-            if (token.startsWith('w:')) {
-              const id = token.slice(2)
-              const entry = wsById.get(id)
-              if (!entry || seenWorkspaces.has(id)) continue
-              seq.push({ kind: 'ws', entry })
-              seenWorkspaces.add(id)
-            } else {
-              const child = folderByName.get(token)
-              if (!child || seenFolders.has(token)) continue
-              seq.push({ kind: 'folder', node: child })
-              seenFolders.add(token)
-            }
-          }
-          for (const child of node.folders) if (!seenFolders.has(child.name)) seq.push({ kind: 'folder', node: child })
-          for (const w of node.workspaces) if (!seenWorkspaces.has(w.workspaceId)) seq.push({ kind: 'ws', entry: w })
-          node.seq = seq
-          for (const child of node.folders) sortRec(child, child.idPath)
+          // Explicit groups are rows too, so render groups first and the bare
+          // workspaces after them in registry order (no title interleaving).
+          node.seq = node.folders.map((child) => ({ kind: 'folder', node: child }))
+            .concat(node.workspaces.map((entry) => ({ kind: 'ws', entry })))
+          for (const child of node.folders) sortRec(child, child.id)
         }
         sortRec(root, idPrefix)
         return root
@@ -1136,58 +1012,6 @@ window.__ModuleLoader__.load({
       ? 1
       : node.workspaces.reduce((sum, w) => sum + 1 + (w.sub ? countWorkspaces(w.sub) : 0), 0)
         + node.folders.reduce((sum, f) => sum + countWorkspaces(f), 0))
-
-    /**
-     * VS Code-style single-child chain compression (preference-controlled):
-     * a folder level holding exactly ONE child and nothing else merges into a
-     * single display row; a chain ending in one workspace becomes that
-     * workspace row with the merged label. Only presentation changes; the
-     * underlying workspace/title data is untouched.
-     *
-     * The merged label is the chain RELATIVE to the first un-compressed
-     * ancestor (VS Code explorer behaviour): a chain a/b/c holding only
-     * workspace W shows "a/b/c/W" at the root, but the same chain nested
-     * inside a populated folder "a" shows "b/c/W". Labels are therefore
-     * assembled from RELATIVE segments (segs + pure leaf name) and only
-     * materialised into a display node at the chain's top — the pre-0.8 code
-     * prefixed each recursion level with the FULL node.path, so nested chains
-     * rendered duplicated prefixes like "1/2/1/2/3/A".
-     */
-    const materializeChain = (chain) => chain.kind === 'ws'
-      ? {
-        kind: 'ws',
-        path: chain.path,
-        workspace: { ...chain.workspace, leaf: chain.segs.join('/') + '/' + chain.pure, title: chain.workspace.title, folderPath: '' },
-        folders: [],
-        workspaces: [],
-      }
-      : { kind: 'folder', path: chain.path, name: chain.segs.join('/'), folders: chain.folders, workspaces: chain.workspaces }
-
-    function compressTree(node) {
-      const folders = (node.folders || []).map(compressTree)
-      const workspaces = node.workspaces || []
-      if (workspaces.length === 0 && folders.length === 1) {
-        // Continue the chain upward: one more relative segment in front of
-        // whatever the child chain accumulated. path stays the DEEPEST full
-        // path (expansion identity); the label is joined only at the top.
-        const child = folders[0]
-        return {
-          kind: child.kind,
-          path: child.path,
-          segs: [node.name].concat(child.segs || []),
-          pure: child.pure,
-          workspace: child.workspace,
-          folders: child.folders,
-          workspaces: child.workspaces,
-        }
-      }
-      if (folders.length === 0 && workspaces.length === 1) {
-        return { kind: 'ws', path: node.path, segs: [node.name], pure: workspaces[0].leaf, workspace: workspaces[0], folders: [], workspaces: [] }
-      }
-      // Chain top (multiple children, or a mix): children are materialised
-      // relative to this node; this node itself keeps its single name.
-      return { kind: 'folder', path: node.path, segs: [node.name], folders: folders.map(materializeChain), workspaces }
-    }
 
     /* ============================== styles ============================ */
     // CSS ships in the package-local chunk client.styles.js. The empty
@@ -1327,7 +1151,7 @@ window.__ModuleLoader__.load({
       // LITERAL, not a spread of DEFAULT_APPEARANCE: init() is eval-harness
       // friendly (no cross-section reference), and the smoke suite asserts the
       // two stay in lockstep field by field.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { compactChains: true, sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' } }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk', sessionTitleSlash: true, workspaceTitleSlash: false, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' } }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       // NOTE: hydration REPLACES the state with the persisted whole value —
       // init defaults never merge. Every action must tolerate a missing key
       // (states persisted by older plugin versions lack sessionGroups), and
@@ -1483,24 +1307,9 @@ window.__ModuleLoader__.load({
     // One plain-object batch pass per snapshot (issue #1). Unchanged scans
     // cost one loop with zero allocation; only real changes mark dirty;
     // eviction runs once per changed batch followed by ONE debounced save.
-    // v0.30.2 conversation-following titles: keep the "/" grouping prefix
-    // when an automatic rename replaces only the leaf. prev is the LAST
-    // title shown for the session (grafted display included); next is the
-    // fresh wire title. Returns the grafted full title, or undefined when
-    // next must stand alone: prev missing/prefix-free (nothing to keep),
-    // next blank, or next carrying "/" itself (a deliberate regroup or a
-    // self-grouping auto name — respected verbatim).
-    const graftTitleDisplay = (prev, next) => {
-      if (typeof prev !== 'string' || typeof next !== 'string') return undefined
-      const segs = prev.split('/')
-      if (segs.length < 2) return undefined
-      while (segs.length > 1 && segs[segs.length - 1] === '') segs.pop()
-      if (segs.length < 2) return undefined
-      if (next === '' || next.includes('/')) return undefined
-      segs.pop() // drop the old leaf: only the group prefix survives
-      return segs.join('/') + '/' + next
-    }
-
+    // v0.47.0: titles are plain labels. The cache only feeds the cold-restart
+    // fallback window, so it records the wire title verbatim and never grafts
+    // prefixes (the old "/" grouping hack is gone).
     const rememberAllTitles = (list) => {
       if (!list || !list.byId) return false
       const byId = titleCache.byId
@@ -1511,16 +1320,11 @@ window.__ModuleLoader__.load({
         if (!summary || summary.blank) continue
         const title = summary.title
         if (typeof title !== 'string' || title === '') continue
-        // A user rename is authoritative: never graft a stale display onto it,
-        // and drop a display left by an earlier automatic rename (issue #25).
-        const userAuthored = titleSourceOf(summary) === 'user'
         const prev = byId[id]
-        if (prev && prev.title === title && (!userAuthored || prev.display === undefined)) continue
-        const base = prev ? (prev.display || prev.title) : undefined
-        const grafted = userAuthored ? undefined : graftTitleDisplay(base, title)
-        const entry = { title: title, at: now }
-        if (grafted !== undefined) entry.display = grafted
-        byId[id] = entry
+        if (prev && prev.title === title && prev.display === undefined) continue
+        // Legacy entries may still carry a display grafted by an older
+        // version; rewriting the record drops it on the next snapshot.
+        byId[id] = { title: title, at: now }
         changed = true
       }
       if (!changed) return false
@@ -1541,7 +1345,7 @@ window.__ModuleLoader__.load({
     // mirror path — the local snapshot is authoritative at render time.
     let prefsScopeRef = null
     // Only fields that exist in the host Config schema are writable there.
-    const HOST_CONFIG_FIELDS = new Set(['compactChains', 'statusPulse', 'styling', 'appearance'])
+    const HOST_CONFIG_FIELDS = new Set(['statusPulse', 'styling', 'appearance'])
     const scopeSet = (field, value) => {
       const scope = prefsScopeRef
       if (!scope || typeof scope.set !== 'function') return Promise.resolve(false)
@@ -1639,6 +1443,183 @@ window.__ModuleLoader__.load({
       console.warn('[dsh-better-workspace] workspace preset store write failed', error)
       return false
     })
+
+    /* ================= explicit groups (v0.47.0) ================== */
+
+    // Groups are application state hosted in one plugin-owned document
+    // ($DSH_HOME/storages/better-workspace/groups.json). The browser keeps a
+    // live copy for rendering and sends every change through the host so two
+    // windows of the same profile converge. Titles are NOT part of this
+    // protocol: a "/" in a name is plain text.
+    const GROUP_API = '/api/better-workspace/groups'
+    const EMPTY_GROUP_STATE = Object.freeze({
+      version: 1,
+      revision: 0,
+      sessionGroups: {},
+      sessionMembers: {},
+      workspaceGroups: {},
+      workspaceMembers: {},
+      migration: {},
+    })
+    let groupState = EMPTY_GROUP_STATE
+    let groupLoad = null
+    const groupListeners = new Set()
+    const notifyGroups = () => {
+      for (const listener of Array.from(groupListeners)) {
+        try { listener() } catch { /* one stale subscriber must not stop the rest */ }
+      }
+    }
+    const publishGroupState = (snapshot) => {
+      groupState = snapshot && typeof snapshot === 'object' && snapshot.sessionGroups
+        ? snapshot
+        : EMPTY_GROUP_STATE
+      notifyGroups()
+    }
+    const getGroupState = () => groupState
+    const groupRequest = async (method, payload) => {
+      const init = {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload || {}),
+      }
+      let response
+      try {
+        const transport = globalThis.__DSH_TRANSPORT__
+        response = transport && typeof transport.fetch === 'function'
+          ? await transport.fetch(`${GROUP_API}/${method}`, init)
+          : await fetch(`${GROUP_API}/${method}`, init)
+      } catch (error) {
+        throw new Error('group store unreachable: ' + (error instanceof Error ? error.message : String(error)))
+      }
+      let body = null
+      try { body = await response.json() } catch { body = null }
+      if (body === null || body.ok !== true) {
+        throw new Error(body && body.error && body.error.message ? body.error.message : `HTTP ${response.status}`)
+      }
+      return body.value || {}
+    }
+    const loadGroupState = () => {
+      if (groupLoad !== null) return groupLoad
+      groupLoad = groupRequest('snapshot', {}).then((value) => {
+        publishGroupState(value.snapshot)
+        return groupState
+      }, (error) => {
+        console.warn('[dsh-better-workspace] group store read failed', error)
+        groupLoad = null
+        return groupState
+      })
+      return groupLoad
+    }
+    const subscribeGroupState = (listener) => {
+      groupListeners.add(listener)
+      void loadGroupState()
+      return () => { groupListeners.delete(listener) }
+    }
+    const useGroupState = () => {
+      React.useEffect(() => { void loadGroupState() }, [])
+      if (!HAS_USE_SYNC_EXTERNAL_STORE) return groupState
+      return React.useSyncExternalStore(subscribeGroupState, getGroupState)
+    }
+    const applyGroupOps = (ops) => {
+      if (!Array.isArray(ops) || ops.length === 0) return Promise.resolve(true)
+      return groupRequest('mutate', { ops }).then((value) => {
+        publishGroupState(value.snapshot)
+        return true
+      }, (error) => {
+        console.warn('[dsh-better-workspace] group store write failed', error)
+        return false
+      })
+    }
+    const migrateGroupState = (payload) => groupRequest('migrate', payload).then((value) => {
+      if (value.snapshot) publishGroupState(value.snapshot)
+      return value
+    }, (error) => {
+      console.warn('[dsh-better-workspace] group migration failed', error)
+      return null
+    })
+
+    // Group rows are identified by id, never by a joined path. Sibling order
+    // is the persisted `order` field; names are only a tiebreaker.
+    const groupOrderCompare = (a, b) => (a.order - b.order) || String(a.name).localeCompare(String(b.name), 'zh')
+    const sessionGroupsOf = (state, workspaceId) => {
+      const out = []
+      for (const [id, group] of Object.entries((state && state.sessionGroups) || {})) {
+        if (group && group.workspaceId === workspaceId) out.push({ ...group, id })
+      }
+      return out.sort(groupOrderCompare)
+    }
+    const workspaceGroupsOf = (state, scopeKey) => {
+      const out = []
+      for (const [id, group] of Object.entries((state && state.workspaceGroups) || {})) {
+        if (group && group.scopeKey === scopeKey) out.push({ ...group, id })
+      }
+      return out.sort(groupOrderCompare)
+    }
+    const sessionGroupIdOf = (state, sessionId) => {
+      const member = state && state.sessionMembers ? state.sessionMembers[sessionId] : undefined
+      return member && state.sessionGroups && state.sessionGroups[member.groupId] ? member.groupId : undefined
+    }
+    const workspaceGroupIdOf = (state, workspaceId, scopeKey) => {
+      const member = state && state.workspaceMembers ? state.workspaceMembers[workspaceId] : undefined
+      if (!member) return undefined
+      const group = state.workspaceGroups ? state.workspaceGroups[member.groupId] : undefined
+      if (!group || group.scopeKey !== scopeKey) return undefined
+      return member.groupId
+    }
+
+    // One group id resolves to exactly one record: session groups carry
+    // workspaceId, workspace groups carry scopeKey. Everything below works on
+    // ids so a rename never changes where a row lives.
+    const groupRecordOf = (state, id) => {
+      if (!state || !id) return null
+      return (state.sessionGroups && state.sessionGroups[id])
+        || (state.workspaceGroups && state.workspaceGroups[id])
+        || null
+    }
+    const groupKindOf = (state, id) => {
+      if (!state || !id) return null
+      if (state.sessionGroups && state.sessionGroups[id]) return 'session'
+      if (state.workspaceGroups && state.workspaceGroups[id]) return 'workspace'
+      return null
+    }
+    const groupScopeOf = (state, id) => {
+      const record = groupRecordOf(state, id)
+      if (!record) return null
+      return record.workspaceId !== undefined ? record.workspaceId : record.scopeKey
+    }
+    const groupParentOf = (state, id) => {
+      const record = groupRecordOf(state, id)
+      return record ? (record.parentId || null) : null
+    }
+    const groupIsDescendantOf = (state, id, ancestorId) => {
+      let current = id
+      const seen = new Set()
+      while (current && !seen.has(current)) {
+        if (current === ancestorId) return true
+        seen.add(current)
+        current = groupParentOf(state, current)
+      }
+      return false
+    }
+    const siblingGroupIdsOf = (state, kind, scope, parentId) => {
+      const bag = kind === 'session' ? state.sessionGroups : state.workspaceGroups
+      const out = []
+      for (const [id, group] of Object.entries(bag || {})) {
+        if (!group) continue
+        const groupScope = kind === 'session' ? group.workspaceId : group.scopeKey
+        if (groupScope !== scope) continue
+        if ((group.parentId || null) !== (parentId || null)) continue
+        out.push({ ...group, id })
+      }
+      return out.sort(groupOrderCompare).map((group) => group.id)
+    }
+    let groupIdSeed = 0
+    const newGroupId = (kind) => {
+      groupIdSeed += 1
+      const rand = Math.random().toString(36).slice(2, 8)
+      return (kind === 'session' ? 'sg_' : 'wg_') + Date.now().toString(36) + '_' + groupIdSeed.toString(36) + rand
+    }
+
     // rc.1: the shared context menu owns the popup, so its captured target
     // (not our local ctx) decides which row keeps the open state. Capability
     // probing stays inside the callbacks — if the optional service is absent,
@@ -1851,17 +1832,17 @@ window.__ModuleLoader__.load({
      * "New group" dialog (v0.17.0). Three decisions, top to bottom:
      *
      *  1. WHICH LAYER — session groups, or workspace groups. A single segmented
-     *     pair of buttons; the workspace side only exists while "/" grouping is
-     *     on for workspaces, and a host where only one layer is live renders no
-     *     switch at all (the wording of the header button already promised it).
+     *     pair of buttons; the workspace side is hidden in the disk-only view
+     *     mode, and a host where only one layer is live renders no switch at
+     *     all (the wording of the header button already promised it).
      *  2. WHERE — an expandable TREE of containers rather than a flat dropdown:
      *     the parent is picked visually, so "under this workspace" and "inside
      *     that group" read the same way they do in the sidebar.
-     *  3. WHAT — the new group's name ("a/b" nests).
+     *  3. WHAT — the new group's name. It is free text: "/" never nests.
      *
-     * Declared-empty groups did not use to exist (a group was a projection of
-     * member titles, so a member-less one could not be represented); this dialog
-     * writes the declaration itself, which is why it is not the move dialog.
+     * A group is a first-class record in the host group store (v0.47.0), so a
+     * member-less one is a real row; this dialog writes the record itself,
+     * which is why it is not the move dialog.
      */
     function GroupNewDialog(props) {
       const { kinds, initialKind, treeOf, label, onConfirm, onClose, t } = props
@@ -1874,10 +1855,10 @@ window.__ModuleLoader__.load({
       const toggle = (id) => setOpenKeys((prev) => ({ ...prev, [id]: !prev[id] }))
       const pick = (node) => { if (node.pickable === false) return; setPicked(node); setError('') }
       const submit = () => {
-        const clean = String(name).split('/').filter((s) => s !== '').join('/')
+        const clean = String(name).trim()
         if (clean === '') { setError(t('group.new.empty')); return }
         if (!picked) { setError(t('group.new.pickFirst')); return }
-        onConfirm(kind, picked.scope, picked.path === '' ? clean : picked.path + '/' + clean)
+        onConfirm(kind, picked.scope, picked.parentId || '', clean)
       }
       const renderNodes = (list, depth) => {
         const out = []
@@ -3553,11 +3534,8 @@ window.__ModuleLoader__.load({
     function BetterWorkspaceSettings({ useStore, actions, t }) {
       const prefs = useStore ? (useStore(s => s.prefs) || {}) : {}
       const localStyling = useStore ? (useStore(s => s.styling) || {}) : {}
-      const compactChains = prefs.compactChains !== false
       const statusPulse = prefs.statusPulse !== false
       const rowActions = prefs.rowActions !== false
-      // v0.30.2: auto titles keep the '/' group prefix — on unless opted out.
-      const graftPrefix = prefs.graftTitlePrefix !== false
       // Auto color + icon for new items (v0.24.0): OFF unless explicitly on —
       // the switch is opt-in, and an absent key means off.
       const autoStyle = prefs.autoStyle === true
@@ -3628,18 +3606,6 @@ window.__ModuleLoader__.load({
         StyleNode(),
         fold('settings.group.tree',
         E('div', { className: 'bw-setting-row' },
-          E('div', { className: 'bw-setting-label' }, t('settings.compactChains')),
-          E('button', {
-            type: 'button',
-            role: 'switch',
-            'aria-checked': compactChains,
-            'aria-label': t('settings.compactChains'),
-            className: cls('bw-switch', compactChains && 'bw-switch-on'),
-            onClick: () => { setPref('compactChains', !compactChains) },
-          }, E('span', { className: 'bw-switch-thumb' })),
-        ),
-        E('div', { className: 'bw-hint' }, t('settings.compactChains.hint')),
-        E('div', { className: 'bw-setting-row', style: { marginTop: 10 } },
           E('div', { className: 'bw-setting-label' }, t('settings.workspaceGroup')),
           E('div', { className: 'bw-seg' },
             E('button', {
@@ -3695,18 +3661,6 @@ window.__ModuleLoader__.load({
         ),
         fold('settings.group.interaction',
         E('div', { className: 'bw-setting-row' },
-          E('div', { className: 'bw-setting-label' }, t('settings.graft.title')),
-          E('button', {
-            type: 'button',
-            role: 'switch',
-            'aria-checked': graftPrefix,
-            'aria-label': t('settings.graft.title'),
-            className: cls('bw-switch', graftPrefix && 'bw-switch-on'),
-            onClick: () => { setPref('graftTitlePrefix', !graftPrefix) },
-          }, E('span', { className: 'bw-switch-thumb' })),
-        ),
-        E('div', { className: 'bw-hint' }, t('settings.graft.hint')),
-        E('div', { className: 'bw-setting-row', style: { marginTop: 10 } },
           E('div', { className: 'bw-setting-label' }, t('settings.rowActions')),
           E('button', {
             type: 'button',
@@ -3912,9 +3866,6 @@ window.__ModuleLoader__.load({
       const groupMode = typeof useStore === 'function'
         ? useStore(state => workspaceGroupModeOf(state && state.workspaceGroupMode, state && state.workspaceTitleSlash))
         : 'disk'
-      const compactChains = typeof useStore === 'function'
-        ? useStore(state => !state || !state.prefs || state.prefs.compactChains !== false)
-        : true
       const wsFolders = typeof useStore === 'function'
         ? useStore(state => (state && state.folders && state.folders.ws) || EMPTY_FOLDERS)
         : EMPTY_FOLDERS
@@ -3933,6 +3884,7 @@ window.__ModuleLoader__.load({
       const [flowOpen, setFlowOpen] = React.useState(false)
       const [picking, setPicking] = React.useState(false)
       const [errorText, setErrorText] = React.useState(null)
+      const groups = useGroupState()
 
       // Same resolved first-use name as the sidebar (see withDisplayTitles):
       // the picker must label a Workspace exactly like the tree does.
@@ -3942,13 +3894,12 @@ window.__ModuleLoader__.load({
         () => withDisplayTitles(rawItems, defaultWorkspaceName),
         [rawItems, defaultWorkspaceName],
       )
-      // Same construction the sidebar runs (buildTree + optional chain
-      // compression), so both surfaces answer the same view options.
-      const tree = React.useMemo(() => {
-        const built = buildTree(items, groupMode, wsFolders, pickerFolderOrder)
-        if (!compactChains) return built
-        return { ...built, folders: built.folders.map((f) => materializeChain(compressTree(f))), workspaces: built.workspaces }
-      }, [items, groupMode, wsFolders, pickerFolderOrder, compactChains])
+      // Same construction the sidebar runs, so both surfaces answer the same
+      // view options; explicit groups keep one row each (v0.47.0).
+      const tree = React.useMemo(
+        () => buildTree(items, groupMode, wsFolders, pickerFolderOrder, groups),
+        [items, groupMode, wsFolders, pickerFolderOrder, groups],
+      )
 
       const rows = React.useMemo(() => {
         const out = []
@@ -3990,9 +3941,6 @@ window.__ModuleLoader__.load({
           if (deep !== false && entry.sub) levelRows(entry.sub, depth + 1)
         }
         const folderRows = (node, depth) => {
-          // compressTree materialises a single-child chain ending in exactly
-          // one workspace as a 'ws' row: that row IS the workspace row.
-          if (node.kind === 'ws') { workspaceRows({ workspace: node.workspace }, depth, true); return }
           const idPath = node.idPath || node.path
           const collapsed = isFolded(idPath)
           out.push(E(PickerRow, {
@@ -4152,6 +4100,10 @@ window.__ModuleLoader__.load({
       // applies the same map when it creates a session; the dialog below is
       // only the editing surface.
       const workspacePresetOverrides = useWorkspacePresetOverrides()
+      // Explicit group state (v0.47.0): the host document is the single
+      // authority for group rows and membership. Reading it here subscribes
+      // the whole tree, so a write from another window lands as a re-render.
+      const groups = useGroupState()
 
       if (typeof useWorkspaces !== 'function' || typeof useSessions !== 'function') {
         console.error('[dsh-better-workspace] standard snapshot hooks missing; browser renders nothing')
@@ -4224,7 +4176,9 @@ window.__ModuleLoader__.load({
       // every pre-0.21 workspaceSlash gate keeps working unchanged.
       const workspaceGroupMode = useStore
         ? workspaceGroupModeOf(useStore(s => s.workspaceGroupMode), useStore(s => s.workspaceTitleSlash))
-        : 'disk'
+        : 'disk-slash'
+      // The name layer carries the EXPLICIT workspace groups; 'disk' keeps the
+      // official folder-only view and hides that layer (the group button too).
       const workspaceSlash = workspaceGroupMode !== 'disk'
       // Collapsible Ungrouped block (v0.21.0, issue #6); default open.
       const ungroupedOpen = useStore ? (useStore(s => s.ungroupedOpen) !== false) : true
@@ -4243,7 +4197,6 @@ window.__ModuleLoader__.load({
       // store (immediate echo + fallback) AND, for the four Config fields, the
       // current profile's ConfigForm. Computed from the CURRENT rendered values.
       const shared = makeSharedWrites(actions, stylingMap)
-      const compactChains = prefsMap.compactChains !== false
       const statusPulse = prefsMap.statusPulse !== false
       // Session-action surface gate (v0.20.0): the hover quick buttons. The
       // right-click ctx menu is always on since the in-row "..." triggers
@@ -4466,22 +4419,9 @@ window.__ModuleLoader__.load({
         : {}
       const rememberedTitleOf = (id) => (remembered[id] ? remembered[id].title : undefined)
 
-      // v0.30.2 conversation-following titles: the wire carries no source
-      // marker (user vs provider rename), so grafting is shape-based —
-      // remembered display (prefix + previous leaves) wins only while the
-      // wire title stays group-less. A wire title with "/" and manual
-      // renames (renameByUser forgets the display) always stand verbatim.
-      const rememberedDisplayOf = (id) => (remembered[id] && typeof remembered[id].display === 'string' ? remembered[id].display : undefined)
-      const rowTitleOf = (id, summary, graftedOn) => {
-        if (graftedOn && titleSourceOf(summary) !== 'user') {
-          const wire = summary && summary.title
-          if (typeof wire === 'string' && wire !== '' && !wire.includes('/')) {
-            const shown = rememberedDisplayOf(id)
-            if (shown) return shown
-          }
-        }
-        return sessionTitleOf(summary, t, rememberedTitleOf(id))
-      }
+      // v0.47.0: titles never group and never graft. A row shows the wire
+      // title, or the cached one while a cold restart has not warmed up yet.
+      const rowTitleOf = (id, summary) => sessionTitleOf(summary, t, rememberedTitleOf(id))
       // Learn real titles from every snapshot: remember exactly what the
       // wire carried (summary.title), never displayTitle — that is already
       // basename-degraded in the very window this patches. Blank rows are
@@ -4762,14 +4702,12 @@ window.__ModuleLoader__.load({
         return Object.keys(style).length > 0 ? style : null
       }
       const keyOf = (kind, payload) => {
-        // Render keys folders by idPath (renderPlainFolder), which prefixes
-        // the ws id to disambiguate same-named groups across disk levels;
-        // saving by payload.path alone made sub-level group styling
-        // unreachable (name-slash group appearance never applied).
-        if (kind === 'folder') return 'folder:' + (payload.idPath || payload.path)
+        // v0.47.0: groups are identified by a stable id, so appearance keys
+        // survive rename and re-parenting. Workspaces and sessions keep their
+        // existing keys.
+        if (kind === 'folder' || kind === 'sgroup') return 'group:' + (payload.groupId || payload.id || payload.idPath || payload.path)
         if (kind === 'workspace') return 'workspace:' + payload.workspaceId
         if (kind === 'session') return 'session:' + payload.id
-        if (kind === 'sgroup') return 'sgroup:' + payload.workspaceId + '|' + payload.path
         return String(kind)
       }
 
@@ -4783,8 +4721,8 @@ window.__ModuleLoader__.load({
           const st = statusOf(id)
           ungrouped.push({
             id,
-            title: rowTitleOf(id, summary, prefsMap.graftTitlePrefix !== false),
-            leaf: rowTitleOf(id, summary, prefsMap.graftTitlePrefix !== false),
+            title: rowTitleOf(id, summary),
+            leaf: rowTitleOf(id, summary),
             blank: !!summary.blank,
             running: (st && st.running !== undefined ? st.running : summary.running) === true,
             completed: summary.completed === true || (st && st.completionUnread === true),
@@ -4793,55 +4731,40 @@ window.__ModuleLoader__.load({
             pending: visiblePendingKind(st && st.pendingInteraction && st.pendingInteraction.kind),
             pinned: pinnedSet.has(id) && !archivedSet.has(id),
             archived: archivedSet.has(id),
-            allowGroups: groupsAllowedFor(summary),
           })
         }
         ungrouped.sort((a, b) => b.updatedAt - a.updatedAt)
         pinnedPartitionInPlace(ungrouped)
       }
 
-      // (v0.36.4) The drag-time chain EXPANSION is retired. Suspending the
-      // merge while a workspace was dragged re-exposed every single-child
-      // chain as folder rows, so the tree visibly re-laid itself one frame
-      // after dragstart and every drop target below the source shifted —
-      // the user report "拖拽中树会乱/落点漂移". Drop targets are now
-      // answered by the stable render; nothing re-flows mid-drag.
+      // v0.47.0: every explicit group renders its OWN row. Chain compression
+      // belonged to the title-projection era, where intermediate folders were
+      // synthetic; on explicit groups it hid the parent (and with it rename /
+      // delete / move), so the merge and its preference are gone. The tree is
+      // rebuilt only from the official registry order, the group records, and
+      // the view mode.
       const tree = React.useMemo(() => {
         // v0.36.11: "workspaces" (groupBy === 'workspace') turns OFF disk
-        // nesting — official semantics — but the NAME tree stays on when the
-        // user enabled one (workspaceGroupMode !== 'disk'). A plain buildTree
-        // mode of 'slash' expresses exactly that: name groups at the root,
-        // every workspace at the top, entry.sub always null.
+        // nesting — official semantics — but the explicit group layer stays
+        // on when the user enabled one (workspaceGroupMode !== 'disk'). A
+        // plain buildTree mode of 'slash' expresses exactly that: groups at
+        // the root, every workspace at the top, entry.sub always null.
         const treeMode = groupBy === 'workspace' && workspaceGroupMode !== 'disk'
           ? 'slash'
           : workspaceGroupMode
-        const built = buildTree(items, treeMode, wsFolders, folderOrderMap)
-        if (!compactChains) return built
-        const folders = built.folders.map((f) => materializeChain(compressTree(f)))
-        // v0.36.5: keep the MIXED root sequence across chain compression —
-        // the compressed node stands in for the raw folder it came from, so
-        // a bare workspace stays interleaved where the user put it.
-        const byName = new Map()
-        for (let i = 0; i < built.folders.length; i += 1) byName.set(built.folders[i].name, folders[i])
-        const seq = Array.isArray(built.seq)
-          ? built.seq.map((item) => item.kind === 'folder' ? { kind: 'folder', node: byName.get(item.node.name) || item.node } : item)
-          : built.seq
-        return { ...built, folders, workspaces: built.workspaces, seq }
-      }, [items, compactChains, groupBy, workspaceGroupMode, wsFolders, folderOrderMap])
-      // UNCOMPRESSED tree, for the new-group dialog only. compressTree merges a
-      // single-child chain into one row that stands for BOTH a group and the
-      // workspace under it — fine for drawing, useless for choosing a
-      // container: one half must stay unselectable and the other must be
-      // selectable, and a merged row cannot be both. (It also carried no
-      // `name`, which is how a lone "E" rendered blank.)
-      // v0.36.11: same groupBy-aware mode as the rendered tree — the
-      // new-group dialog must mirror the hierarchy the user actually sees.
+        return buildTree(items, treeMode, wsFolders, folderOrderMap, groups)
+      }, [items, groupBy, workspaceGroupMode, wsFolders, folderOrderMap, groups])
+      // Tree for the new-group dialog. Since v0.47.0 every group owns its
+      // row, so this is the rendered hierarchy — kept as its own memo because
+      // the dialog also needs the container nodes the sidebar folds away.
+      // Same groupBy-aware mode as the rendered tree.
       const rawTree = React.useMemo(() => buildTree(
         items,
         groupBy === 'workspace' && workspaceGroupMode !== 'disk' ? 'slash' : workspaceGroupMode,
         wsFolders,
         folderOrderMap,
-      ), [items, groupBy, workspaceGroupMode, wsFolders, folderOrderMap])
+        groups,
+      ), [items, groupBy, workspaceGroupMode, wsFolders, folderOrderMap, groups])
       // Disk-layer ancestry for drag semantics (same derivation as buildTree).
       const diskParentMap = React.useMemo(() => diskParentMapOf(items), [items])
 
@@ -4861,8 +4784,8 @@ window.__ModuleLoader__.load({
           const st = statusOf(id)
           rows.push({
             id,
-            title: rowTitleOf(id, summary, prefsMap.graftTitlePrefix !== false),
-            leaf: rowTitleOf(id, summary, prefsMap.graftTitlePrefix !== false),
+            title: rowTitleOf(id, summary),
+            leaf: rowTitleOf(id, summary),
             blank: !!summary.blank,
             running: (st && st.running !== undefined ? st.running : summary.running) === true,
             completed: summary.completed === true || (st && st.completionUnread === true),
@@ -4871,7 +4794,6 @@ window.__ModuleLoader__.load({
             pending: visiblePendingKind(st && st.pendingInteraction && st.pendingInteraction.kind),
             pinned: pinnedSet.has(id) && !archivedSet.has(id),
             archived: archivedSet.has(id),
-            allowGroups: groupsAllowedFor(summary),
           })
         }
         // Browser-local reorder fallback: used only when the injected
@@ -4897,6 +4819,153 @@ window.__ModuleLoader__.load({
         for (const row of rows) if (remaining.has(row.id)) out.push(row)
         return pinnedPartition(out)
       }
+
+      // v0.47.0 one-shot import of the pre-v0.47 title hierarchy. The old
+      // tree was a projection of the titles, so this effect reads those
+      // prefixes ONCE and writes explicit groups; from then on a title is a
+      // label and a later rename never changes the structure. Workspace
+      // folders migrate globally; session groups migrate per workspace as
+      // soon as that workspace's session summaries are loaded. The host
+      // marker makes each write idempotent, and a failed request is retried
+      // on the next store tick instead of being remembered as done.
+      const legacyMigrationRef = React.useRef({ workspace: false, sessions: {}, running: false })
+      const legacyStyleMigratedRef = React.useRef(false)
+      React.useEffect(() => {
+        if (!useStore || phase !== 'ready') return
+        const flags = legacyMigrationRef.current
+        if (flags.running) return
+        flags.running = true
+        const workspacePayload = () => {
+          const childMap = new Map()
+          for (const workspace of storedItems) {
+            const parent = diskParentMap.get(workspace.workspaceId)
+            if (parent === undefined) continue
+            if (!childMap.has(parent)) childMap.set(parent, [])
+            childMap.get(parent).push(workspace)
+          }
+          const payload = { kind: 'workspace', groups: [], members: [] }
+          const walk = (scopeKey, levelItems) => {
+            const declared = wsFolders && Array.isArray(wsFolders[scopeKey]) ? wsFolders[scopeKey] : []
+            // A legacy view that turned slash grouping OFF never treated those
+            // prefixes as groups; importing them now would invent structure.
+            const members = levelItems.map((workspace) => ({ key: workspace.workspaceId, title: String(workspace.title || ''), allowGroups: workspaceGroupMode !== 'disk' }))
+            const orderNamesOf = (parentPath) => {
+              const key = scopeKey === '' ? parentPath : scopeKey + '//' + parentPath
+              const raw = folderOrderMap ? folderOrderMap[key] : null
+              return Array.isArray(raw) ? raw.filter((token) => typeof token === 'string' && token !== '' && !token.startsWith('w:')) : null
+            }
+            const plan = legacyGroupPlan('workspace', scopeKey, declared, members, orderNamesOf)
+            payload.groups.push(...plan.groups)
+            payload.members.push(...plan.members)
+            for (const workspace of levelItems) {
+              const children = childMap.get(workspace.workspaceId)
+              if (children && children.length > 0) {
+                const subScope = scopeKey === '' ? workspace.workspaceId : scopeKey + '//' + workspace.workspaceId
+                walk(subScope, children)
+              }
+            }
+          }
+          const roots = storedItems.filter((workspace) => diskParentMap.get(workspace.workspaceId) === undefined)
+          walk('', roots)
+          return payload
+        }
+        const sessionPayload = (workspace) => {
+          const members = []
+          for (const id of workspace.sessionIds || []) {
+            const summary = list && list.byId ? list.byId[id] : undefined
+            // A summary that has not arrived yet means this workspace is not
+            // ready; do NOT write the marker, retry after the next list tick.
+            if (!summary) return null
+            if (summary.blank === true) continue
+            // Only a host-recorded USER title may become structure: blank,
+            // fallback and provider titles stay flat forever.
+            if (titleSourceOf(summary) !== 'user') continue
+            members.push({ key: id, title: String(summary.title || ''), allowGroups: sessionSlash })
+          }
+          const workspaceId = workspace.workspaceId
+          const declared = sessFolders && Array.isArray(sessFolders[workspaceId]) ? sessFolders[workspaceId] : []
+          const orderNamesOf = (parentPath) => {
+            const raw = sessionGroupOrderMap ? sessionGroupOrderMap[workspaceId + '|' + parentPath] : null
+            return Array.isArray(raw) ? raw.filter((token) => typeof token === 'string' && token !== '') : null
+          }
+          const plan = legacyGroupPlan('session', workspaceId, declared, members, orderNamesOf)
+          return { kind: 'session', workspaceId, groups: plan.groups, members: plan.members }
+        }
+        const run = async () => {
+          try {
+            await loadGroupState()
+            let state = getGroupState()
+            if (!state.migration || !state.migration.legacyWorkspacesAt) {
+              const result = await migrateGroupState(workspacePayload())
+              if (result !== null) flags.workspace = true
+              state = getGroupState()
+            } else {
+              flags.workspace = true
+            }
+            for (const workspace of storedItems) {
+              const workspaceId = workspace.workspaceId
+              if (state.migration && state.migration.legacySessions && state.migration.legacySessions[workspaceId]) {
+                flags.sessions[workspaceId] = true
+                continue
+              }
+              if (flags.sessions[workspaceId]) continue
+              const payload = sessionPayload(workspace)
+              if (payload === null) continue
+              flags.sessions[workspaceId] = true
+              const result = await migrateGroupState(payload)
+              if (result === null) flags.sessions[workspaceId] = false
+              state = getGroupState()
+            }
+          } finally {
+            flags.running = false
+          }
+        }
+        void run()
+      }, [groups, phase, storedItems, list])
+
+      // Old appearance keys were path-derived ('folder:<idPath>' /
+      // 'sgroup:<workspaceId>|<path>'). Rewrite them to 'group:<id>' once the
+      // group document exists, so a migrated group keeps its color/icon.
+      React.useEffect(() => {
+        if (!useStore || legacyStyleMigratedRef.current) return
+        const state = getGroupState()
+        const workspaceGroups = state && state.workspaceGroups ? state.workspaceGroups : {}
+        const sessionGroups = state && state.sessionGroups ? state.sessionGroups : {}
+        if (Object.keys(workspaceGroups).length === 0 && Object.keys(sessionGroups).length === 0) return
+        const pathOf = (id, bag) => {
+          const parts = []
+          const seen = new Set()
+          let current = id
+          while (current && !seen.has(current)) {
+            seen.add(current)
+            const record = bag[current]
+            if (!record) break
+            parts.unshift(record.name)
+            current = record.parentId || null
+          }
+          return parts.join('/')
+        }
+        const keyMap = new Map()
+        for (const [id, group] of Object.entries(workspaceGroups)) {
+          const path = pathOf(id, workspaceGroups)
+          const scope = String(group.scopeKey || '')
+          keyMap.set('folder:' + (scope === '' ? path : scope + '//' + path), id)
+        }
+        for (const [id, group] of Object.entries(sessionGroups)) {
+          keyMap.set('sgroup:' + group.workspaceId + '|' + pathOf(id, sessionGroups), id)
+        }
+        const entries = []
+        for (const [key, value] of Object.entries(stylingMap || {})) {
+          if (!key.startsWith('folder:') && !key.startsWith('sgroup:')) continue
+          const id = keyMap.get(key)
+          if (!id) continue
+          const nextKey = 'group:' + id
+          if (!stylingMap[nextKey]) entries.push([nextKey, value])
+          entries.push([key, null])
+        }
+        if (entries.length > 0) shared.setStylingMany(entries)
+        legacyStyleMigratedRef.current = true
+      }, [groups, stylingMap])
 
       // Search flattens BOTH layers depth-first: every workspace (top level,
       // name groups, disk-nested levels alike) becomes an independent
@@ -5130,179 +5199,169 @@ window.__ModuleLoader__.load({
         },
       }
 
-      /* ----------------------- group move helpers --------------------- */
-      // Grouping is a NAME PROJECTION (v0.12.0 retired explicit empty
-      // groups): a "group" is nothing but the slash-prefix of a title, so
-      // moving an entry means rewriting that prefix — no store key, no
-      // persistence, no schema. Everything below is derived from titles.
+      /* -------------------------- group helpers ------------------------ */
+      // v0.47.0: groups are explicit records in the host store, never a
+      // projection of a title's "/". These helpers read the group snapshot and
+      // turn user-typed paths ("A/B") into record ids only at explicit
+      // create/move time.
 
-      const groupPrefixOf = (title) => {
-        const s = splitTitleSegs(String(title || ''))
-        return s.length > 1 ? s.slice(0, -1).join('/') : ''
-      }
-      const leafOf = (title, fallback) => {
-        const s = splitTitleSegs(String(title || ''))
-        return s.length > 0 ? s[s.length - 1] : (fallback || String(title || ''))
-      }
-      /**
-       * Retitle `title` so its leaf lands in the group `anchorTitle` lives in
-       * (v0.18.0). '' as the anchor group means the root level. Used by the
-       * cross-group session drop: the visible order of session rows is decided
-       * by these groups, so a drop that only reorders the flat list would leave
-       * the row exactly where it was.
-       */
-      // A path-shaped leaf stays ONE opaque row (titleQuotesPath), so an
-      // unwrapped prefix would never become a visible group. Quote it and the
-      // prefix splits while the path stays verbatim inside the quotes. A leaf
-      // from an auto-titled session is opaque for the same reason: its "\/" is
-      // prose, not a group, and the drag itself is the explicit grouping act.
-      const leafForGroup = (leaf, opaque) => {
-        const s = String(leaf || '')
-        if (!s.includes('/')) return s
-        if (/^“[^”]*”$/.test(s) || /^"[^"]*"$/.test(s)) return s
-        return (opaque || titleQuotesPath(s)) ? '“' + s + '”' : s
-      }
-      const titleMovedToGroup = (title, anchorTitle, opts = {}) => {
-        const sourceOpaque = opts.sourceOpaque === true
-        const anchorOpaque = opts.anchorOpaque === true
-        const leaf = sourceOpaque ? String(title || '') : leafOf(title)
-        const group = anchorOpaque ? '' : groupPrefixOf(anchorTitle)
-        // Returning to the root is still a manual rename in the host, which
-        // turns the title's source into 'user'. Quote an opaque leaf so its
-        // prose "/" cannot start forming groups after that rename.
-        if (!group) return leafForGroup(leaf, sourceOpaque)
-        return group + '/' + leafForGroup(leaf, sourceOpaque)
-      }
-      /**
-       * Every existing group path, deduplicated (datalist source). `kind`
-       * narrows it to the name layer the dialog is about: workspace rows
-       * suggest workspace prefixes, session rows session prefixes; the
-       * header picker takes both because it may target either kind.
-       *
-       * Called ONCE when a dialog opens and snapshotted onto the dialog state,
-       * never during render: this walks every workspace and session title, so a
-       * render-time call would redo that walk on every store tick (~44/s while
-       * an agent runs). Same reason `targets` is snapshotted -- see the 0.9.6
-       * lesson in AGENTS.md invariant 6.
-       */
-      const collectGroupPaths = (kind) => {
-        const paths = new Set()
-        const addPrefixes = (title) => {
-          const segs = splitTitleSegs(String(title || ''))
-          for (let i = 1; i < segs.length; i += 1) paths.add(segs.slice(0, i).join('/'))
+      /** Name path of a group record ("A/B"), walked through parentId. */
+      const groupPathOf = (groupId) => {
+        if (!groupId) return ''
+        const state = getGroupState()
+        const segs = []
+        let guard = 0
+        let id = groupId
+        while (id && guard < 64) {
+          const rec = groupRecordOf(state, id)
+          if (!rec) break
+          segs.unshift(rec.name)
+          id = rec.parentId
+          guard += 1
         }
-        for (const workspace of items || []) {
-          if (kind !== 'session') addPrefixes(workspace.title)
-          if (kind !== 'workspace') for (const session of sessionsOf(workspace)) {
-            // An auto-titled session's "/" is prose: it forms no group and must
-            // not be suggested as one (issue #19).
-            if (session.allowGroups === false) continue
-            addPrefixes(session.title)
+        return segs.join('/')
+      }
+      const groupNamesAt = (kind, scope, parentId) => siblingGroupIdsOf(getGroupState(), kind, scope, parentId)
+        .map((id) => { const rec = groupRecordOf(getGroupState(), id); return rec ? rec.name : '' })
+        .filter((name) => name !== '')
+      /** Find an existing group by name path inside one scope. */
+      const findGroupByPath = (kind, scope, path) => {
+        const segs = String(path || '').split('/').filter((seg) => seg !== '')
+        let parentId = null
+        let current = null
+        for (const seg of segs) {
+          const state = getGroupState()
+          const found = siblingGroupIdsOf(state, kind, scope, parentId)
+            .find((id) => { const rec = groupRecordOf(state, id); return rec && rec.name === seg })
+          if (!found) return null
+          current = found
+          parentId = found
+        }
+        return current
+      }
+      /**
+       * Resolve a typed name path to a group id, creating missing levels as
+       * explicit records. The whole chain is one mutate so a half path never
+       * lands. '' means the root level (null).
+       */
+      const ensureGroupPath = async (kind, scope, path) => {
+        const segs = String(path || '').split('/').filter((seg) => seg !== '')
+        if (segs.length === 0) return null
+        const state = getGroupState()
+        let parentId = null
+        const ops = []
+        for (const seg of segs) {
+          const found = siblingGroupIdsOf(state, kind, scope, parentId)
+            .find((id) => { const rec = groupRecordOf(state, id); return rec && rec.name === seg })
+          if (found) { parentId = found; continue }
+          const id = newGroupId(kind)
+          ops.push({ type: 'createGroup', kind, scopeKey: scope, workspaceId: scope, parentId, name: seg, id })
+          parentId = id
+        }
+        if (ops.length > 0) {
+          const ok = await commitGroupOps(ops)
+          if (!ok) throw new Error('group store rejected the new group path')
+        }
+        return parentId
+      }
+      /** Every existing group path of one kind (or both), deduplicated. */
+      const collectGroupPaths = (kind) => {
+        const state = getGroupState()
+        const out = new Set()
+        const add = (bag) => {
+          for (const id of Object.keys(bag || {})) {
+            const path = groupPathOf(id)
+            if (path) out.add(path)
           }
         }
-        return [...paths].sort()
+        if (kind !== 'session') add(state.workspaceGroups)
+        if (kind !== 'workspace') add(state.sessionGroups)
+        return [...out].sort()
       }
       /**
        * Which name layer the header picker may target. The two switches gate
-       * independently, so the picker narrows to whichever layer is ON; the
-       * button itself disappears entirely when neither is (see the header).
+       * independently, so the picker narrows to whichever layer is ON.
        */
       const pickerKindOf = () => workspaceSlash && sessionSlash ? undefined : (workspaceSlash ? 'workspace' : 'session')
-      // The header button opens "new group" (v0.17.0); its wording and its
-      // default layer follow which name layers are live. With workspaces
-      // disk-only there is no workspace-group layer to create into, so the
-      // default is the session layer — and a single live layer means no switch.
       const newGroupLayers = () => (workspaceSlash && sessionSlash ? ['session', 'workspace'] : (workspaceSlash ? ['workspace'] : ['session']))
       const defaultNewGroupLayer = () => (workspaceSlash && !sessionSlash ? 'workspace' : 'session')
       const newGroupLabel = () => (workspaceSlash && sessionSlash ? t('group.new.both') : (workspaceSlash ? t('group.new.ws') : t('group.new.sess')))
 
-      // Container trees for the new-group dialog. Each node carries the exact
-      // write target: `scope` is the store's bags key (the disk level's idPrefix
-      // for workspaces, the workspaceId for sessions) and `path` is the parent
-      // group's name path — the dialog appends the new name to it.
-      // Workspace-GROUP containers: name-group folders only, never the
-      // workspaces themselves. A workspace title is "group/leaf", so with
-      // members A/B, A/C, D and E/F the only groups that exist are A and E —
-      // B, C, D and F are leaves (they are workspaces, not containers), and
-      // offering them would invite a group named after a leaf. Disk nesting is
-      // a workspace fact too, so it is skipped for the same reason.
-      const wsFolderNodesOf = (node) => (node.folders || []).map((f) => ({
-        id: f.scope + '|' + f.path, scope: f.scope, path: f.path, label: folderLabelOf(f), kind: 'folder',
-        children: wsFolderNodesOf(f),
-      }))
-      const sessGroupNodesOf = (node, workspaceId) => (node.groups || []).map((g) => ({
-        id: workspaceId + '|' + g.path, scope: workspaceId, path: g.path, label: g.name, kind: 'sgroup',
-        children: sessGroupNodesOf(g, workspaceId),
-      }))
+      /** Children of one group level as dialog rows, recursing by parentId. */
+      const groupChildNodes = (kind, scope, parentId) => siblingGroupIdsOf(getGroupState(), kind, scope, parentId).map((id) => {
+        const rec = groupRecordOf(getGroupState(), id)
+        return {
+          // Picking a group means "create inside it"; the top-level row is the
+          // only way to file a new root. `scope` stays the disk workspace.
+          id, scope, parentId: id, label: rec ? rec.name : '',
+          kind: kind === 'workspace' ? 'folder' : 'sgroup',
+          children: groupChildNodes(kind, scope, id),
+        }
+      })
+      // Workspace groups exist per disk level (scopeKey). The dialog mirrors
+      // every level: roots of each scope join the top, children hang by id.
+      const wsGroupNodesOf = () => {
+        const state = getGroupState()
+        const scopes = new Set([''])
+        for (const rec of Object.values(state.workspaceGroups || {})) scopes.add(rec.scopeKey || '')
+        const out = []
+        for (const scope of [...scopes].sort()) out.push(...groupChildNodes('workspace', scope, null))
+        return out
+      }
+      /** The disk level (scopeKey) a registered workspace sits in, or null. */
+      const workspaceLevelScopeOf = (node, workspaceId) => {
+        if (!node) return null
+        for (const w of node.workspaces || []) {
+          if (w.workspaceId === workspaceId) return node.scope || ''
+          if (w.sub) { const found = workspaceLevelScopeOf(w.sub, workspaceId); if (found !== null) return found }
+        }
+        for (const f of node.folders || []) { const found = workspaceLevelScopeOf(f, workspaceId); if (found !== null) return found }
+        return null
+      }
+      const sessGroupNodesOf = (workspaceId) => groupChildNodes('session', workspaceId, null)
       const newGroupTreeOf = (kind) => {
-        // The container tree MIRRORS the sidebar's current view mode (v0.17.1):
-        // "workspace tree" offers the real hierarchy (disk nesting + name
-        // groups); the one-level modes ("workspaces" / "flat") render no
-        // hierarchy to mirror, so they fall back to a flat workspace list.
-        // Offering a nesting the sidebar is not showing would be a lie about
-        // where the new group lands.
-        // v0.36.11: "workspaces" + an enabled name layer shows a root-level
-        // name tree — mirror it instead of claiming there is no hierarchy.
         const treeView = groupBy === 'workspace-tree'
           || (groupBy === 'workspace' && workspaceGroupMode !== 'disk')
         if (kind === 'workspace') {
-          // "Top level" IS a real target here (a group at the root of the
-          // workspace tree), so it is a node like any other.
-          // A dedicated top-level row, not a root node that both expands AND
-          // accepts the new name: that read as "pick a spot inside the top
-          // level", and it left no way to say "give me a group NEXT TO A and
-          // E". The row below is that way, and A / E sit beside it as the
-          // top-level groups they actually are.
-          const groups = treeView ? wsFolderNodesOf(rawTree) : []
+          const groups = treeView ? wsGroupNodesOf() : []
           return {
             hint: t('group.new.where'),
-            // The "top level" row sits LAST (user's call): it reads as "and
-            // here is one more, belonging to none of the above" instead of as
-            // a header the others hang under.
-            nodes: [...groups, { id: '@top', scope: '', path: '', label: t('group.new.independent'), kind: 'new', children: [] }],
+            nodes: [...groups, { id: '@top', scope: '', parentId: '', label: t('group.new.independent'), kind: 'new', children: [] }],
           }
         }
-        // A session group lives INSIDE one workspace (folders.sess is keyed by
-        // workspaceId), so there is no "top level" to declare into — the
-        // workspace tree IS the top level, introduced by a plain hint rather
-        // than wrapped in a fake root node (a header row that looked like a
-        // tree node read as a container you could pick).
-        //
-        // The walk follows the SAME tree the sidebar renders (disk nesting
-        // included), not the flat registry list: a child workspace must appear
-        // nested under its parent exactly as it does in "workspace tree" view.
-        // Name-group folders are containers here — a session group cannot be
-        // filed against one (they carry no workspaceId) — so they expand but
-        // refuse selection.
+        // A session group lives inside one workspace; the workspace tree IS
+        // the top level. Disk nesting comes from the workspace registry, so
+        // only workspaces (and their nested sub-levels) are containers here.
         const sessNodesOf = (node) => {
           const out = []
-          for (const f of node.folders || []) {
-            out.push({ id: f.scope + '|' + f.path, scope: '', path: '', label: folderLabelOf(f), kind: 'folder', pickable: false, children: sessNodesOf(f) })
-          }
+          // Explicit workspace groups sit in node.folders, NOT in
+          // node.workspaces. A session group belongs to a workspace, so the
+          // picker must keep listing a workspace even while that workspace is
+          // filed inside a group; otherwise the layer switch claims there is
+          // no workspace at all. Session groups never follow these groups.
+          for (const f of node.folders || []) out.push(...sessNodesOf(f))
           for (const w of node.workspaces || []) {
-            const inner = sessGroupNodesOf(buildSessionTree(sessionsOf(w), sessionSlash, sessFolders, w.workspaceId, sessionGroupOrderMap), w.workspaceId)
             const subNodes = w.sub ? sessNodesOf(w.sub) : []
             out.push({
-              id: w.workspaceId + '|', scope: w.workspaceId, path: '', label: w.leaf || w.title, kind: 'ws',
-              children: [...inner, ...subNodes],
+              id: 'ws:' + w.workspaceId, scope: w.workspaceId, parentId: '', label: w.leaf || w.title, kind: 'ws',
+              children: [...sessGroupNodesOf(w.workspaceId), ...subNodes],
             })
           }
           return out
         }
         if (treeView) return { hint: t('group.new.pickWorkspace'), nodes: sessNodesOf(rawTree) }
-        // One-level modes: every workspace sits at the root, exactly as the
-        // sidebar draws it (raw items — there is no .sub level to nest here).
         const flat = []
         for (const w of items) {
-          const inner = sessGroupNodesOf(buildSessionTree(sessionsOf(w), sessionSlash, sessFolders, w.workspaceId, sessionGroupOrderMap), w.workspaceId)
-          flat.push({ id: w.workspaceId + '|', scope: w.workspaceId, path: '', label: w.leaf || w.title, kind: 'ws', children: inner })
+          flat.push({
+            id: 'ws:' + w.workspaceId, scope: w.workspaceId, parentId: '', label: w.leaf || w.title, kind: 'ws',
+            children: sessGroupNodesOf(w.workspaceId),
+          })
         }
         return { hint: t('group.new.pickWorkspace'), nodes: flat }
       }
       /**
        * Picker entries for the header button: every workspace, then its
-       * sessions — each list present only while its OWN name layer is on, so
-       * the dropdown never offers a container the tree cannot render.
+       * sessions — each list present only while its OWN name layer is on.
        */
       const targetListOf = () => {
         const out = []
@@ -5322,109 +5381,68 @@ window.__ModuleLoader__.load({
           const id = text.slice(5)
           for (const workspace of items || []) {
             const row = sessionsOf(workspace).find((s) => s.id === id)
-            if (row) return { kind: 'session', id: row.id, title: row.title, workspaceId: workspace.workspaceId, allowGroups: row.allowGroups !== false }
+            if (row) return { kind: 'session', id: row.id, title: row.title, workspaceId: workspace.workspaceId }
           }
           return null
         }
         if (text.startsWith('ws:')) {
           const id = text.slice(3)
           const workspace = (items || []).find((w) => w.workspaceId === id)
-          if (workspace) return { kind: 'workspace', id: workspace.workspaceId, title: workspace.title || workspace.leaf }
+          if (workspace) {
+            const scopeKey = workspaceLevelScopeOf(rawTree, id)
+            return { kind: 'workspace', id: workspace.workspaceId, title: workspace.title || workspace.leaf, scopeKey: scopeKey === null ? '' : scopeKey, groupId: workspaceGroupIdOf(getGroupState(), id, scopeKey === null ? '' : scopeKey) }
+          }
         }
         return null
       }
       /**
-       * Commit one "move to group" for all four row kinds. Batch kinds
-       * (folder / sgroup) rewrite the prefix of every member, exactly like
-       * the existing rename-group dialogs; single kinds just retitle the
-       * entry. All paths are user-driven renames, so sessions go through
-       * renameByUser, so the next snapshot records source "user" and the new
-       * prefix becomes a real group.
+       * Commit one explicit "move to group". The typed name is a group PATH
+       * here (deliberate, dialog-only); missing levels are created as records.
+       * No session or workspace TITLE is ever rewritten — a title's "/" is
+       * ordinary text in v0.47.0.
        */
       const submitGroupMove = (target, rawGroup) => {
         if (!target) { setDialog(null); return }
-        const group = normPath(String(rawGroup || ''))
-        // Batch move (v0.44.0, issue #29): the selection bag names many rows
-        // at once, and every one of them gets the same group prefix. Each id
-        // keeps its own leaf, so a batch never overwrites individual names.
-        // Handled FIRST: a batch has no single target title, so the
-        // single-target "unchanged title" shortcut below must not speak for
-        // it — and an empty group ('') is a real verb here (unstacks the
-        // whole selection to the root level).
-        if (target.kind === 'batch') {
-          const workspace = (items || []).find((w) => w.workspaceId === target.workspaceId)
-          if (!workspace) { setDialog(null); return }
-          const byId = new Map(sessionsOf(workspace).map((s) => [s.id, s]))
-          const moving = (target.ids || []).map((id) => byId.get(id)).filter(Boolean)
-          Promise.resolve()
-            .then(async () => {
-              for (const row of moving) {
-                if (row.blank) continue
-                const label = row.allowGroups === false ? String(row.title || '') : leafOf(row.title)
-                const safeLeaf = leafForGroup(label, row.allowGroups === false)
-                const moved = group ? group + '/' + safeLeaf : safeLeaf
-                if (moved === row.title) continue
-                await renameByUser(row.id, moved)
-              }
-            })
-            .then(() => { setSelection(null); setDialog(null) })
-            .catch(fail)
-          return
-        }
-        // One target from here on, so "its leaf under the picked group" is a
-        // single computable title — and rewriting a title to itself is a no-op
-        // worth short-circuiting (it would only churn the host for nothing).
-        const leaf = target.allowGroups === false ? String(target.title || '') : leafOf(target.title)
-        const safe = target.kind === 'session' ? leafForGroup(leaf, target.allowGroups === false) : leaf
-        const next = group ? group + '/' + safe : safe
-        if (next === '' || next === target.title) { setDialog(null); return }
-        if (target.kind === 'workspace') {
-          Promise.resolve()
-            .then(() => renameWorkspace(target.id, next))
-            // The host action is optional; the rename above is the move either
-            // way. rc.1's browserInjected provides insertWorkspaceBefore.
-            .then(() => { if (typeof insertWorkspaceBefore === 'function') insertWorkspaceBefore(target.id) })
-            .then(() => setDialog(null))
-            .catch(fail)
-          return
-        }
-        if (target.kind === 'session') {
-          Promise.resolve()
-            .then(() => renameByUser(target.id, next))
-            .then(() => setDialog(null))
-            .catch(fail)
-          return
-        }
-        if (target.kind === 'folder') {
-          const affected = (items || []).filter((w) => String(w.title || '').startsWith(target.path + '/'))
-          Promise.resolve()
-            .then(async () => {
-              for (const w of affected) {
-                await renameWorkspace(w.workspaceId, next + String(w.title).slice(target.path.length))
-              }
-            })
-            .then(() => setDialog(null))
-            .catch(fail)
-          return
-        }
-        if (target.kind === 'sgroup') {
-          const workspace = (items || []).find((w) => w.workspaceId === target.workspaceId)
-          if (!workspace) { setDialog(null); return }
-          const node = findSessionGroup(buildSessionTree(sessionsOf(workspace), sessionSlash, sessFolders, workspace.workspaceId, sessionGroupOrderMap), target.path)
-          if (!node) { setDialog(null); return }
-          const affected = collectSessionRows(node)
-          Promise.resolve()
-            .then(async () => {
-              for (const row of affected) {
-                if (row.blank) continue
-                await renameByUser(row.id, next + row.title.slice(target.path.length))
-              }
-            })
-            .then(() => setDialog(null))
-            .catch(fail)
-          return
-        }
-        setDialog(null)
+        const path = String(rawGroup || '').trim()
+        Promise.resolve()
+          .then(async () => {
+            if (target.kind === 'batch') {
+              const workspace = (items || []).find((w) => w.workspaceId === target.workspaceId)
+              if (!workspace) return
+              const groupId = await ensureGroupPath('session', target.workspaceId, path)
+              const ids = (target.ids || []).filter(Boolean)
+              if (ids.length === 0) return
+              const ops = ids.map((sessionId) => ({ type: 'assignSession', sessionId, workspaceId: target.workspaceId, groupId }))
+              await commitGroupOps(ops)
+              setSelection(null)
+              return
+            }
+            if (target.kind === 'session') {
+              const workspaceId = target.workspaceId
+              if (!workspaceId) return
+              const groupId = await ensureGroupPath('session', workspaceId, path)
+              if (groupId === (target.groupId || null)) return
+              await commitGroupOps([{ type: 'assignSession', sessionId: target.id, workspaceId, groupId }])
+              return
+            }
+            if (target.kind === 'workspace') {
+              const scope = target.scopeKey === undefined ? '' : target.scopeKey
+              const groupId = await ensureGroupPath('workspace', scope, path)
+              if (groupId === (target.groupId || null)) return
+              await commitGroupOps([{ type: 'assignWorkspace', workspaceId: target.id, groupId }])
+              return
+            }
+            const groupId = target.groupId || target.id
+            const rec = groupRecordOf(getGroupState(), groupId)
+            if (!rec) return
+            const kind = groupKindOf(getGroupState(), groupId)
+            const scope = groupScopeOf(getGroupState(), groupId)
+            const dest = await ensureGroupPath(kind, scope, path)
+            if (dest === groupId) return
+            await commitGroupOps([{ type: 'moveGroup', groupId, parentId: dest }])
+          })
+          .then(() => setDialog(null))
+          .catch(fail)
       }
 
       /* ------------------------- drag & drop -------------------------- */
@@ -5540,6 +5558,12 @@ window.__ModuleLoader__.load({
         const over = drag.over
         return over && over.kind === 'workspace' && over.target === workspaceId ? over.half : null
       }
+      // A session (or a session group) dragged onto its own workspace row goes
+      // back to that workspace's root level.
+      const wsRootDropActive = (workspaceId) => drag !== null && drag.over !== null && drag.over.kind === 'ws-root' && drag.over.target === workspaceId && (dragMatches('session') || dragMatches('sgroup'))
+      // A group block hovering the disk-level row that owns it lights the same
+      // framed INTO a group row gets: the middle band means "put inside".
+      const wsGroupIntoActive = (workspaceId) => dragMatches('folder') && drag.over !== null && drag.over.kind === 'workspace' && drag.over.target === workspaceId && drag.over.folderLift === true
       // Folder rows light up for a workspace drop (regroup one workspace)
       // AND a folder drop (whole-group move) alike — the INTO band only:
       // an edge-band reorder slot draws the official insert line instead.
@@ -5561,26 +5585,21 @@ window.__ModuleLoader__.load({
             event.dataTransfer.effectAllowed = 'move'
             event.dataTransfer.setData('text/plain', workspace.workspaceId)
           } catch { /* drag payload is best-effort */ }
-          // Drag identity derives from the RAW title, never the displayed leaf:
-          // a compressed single-chain row shows "group/workspace" as its leaf with
-          // folderPath '' — carrying that would make move-into / cross-folder
-          // drops rebuild titles like "x/group/workspace". The real leaf and
-          // folder keep every drop target's rename correct.
-          const segs = splitTitleSegs(workspace.title)
-          const sourceLeaf = segs.length > 0 ? segs[segs.length - 1] : (workspace.leaf || String(workspace.workspaceId))
-          // ...unless the name layer is OFF: the tree then renders no groups at
-          // all, so reporting a folder here would make every drop look like a
-          // cross-group move and rewrite the title behind the user's back.
-          // With '' on both sides the drop stays pure reordering.
-          const sourceFolder = workspaceSlash && segs.length > 1 ? segs.slice(0, -1).join('/') : ''
-          // Deferred by one frame on purpose (Chromium cancels a just-started
-          // drag whose source element is moved out from under the cursor; see
-          // wsDragArmTimer above). By the next frame the gesture has settled
-          // and the chain expansion is an ordinary mid-drag update.
           if (wsDragArmTimer.current !== null) clearTimeout(wsDragArmTimer.current)
           wsDragArmTimer.current = setTimeout(() => {
             wsDragArmTimer.current = null
-            setDrag({ kind: 'workspace', source: { workspaceId: workspace.workspaceId, leaf: sourceLeaf, folderPath: sourceFolder, disk: diskParentMap.get(workspace.workspaceId), levelKey: workspace.levelKey || '' }, over: null })
+            setDrag({
+              kind: 'workspace',
+              source: {
+                workspaceId: workspace.workspaceId,
+                groupId: workspace.groupId || null,
+                leaf: workspace.leaf || String(workspace.workspaceId),
+                folderPath: workspace.groupId || '',
+                disk: diskParentMap.get(workspace.workspaceId),
+                levelKey: workspace.levelKey || '',
+              },
+              over: null,
+            })
           }, 0)
         },
         onDragEnd: () => {
@@ -5591,27 +5610,23 @@ window.__ModuleLoader__.load({
           dragCancelledRef.current = false
           const live = dragStateRef.current
           setDrag(null)
-          // v0.36.10: same resting-drag fallback as the folder dragEnd.
           if (committed || cancelled || !live || live.kind !== 'workspace' || !live.over) return
           const over = live.over
           if (over.kind === 'folder') {
             const zone = over.zone === 'before' || over.zone === 'after' ? over.zone : 'into'
-            if (zone === 'into') commitWorkspaceMoveInto(live.source, over.target)
-            else if ((live.source.levelKey || '') === parentKeyOf(over.target)) commitLevelReorder({ kind: 'workspace', source: live.source }, { kind: 'folder', target: over.target }, zone)
+            if (zone === 'into') commitWorkspaceMoveInto(over.target)
             else commitWorkspaceLift(live.source, over.target, zone)
           } else if (over.kind === 'workspace' && over.half && over.workspace) {
             commitWorkspaceDrop(over.workspace, over.half)
           }
         },
         onDragOver: (event) => {
-          // A SESSION dragged onto the workspace row lands at the root level of
-          // its session tree — the way OUT of any group (v0.18.0). Only for
-          // rows that actually sit in a group: a top-level session gains
-          // nothing here, so this row must not light up for it (the browser
-          // then shows its plain "no drop" cursor, which tells the truth).
+          // A session dragged on the workspace row goes back to the
+          // workspace's root level. Only rows that actually live in a group
+          // light up, so the cursor tells the truth.
           if (dragMatches('session')) {
             if (!sessionSlash || drag.source.workspaceId !== workspace.workspaceId) return
-            if (drag.source.allowGroups === false || leafOf(drag.source.title) === drag.source.title) return
+            if (!drag.source.groupId) return
             event.preventDefault()
             event.stopPropagation()
             try { event.dataTransfer.dropEffect = 'move' } catch { }
@@ -5620,14 +5635,9 @@ window.__ModuleLoader__.load({
               : (current ? { ...current, over: { kind: 'ws-root', target: workspace.workspaceId } } : current))
             return
           }
-          // v0.44.0 (issue #29): the same "put it back on top" answer for a
-          // nested GROUP — the workspace row is the workspace's own top level,
-          // so dropping a group here un-nests it exactly like the root
-          // container does. Only within the group's own workspace, and only
-          // for a group that actually IS nested.
           if (dragMatches('sgroup')) {
             if (!sessionSlash || drag.source.workspaceId !== workspace.workspaceId) return
-            if (sessionGroupParentPath(drag.source.path) === '') return
+            if (!groupParent(drag.source.id)) return
             event.preventDefault()
             event.stopPropagation()
             try { event.dataTransfer.dropEffect = 'move' } catch { }
@@ -5636,141 +5646,72 @@ window.__ModuleLoader__.load({
               : (current ? { ...current, over: { kind: 'ws-root', target: workspace.workspaceId } } : current))
             return
           }
-          // v0.36.5 MIXED REORDER: a GROUP block can slide beside a bare
-          // workspace row of the same level (the mirror gesture of a
-          // workspace sliding beside a group row). Siblings only — a group
-          // that lives in another container has no position in this level.
           if (dragMatches('folder')) {
-            const sourceLevel = drag.source.levelKey || ''
-            if (sourceLevel !== (workspace.levelKey || '')) {
-              // v0.36.7 INTO on the OWNING disk row: a group block dropped on
-              // the workspace row that CONTAINS it answers the same framed
-              // INTO a workspace row gets on a group row ("放入这个工作区
-              // 下"). The only position that means without rewriting a path
-              // is the tail of the level it already lives in, so the drop
-              // commits moveFolderToLevelEnd. Every other cross-level target
-              // stays refused: the disk layer is a filesystem fact.
-              if (sourceLevel === (workspace.subPrefix || '')) {
-                event.preventDefault()
-                event.stopPropagation()
-                try { event.dataTransfer.dropEffect = 'move' } catch { }
-                setDrag(current => (current && current.over && current.over.kind === 'ws-level' && current.over.target === workspace.workspaceId)
-                  ? current
-                  : (current ? { ...current, over: { kind: 'ws-level', target: workspace.workspaceId } } : current))
-              } else {
-                // v0.36.10 GROUP LIFT: an EDGE band on a cross-level row of
-                // the SAME disk scope lifts the whole group out to this
-                // row's level, anchored at the row — "把平行帮拖到和用户
-                // 目录、工作平级". The row must not live inside the dragged
-                // group (that would nest the group under itself) and not on
-                // another disk (a title rename cannot cross disks).
-                const half = rowHalf(event)
-                const sourceScope = diskScopeOf(drag.source.idPath)
-                const targetDisk = diskParentMap.get(workspace.workspaceId) || workspace.workspaceId
-                const targetLevel = workspace.levelKey || ''
-                const insideSource = targetLevel === drag.source.idPath || targetLevel.startsWith(drag.source.idPath + '/')
-                if (half !== null && sourceScope !== null && targetDisk === sourceScope && !insideSource) {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  try { event.dataTransfer.dropEffect = 'move' } catch { }
-                  setDrag(current => (current && current.over && current.over.kind === 'workspace' && current.over.target === workspace.workspaceId && current.over.half === half)
-                    ? current
-                    : (current ? { ...current, over: { kind: 'workspace', target: workspace.workspaceId, half, workspace, folderLift: true } } : current))
-                } else {
-                  clearOver('workspace', workspace.workspaceId)
-                  clearOver('ws-level', workspace.workspaceId)
-                }
-              }
-              return
-            }
+            const targetLevel = workspace.levelKey || ''
+            const targetParent = levelParentOf(targetLevel)
+            const targetScope = targetLevel && groupRec(targetLevel) ? groupScope(targetLevel) : targetLevel
+            const source = drag.source
+            if (groupScope(source.id) !== targetScope) { clearOver('workspace', workspace.workspaceId); return }
+            if (targetParent === source.id || isGroupDescendant(targetParent, source.id)) { clearOver('workspace', workspace.workspaceId); return }
+            if ((groupParent(source.id) || null) === (targetParent || null)) { clearOver('workspace', workspace.workspaceId); return }
+            const half = rowHalf(event)
+            if (half === null) return
             event.preventDefault()
             event.stopPropagation()
             try { event.dataTransfer.dropEffect = 'move' } catch { }
-            const half = rowHalf(event)
-            if (half === null) return
-            // The row object rides along for the dragEnd fallback (same
-            // reason as the folder over's node above).
-            setDrag(current => (current && current.over && current.over.kind === 'workspace' && current.over.target === workspace.workspaceId && current.over.half === half)
+            setDrag(current => (current && current.over && current.over.kind === 'workspace' && current.over.target === workspace.workspaceId && current.over.half === half && current.over.folderLift)
               ? current
-              : (current ? { ...current, over: { kind: 'workspace', target: workspace.workspaceId, half, workspace } } : current))
+              : (current ? { ...current, over: { kind: 'workspace', target: workspace.workspaceId, half, workspace, folderLift: true } } : current))
             return
           }
           if (!dragMatches('workspace')) return
-          // v0.36.4: the SOURCE row is never its own drop target. A reorder
-          // slot pads a row open by one logical row, so the row the drag
-          // started on ends up covering the pointer's first stop — without
-          // this gate the source row swallowed the target, the drop landed on
-          // itself, commitWorkspaceDrop no-oped and the gesture read as
-          // "拖了没反应".
           if (drag.source && drag.source.workspaceId === workspace.workspaceId) return
-          // v0.36.9: this row may sit INSIDE the dragged container's disk
-          // subtree — lifting beside it would rename the container under
-          // itself. No feedback, like any other refused band.
           if (isOwnDescendantScope(diskParentMap.get(workspace.workspaceId), drag.source.workspaceId)) return
+          const half = rowHalf(event)
+          if (half === null) return
           event.preventDefault()
           event.stopPropagation()
           try { event.dataTransfer.dropEffect = 'move' } catch { }
-          const half = rowHalf(event)
-          // Pointer in the half the open slot vacated: keep this row's slot.
-          if (half === null) return
           setDrag(current => (current && current.over && current.over.kind === 'workspace' && current.over.target === workspace.workspaceId && current.over.half === half)
             ? current
             : (current ? { ...current, over: { kind: 'workspace', target: workspace.workspaceId, half, workspace } } : current))
         },
         onDrop: (event) => {
           if (dragMatches('session')) {
-            if (!sessionSlash || drag.source.workspaceId !== workspace.workspaceId) return
-            if (drag.source.allowGroups === false || leafOf(drag.source.title) === drag.source.title) return
+            if (!sessionSlash || drag.source.workspaceId !== workspace.workspaceId || !drag.source.groupId) return
             event.preventDefault()
             event.stopPropagation()
+            dragDroppedRef.current = true
             commitSessionMoveOut(workspace.workspaceId)
             return
           }
-          // v0.44.0 (issue #29): a nested group dropped on its workspace row
-          // returns to that workspace's top level (see onDragOver).
           if (dragMatches('sgroup')) {
-            if (!sessionSlash || drag.source.workspaceId !== workspace.workspaceId) return
-            if (sessionGroupParentPath(drag.source.path) === '') return
+            if (!sessionSlash || drag.source.workspaceId !== workspace.workspaceId || !groupParent(drag.source.id)) return
             event.preventDefault()
             event.stopPropagation()
             dragDroppedRef.current = true
             const source = drag.source
             setDrag(null)
-            commitSgroupPlace(source, '', null, 'after')
+            commitSgroupPlace(source, null, null, 'after')
             return
           }
           if (dragMatches('folder')) {
-            const sourceLevel = drag.source.levelKey || ''
-            if (sourceLevel !== (workspace.levelKey || '')) {
-              // v0.36.7: the group's OWNING disk row accepts the framed INTO
-              // (see onDragOver) — put the block back at that level's tail.
-              if (sourceLevel === (workspace.subPrefix || '')) {
-                event.preventDefault()
-                event.stopPropagation()
-                dragDroppedRef.current = true
-                commitFolderMoveToLevelEnd(drag.source)
-              } else {
-                // v0.36.10: the lift band armed in onDragOver.
-                const over = drag.over
-                if (over && over.kind === 'workspace' && over.target === workspace.workspaceId && over.folderLift && over.half) {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  dragDroppedRef.current = true
-                  commitFolderLift(drag.source, workspace, over.half)
-                }
-              }
-              return
-            }
+            const targetLevel = workspace.levelKey || ''
+            const targetParent = levelParentOf(targetLevel)
+            const targetScope = targetLevel && groupRec(targetLevel) ? groupScope(targetLevel) : targetLevel
+            const source = drag.source
+            if (groupScope(source.id) !== targetScope) return
+            if (targetParent === source.id || isGroupDescendant(targetParent, source.id)) return
+            if ((groupParent(source.id) || null) === (targetParent || null)) return
+            const half = drag.over && drag.over.kind === 'workspace' && drag.over.target === workspace.workspaceId && drag.over.folderLift ? drag.over.half : rowHalf(event)
+            if (!half) return
             event.preventDefault()
             event.stopPropagation()
             dragDroppedRef.current = true
-            const half = drag.over && drag.over.kind === 'workspace' && drag.over.target === workspace.workspaceId ? drag.over.half : rowHalf(event)
-            commitLevelReorder({ kind: 'folder', source: drag.source }, { kind: 'workspace', workspace }, half || 'before')
+            commitFolderLift(source, workspace, half)
             return
           }
           if (!dragMatches('workspace')) return
-          // v0.36.9: the geometry fallback must not resurrect a drop the
-          // hover refused — a container never lands inside its own subtree.
           if (isOwnDescendantScope(diskParentMap.get(workspace.workspaceId), drag.source.workspaceId)) return
           event.preventDefault()
           event.stopPropagation()
@@ -5785,47 +5726,22 @@ window.__ModuleLoader__.load({
       // (commitFolderMoveInto, the drag twin of submitFolderRename).
       // Dropping a group onto itself or its own descendant would loop, so
       // the hover refuses there and the browser shows its "no drop" cursor.
-      const namePathOf = (folderIdPath) => {
-        const cutAt = folderIdPath.lastIndexOf('//')
-        return cutAt === -1 ? folderIdPath : folderIdPath.slice(cutAt + 2)
-      }
-      // idPath = [<wsId>//]*<namePath>: the owner prefix names the disk
-      // level a group renders in. Reordering only makes sense between
-      // groups of the SAME level — across levels a group's position
-      // belongs to its own container.
-      const ownerPrefixOf = (folderIdPath) => {
-        const cutAt = folderIdPath.lastIndexOf('//')
-        return cutAt === -1 ? '' : folderIdPath.slice(0, cutAt)
-      }
-      // PARENT container identity of a group row (v0.36.4) — the key its
-      // sibling order is persisted under. The ROOT level of a disk scope
-      // answers the scope prefix ('' at the top level, '<wsId>' one disk
-      // level down); a deeper group answers the idPath of its parent group.
-      const parentKeyOf = (folderIdPath) => {
-        const cutAt = folderIdPath.lastIndexOf('//')
-        const prefix = cutAt === -1 ? '' : folderIdPath.slice(0, cutAt)
-        const namePath = cutAt === -1 ? folderIdPath : folderIdPath.slice(cutAt + 2)
-        const segs = namePath.split('/')
-        segs.pop()
-        const parentNamePath = segs.join('/')
-        return parentNamePath === '' ? prefix : prefix + '//' + parentNamePath
-      }
-      // v0.36.9 ANTI-LOOP. A workspace that CONTAINS the drop target's disk
-      // scope may not be dropped onto it: the container would become its own
-      // descendant (用户目录 → 工作 → "工作/用户目录"; the lift path even
-      // rewrote the title with the raw scope id, "2d412faa…/用户目录").
-      // The disk scope behind a group row is its owner prefix resolved down
-      // the parent chain until it names a real workspace ('' — the top
-      // level — owns nothing, so sibling groups stay untouched).
-      const diskScopeOf = (folderIdPath) => {
-        let current = ownerPrefixOf(folderIdPath)
-        while (current !== '') {
-          if (diskParentMap.has(current)) return current
-          const cutAt = current.lastIndexOf('//')
-          if (cutAt === -1) return null
-          current = current.slice(0, cutAt)
-        }
-        return null
+      // ---- group id helpers (v0.47.0) ---------------------------------
+      // A group row's path IS its stable id. Nothing here derives a
+      // hierarchy from a title any more: "/" is plain text in a name.
+      const groupRec = (id) => groupRecordOf(groupState, id)
+      const groupScope = (id) => groupScopeOf(groupState, id)
+      const groupParent = (id) => groupParentOf(groupState, id)
+      const isGroupDescendant = (id, ancestorId) => groupIsDescendantOf(groupState, id, ancestorId)
+      // The parent group an insertion level names: a group id, or null for
+      // the scope's top level. A disk level key (a workspace id / '') is not
+      // a group and therefore has no parent group.
+      const levelParentOf = (levelKey) => (levelKey && groupRec(levelKey) ? levelKey : null)
+      // The disk scope a workspace group renders in: the registered
+      // workspace whose sub-tree contains the group, or null at the root.
+      const diskScopeOf = (id) => {
+        const scope = groupScope(id)
+        return scope && diskParentMap.has(scope) ? scope : null
       }
       const isOwnDescendantScope = (diskScope, workspaceId) => {
         let current = diskScope || ''
@@ -5835,29 +5751,15 @@ window.__ModuleLoader__.load({
         }
         return false
       }
-      // Locate the container a group order list belongs to inside the RAW
-      // (uncompressed) tree: the ROOT level, a disk sub-level (a
-      // workspace's `sub`), or a group node whose `folders` are its
-      // children. Compression never runs on rawTree, so every group the
-      // user can drop beside still has its own idPath here.
-      const folderContainerOf = (key) => {
-        if (key === '') return rawTree
-        let hit = null
-        const walk = (level) => {
-          if (hit || !level) return
-          for (const w of level.workspaces || []) {
-            if (hit) return
-            if (w.subPrefix === key && w.sub) { hit = w.sub; return }
-            if (w.sub) walk(w.sub)
-          }
-          for (const f of level.folders || []) {
-            if (hit) return
-            if (f.idPath === key) { hit = f; return }
-            walk(f)
-          }
-        }
-        walk(rawTree)
-        return hit
+      // Group commit: one host write, one visible consequence. Returns the
+      // promise so callers can chain host order edits after it.
+      const commitGroupOps = (ops) => {
+        if (!Array.isArray(ops) || ops.length === 0) return Promise.resolve(true)
+        return applyGroupOps(ops)
+      }
+      const groupNameOf = (id) => {
+        const record = groupRec(id)
+        return record ? String(record.name || '') : ''
       }
       // Whole-block member ids of a name group, from this rendering level
       // down: a reorder slides EVERY nested workspace (prefixes untouched,
@@ -5884,12 +5786,20 @@ window.__ModuleLoader__.load({
             event.dataTransfer.effectAllowed = 'move'
             event.dataTransfer.setData('text/plain', idPath)
           } catch { /* drag payload is best-effort */ }
-          // Same one-frame arm as the workspace drag: Chromium cancels a
-          // just-started drag whose source element moves under the cursor.
           if (wsDragArmTimer.current !== null) clearTimeout(wsDragArmTimer.current)
           wsDragArmTimer.current = setTimeout(() => {
             wsDragArmTimer.current = null
-            setDrag({ kind: 'folder', source: { idPath, path, memberIds: collectMemberIds(node), levelKey: parentKeyOf(idPath) }, over: null })
+            setDrag({
+              kind: 'folder',
+              source: {
+                idPath,
+                id: idPath,
+                path: idPath,
+                memberIds: collectMemberIds(node),
+                levelKey: groupParent(idPath) || '',
+              },
+              over: null,
+            })
           }, 0)
         },
         onDragEnd: () => {
@@ -5900,129 +5810,48 @@ window.__ModuleLoader__.load({
           dragCancelledRef.current = false
           const live = dragStateRef.current
           setDrag(null)
-          // v0.36.10: no drop AND not cancelled means Chromium killed a
-          // RESTING drag (mouse-up as dragleave+dragend, drop never fires).
-          // Honor the armed {over} instead of throwing the gesture away —
-          // the user aimed at a visible slot/into for seconds. Escape still
-          // cancels for real.
           if (committed || cancelled || !live || live.kind !== 'folder' || !live.over) return
           const over = live.over
           if (over.kind === 'folder') {
-            if (over.zone === 'before' || over.zone === 'after') commitFolderReorder(live.source, over.target, over.zone, over.node)
+            if (over.zone === 'before' || over.zone === 'after') commitFolderReorder(live.source, over.target, over.zone)
             else commitFolderMoveInto(live.source, over.target)
-          } else if (over.kind === 'ws-level') {
-            commitFolderMoveToLevelEnd(live.source)
           } else if (over.kind === 'workspace' && over.half && over.folderLift && over.workspace) {
             commitFolderLift(live.source, over.workspace, over.half)
-          } else if (over.kind === 'workspace' && over.half && over.workspace) {
-            commitLevelReorder({ kind: 'folder', source: live.source }, { kind: 'workspace', workspace: over.workspace }, over.half)
           }
         },
         onDragOver: (event) => {
-          // Three bands on a group row: the outer 30% bands reorder this
-          // group among its SIBLINGS (an empty slot opens at once — the
-          // drop position is visible the moment the band is entered); the
-          // middle 40% moves the source INSIDE the hovered group (framed,
-          // never opened). Workspace sources keep whole-row move-into
-          // semantics.
-          //
-          // SIBLINGS means the SAME PARENT (parentKeyOf): a band reorder
-          // only permutes one level's group name list, it never rewrites a
-          // title prefix. Cross-parent and self/descendant targets are
-          // refused — no preventDefault, so the platform shows its own
-          // 'no drop' cursor, which is the truth.
-          //
-          // v0.36.4: once THIS row already holds a reorder slot, the whole
-          // original row position answers before/after ONLY (a plain
-          // midpoint split). Judging the three bands again there reintroduced
-          // the INTO band on the very row that just padded open: a pointer
-          // drifting a few pixels inside it flipped to INTO, closed the slot
-          // and read as a flicker ("抽搐") — and worse, the drop then landed
-          // as move-into (a no-op) instead of the reorder the user aimed at.
-          // The three bands still decide the FIRST entry, so INTO (move the
-          // source inside this group) stays reachable.
           const slotOpen = drag.over !== null && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after')
-          // v0.36.10: an open slot no longer locks the verdict. The slot's
-          // padding band keeps the slot (rowHalf is null there and the
-          // zone-null branch below holds), but the ORIGINAL content box
-          // re-judges the three bands — the INTO middle stays reachable.
           const zone = slotOpen
             ? (pointerInRowBox(event) ? rowZone(event) : rowHalf(event))
             : rowZone(event)
           const isFolder = dragMatches('folder')
           const isWorkspace = dragMatches('workspace')
           if (isFolder) {
-            const targetPath = namePathOf(idPath)
-            // Self / descendant: looping.
-            if (drag.source.path === targetPath || targetPath.startsWith(drag.source.path + '/')) { clearOver('folder', idPath); return }
-            // Ancestor: the group already lives inside. The DIRECT parent is
-            // the container it lives in, so v0.36.7 reopens its MIDDLE band
-            // (the framed INTO): "放进那个组" can only mean "move to the end
-            // of that group", the same feedback a workspace row gets when
-            // dropped INTO its own group. Edge bands still mean nothing
-            // there (leaving a parent is a title rename, not an order
-            // change), and a further ancestor stays refused.
-            if (targetPath !== '' && drag.source.path.startsWith(targetPath + '/')) {
-              const cutAt = drag.source.path.lastIndexOf('/')
-              const directParent = cutAt === -1 ? '' : drag.source.path.slice(0, cutAt)
-              if (targetPath !== directParent || zone !== 'into') { clearOver('folder', idPath); return }
-            }
-            // Pointer in the half the open slot vacated: keep this row's slot
-            // (re-deciding there would flicker the slot it just opened).
-            if (zone === null) {
-              if (drag.over && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after')) {
-                event.preventDefault()
-                event.stopPropagation()
-                try { event.dataTransfer.dropEffect = 'move' } catch { }
-              }
-              return
-            }
-            // Edge bands permute ONE level's sibling list; a cross-parent
-            // band is refused. Move-into (the middle band) stays open across
-            // parents: it is a batch rename, which does reach another group.
-            if (zone !== 'into' && parentKeyOf(idPath) !== parentKeyOf(drag.source.idPath)) { clearOver('folder', idPath); return }
-          } else if (!isWorkspace) {
-            return
-          } else {
-            // v0.36.9 ANTI-LOOP first: the dragged workspace may own the
-            // disk scope this group lives in (用户目录 dragging onto its
-            // own group 工作). Every band there — the INTO middle included
-            // — would rename the container under its own subtree, so the
-            // whole row is dead and any leftover over state is cleared.
+            const source = drag.source
+            if (source.id === idPath) { clearOver('folder', idPath); return }
+            // Target inside the source: moving there would create a cycle.
+            if (isGroupDescendant(idPath, source.id)) { clearOver('folder', idPath); return }
+            // Moving a group onto its own ancestor: only the middle band is
+            // meaningful (put it at the end of that ancestor).
+            if (isGroupDescendant(source.id, idPath) && zone !== 'into') { clearOver('folder', idPath); return }
+          } else if (isWorkspace) {
             if (isOwnDescendantScope(diskScopeOf(idPath), drag.source.workspaceId)) { clearOver('folder', idPath); return }
-            // v0.36.6 LIFT: a bare workspace row slides beside a group of ANY
-            // level it can reach. Same level keeps the v0.36.5 mixed reorder.
-            // Another level is a LIFT: the workspace leaves its current group
-            // and joins the target group's level, inserted right there. That
-            // is the "insert as the FIRST row" gesture the user kept
-            // reporting: the hover used to be refused silently, so {over}
-            // kept the previous frame's INTO, and the drop became a
-            // move-into that left the row last inside the group. A lift may
-            // not cross a DISK boundary (a workspace's folder is a
-            // filesystem fact), so the target level must live in the same
-            // disk scope as the source. The middle band keeps its old
-            // meaning: move the workspace INTO this group.
-            if (zone === null) {
-              if (drag.over && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after')) {
-                event.preventDefault()
-                event.stopPropagation()
-                try { event.dataTransfer.dropEffect = 'move' } catch { }
-              }
-              return
+          } else {
+            return
+          }
+          if (zone === null) {
+            if (drag.over && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after')) {
+              event.preventDefault()
+              event.stopPropagation()
+              try { event.dataTransfer.dropEffect = 'move' } catch { }
             }
-            if (zone !== 'into' && (drag.source.levelKey || '') !== parentKeyOf(idPath) && (ownerPrefixOf(idPath) || '') !== (drag.source.disk || '')) { clearOver('folder', idPath); return }
+            return
           }
           event.preventDefault()
           event.stopPropagation()
           try { event.dataTransfer.dropEffect = 'move' } catch { }
-          const reorder = zone !== 'into'
-          // The row's node rides along: the dragEnd fallback (a Chromium
-          // resting drag that never fires drop) commits from {over} alone
-          // and needs it for the target-block anchor.
-          const nextOver = reorder
-            ? { kind: 'folder', target: idPath, zone, node }
-            : { kind: 'folder', target: idPath, zone: 'into', node }
-          setDrag(current => (current && current.over && current.over.kind === 'folder' && current.over.target === idPath && current.over.zone === nextOver.zone)
+          const nextOver = { kind: 'folder', target: idPath, zone, node }
+          setDrag(current => (current && current.over && current.over.kind === 'folder' && current.over.target === idPath && current.over.zone === zone)
             ? current
             : (current ? { ...current, over: nextOver } : current))
         },
@@ -6032,413 +5861,213 @@ window.__ModuleLoader__.load({
             event.stopPropagation()
             dragDroppedRef.current = true
             const zone = drag.over && drag.over.kind === 'folder' && drag.over.target === idPath ? drag.over.zone : 'into'
-            if (zone === 'before' || zone === 'after') commitFolderReorder(drag.source, idPath, zone, node)
+            if (zone === 'before' || zone === 'after') commitFolderReorder(drag.source, idPath, zone)
             else commitFolderMoveInto(drag.source, idPath)
             return
           }
           if (!dragMatches('workspace')) return
-          // v0.36.9: same anti-loop gate as the hover — the geometry
-          // fallback must not resurrect a drop the hover refused.
           if (isOwnDescendantScope(diskScopeOf(idPath), drag.source.workspaceId)) return
           event.preventDefault()
           event.stopPropagation()
           dragDroppedRef.current = true
-          // The live {over} wins; the geometry is the fallback for a drop that
-          // lands before any hover frame recorded a band on this row.
           const overZone = drag.over && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after') ? drag.over.zone : null
-          const geoZone = rowZone(event) || 'into'
-          const zone = overZone || geoZone
-          if (zone === 'before' || zone === 'after') {
-            // Same level = plain mixed reorder; another level (same disk
-            // scope) = lift the workspace out of its group into that level.
-            if ((drag.source.levelKey || '') === parentKeyOf(idPath)) commitLevelReorder({ kind: 'workspace', source: drag.source }, { kind: 'folder', target: idPath }, zone)
-            else commitWorkspaceLift(drag.source, idPath, zone)
-          } else commitWorkspaceMoveInto(idPath)
+          const zone = overZone || rowZone(event) || 'into'
+          if (zone === 'before' || zone === 'after') commitWorkspaceLift(drag.source, idPath, zone)
+          else commitWorkspaceMoveInto(idPath)
         },
       })
-      const nextWorkspaceAfter = (folderPath, workspaceId) => {
-        const node = findTreeNode(tree, folderPath)
-        if (!node) return undefined
-        const index = node.workspaces.findIndex(w => w.workspaceId === workspaceId)
-        return index === -1 ? undefined : (node.workspaces[index + 1] ? node.workspaces[index + 1].workspaceId : undefined)
+      const nextRegistryIdAfter = (workspaceId) => {
+        const ids = (items || []).map((w) => w.workspaceId)
+        const at = ids.indexOf(workspaceId)
+        return at === -1 ? undefined : ids[at + 1]
       }
-      // v0.36.5 MIXED LEVEL REORDER. One persisted list per level decides the
-      // display order of BOTH kinds: a group name token and a "w:<id>"
-      // workspace token. Writes the list only — the registry keeps its own
-      // (workspace-only) order, because "above that group" is a VIEW position
-      // the registry has no vocabulary for: a workspace title still decides
-      // which group it belongs to, the list only decides where the row sits.
-      // v0.36.7: a group block dropped INTO the container it already lives in
-      // (the framed INTO on its DIRECT parent group row, or on the disk-level
-      // row that owns it) lands at that container's TAIL — the same
-      // "放入=排到最后" a workspace row gets when dropped INTO its own group.
-      // No prefix is rewritten (the block already lives under the right path),
-      // only the level order moves.
-      const moveFolderToLevelEnd = (source) => {
-        const containerKey = source.levelKey || ''
-        const container = folderContainerOf(containerKey)
-        if (!container) { console.warn('[bw] folder move refused: target level not found', containerKey); return false }
-        const token = namePathOf(source.idPath).split('/').pop()
-        const tokens = levelSeqOf(container).map(levelTokenOf)
-        if (!tokens.includes(token)) { console.warn('[bw] folder move refused: group not in this level', token); return false }
-        const next = tokens.filter((entry) => entry !== token)
-        next.push(token)
-        if (typeof actions.setFolderOrder === 'function') actions.setFolderOrder(containerKey, next)
-        return true
+      // Kept as the workspace-order anchor helper: the registry is one flat
+      // list, so the row after X is the same answer in every level.
+      const nextWorkspaceAfter = (folderPath, workspaceId) => nextRegistryIdAfter(workspaceId)
+
+      const reorderGroupsOp = (kind, scope, parentId, ids) => (kind === 'session'
+        ? { type: 'reorderGroups', kind, workspaceId: scope, parentId: parentId || null, ids }
+        : { type: 'reorderGroups', kind, scopeKey: scope, parentId: parentId || null, ids })
+
+      // Move one group under a parent and place it beside a sibling. The
+      // server validates containment; this only orders the sibling list.
+      const placeGroup = (groupId, parentId, zone, targetId) => {
+        const kind = groupKindOf(groupState, groupId)
+        const scope = groupScope(groupId)
+        if (!kind || scope === null) return Promise.resolve(false)
+        const ids = siblingGroupIdsOf(groupState, kind, scope, parentId || null)
+          .filter((id) => id !== groupId)
+        if (targetId && ids.includes(targetId)) {
+          const at = ids.indexOf(targetId)
+          ids.splice(zone === 'after' ? at + 1 : at, 0, groupId)
+        } else if (zone === 'before') ids.unshift(groupId)
+        else ids.push(groupId)
+        return commitGroupOps([
+          { type: 'moveGroup', groupId, parentId: parentId || null },
+          reorderGroupsOp(kind, scope, parentId || null, ids),
+        ])
       }
-      const commitFolderMoveToLevelEnd = (source) => {
-        setDrag(null)
-        moveFolderToLevelEnd(source)
-      }
-      const writeLevelOrder = (containerKey, sourceToken, targetToken, zone) => {
-        const container = folderContainerOf(containerKey)
-        if (!container) { console.warn('[bw] level reorder refused: container not found', containerKey); return false }
-        const tokens = levelSeqOf(container).map(levelTokenOf)
-        const at = tokens.indexOf(sourceToken)
-        if (at === -1) { console.warn('[bw] level reorder refused: source not in this level', sourceToken); return false }
-        tokens.splice(at, 1)
-        const targetAt = tokens.indexOf(targetToken)
-        if (targetAt === -1) { console.warn('[bw] level reorder refused: target not in this level', targetToken); return false }
-        tokens.splice(zone === 'after' ? targetAt + 1 : targetAt, 0, sourceToken)
-        if (typeof actions.setFolderOrder === 'function') actions.setFolderOrder(containerKey, tokens)
-        return true
-      }
-      // v0.36.6 LIFT writes: the source token does NOT exist in the target
-      // level yet (that is what a lift is), so writeLevelOrder's
-      // "source must already be here" precondition does not apply — the token
-      // is spliced straight in beside the target group.
-      const insertLevelToken = (containerKey, sourceToken, targetToken, zone) => {
-        const container = folderContainerOf(containerKey)
-        if (!container) { console.warn('[bw] workspace lift refused: target level not found', containerKey); return false }
-        const tokens = levelSeqOf(container).map(levelTokenOf).filter((token) => token !== sourceToken)
-        const targetAt = tokens.indexOf(targetToken)
-        if (targetAt === -1) { console.warn('[bw] workspace lift refused: target group not in this level', targetToken); return false }
-        tokens.splice(zone === 'after' ? targetAt + 1 : targetAt, 0, sourceToken)
-        if (typeof actions.setFolderOrder === 'function') actions.setFolderOrder(containerKey, tokens)
-        return true
-      }
-      // The level a lifted workspace LEFT keeps a stale "w:<id>" token
-      // otherwise (buildTree skips it harmlessly, but the list would grow
-      // forever and a later re-group could resurrect the old position).
-      const removeLevelToken = (containerKey, token) => {
-        const container = folderContainerOf(containerKey)
-        if (!container) return
-        const tokens = levelSeqOf(container).map(levelTokenOf)
-        if (!tokens.includes(token)) return
-        if (typeof actions.setFolderOrder === 'function') actions.setFolderOrder(containerKey, tokens.filter((entry) => entry !== token))
-      }
-      // Shared commit for both mixed directions — a workspace sliding beside a
-      // group row, and a group block sliding beside a workspace row. The
-      // target names the level it belongs to; the hover gate already refused
-      // cross-level targets and this re-checks it as belt and braces.
-      const commitLevelReorder = (sourceRef, targetRef, zone) => {
-        setDrag(null)
-        if (!canDragWorkspace) { console.warn('[bw] level reorder refused: workspace reorder unavailable on this host'); return }
-        const wsSource = sourceRef.kind === 'workspace'
-        const sourceToken = wsSource ? 'w:' + sourceRef.source.workspaceId : namePathOf(sourceRef.source.idPath).split('/').pop()
-        const folderTarget = targetRef.kind === 'folder'
-        const targetToken = folderTarget ? namePathOf(targetRef.target).split('/').pop() : 'w:' + targetRef.workspace.workspaceId
-        const containerKey = folderTarget ? parentKeyOf(targetRef.target) : (targetRef.workspace.levelKey || '')
-        const sourceLevelKey = sourceRef.source.levelKey || ''
-        if (sourceLevelKey !== containerKey) { console.warn('[bw] level reorder refused: cross-level target', sourceLevelKey, containerKey); return }
-        writeLevelOrder(containerKey, sourceToken, targetToken, zone)
-      }
+
+      // A workspace drop: the target row's group is the destination, and the
+      // host registry anchor decides where inside that group it lands. No
+      // title is touched.
       const commitWorkspaceDrop = (targetWorkspace, half) => {
         const source = drag.source
         setDrag(null)
-        if (source.workspaceId === targetWorkspace.workspaceId) return
-        const targetFolder = targetWorkspace.folderPath || ''
-        // A disk-only tree has no name groups to move between: force the reorder
-        // path even if the source was armed before the switch flipped.
-        const sameFolder = !workspaceSlash || targetFolder === source.folderPath
-        // The disk layer is a filesystem fact and never changes here: an
-        // in-level drop keeps the manual order next to the anchor, a
-        // cross-level drop only re-groups the title (the registry append
-        // lands it at the end of ITS disk level).
-        const sameDisk = source.disk === diskParentMap.get(targetWorkspace.workspaceId)
-        // v0.36.6: a cross-LEVEL drop on a workspace row's half is a PLACEMENT,
-        // not a re-group. The user reported "the insert line shows but the row
-        // lands somewhere else": renaming into the target's group moved the row
-        // into that group's block at whatever position the group already had.
-        // Lifting to the target row's own level and anchoring at that row is
-        // what makes the drop land where the line was drawn.
-        if (workspaceSlash && (targetWorkspace.levelKey || '') !== (source.levelKey || '')) {
-          commitWorkspaceLift(source, targetWorkspace.levelKey || '', half === 'after' ? 'after' : 'before', targetWorkspace.workspaceId)
-          return
-        }
-        const chain = sameFolder
-          ? Promise.resolve()
-          : Promise.resolve().then(() => {
-            const newTitle = targetFolder !== '' ? targetFolder + '/' + source.leaf : source.leaf
-            return renameWorkspace(source.workspaceId, newTitle)
-          })
-        const anchor = !sameDisk
-          ? undefined
-          : (half === 'after'
-            ? nextWorkspaceAfter(targetWorkspace.folderPath || '', targetWorkspace.workspaceId)
-            : targetWorkspace.workspaceId)
-        chain
-          .then(() => (anchor !== undefined ? insertWorkspaceBefore(source.workspaceId, anchor) : insertWorkspaceBefore(source.workspaceId)))
-          // v0.36.5: once a level carries a MIXED list (it interleaves a bare
-          // workspace with its groups), the registry edit above no longer
-          // moves the row — rewrite the list too, keeping every other token.
-          .then(() => {
-            const levelKey = targetWorkspace.levelKey || ''
-            const container = folderContainerOf(levelKey)
-            const tokens = container ? levelSeqOf(container).map(levelTokenOf) : []
-            if (tokens.some((token) => token.startsWith('w:'))) {
-              writeLevelOrder(levelKey, 'w:' + source.workspaceId, 'w:' + targetWorkspace.workspaceId, half === 'after' ? 'after' : 'before')
-            }
-          })
+        if (!source || source.workspaceId === targetWorkspace.workspaceId) return
+        const targetGroup = targetWorkspace.groupId || null
+        const anchor = half === 'after'
+          ? nextRegistryIdAfter(targetWorkspace.workspaceId)
+          : targetWorkspace.workspaceId
+        const ops = source.groupId !== targetGroup
+          ? [{ type: 'assignWorkspace', workspaceId: source.workspaceId, groupId: targetGroup }]
+          : []
+        commitGroupOps(ops)
+          .then(() => (typeof insertWorkspaceBefore === 'function' ? insertWorkspaceBefore(source.workspaceId, anchor) : undefined))
           .catch(fail)
       }
-      // v0.36.6 LIFT. Dropping a bare workspace row on a group's EDGE band
-      // from a DIFFERENT level means: take the row out of its group, give it
-      // the target level's name prefix and place it right beside that group.
-      // The user's report was "I can never insert it as the first row" — the
-      // gesture existed visually but every path landed it inside the group
-      // (move-into) at the tail. The lift is a rename + a level token, never a
-      // disk move, so the caller has already checked the disk scope.
+      // A workspace dropped on a group's edge: join that group's PARENT and
+      // anchor beside the target block. The old lift renamed the title path;
+      // now the membership assignment is the whole move.
       const commitWorkspaceLift = (source, targetIdPath, zone, anchorWorkspaceId) => {
         setDrag(null)
-        if (!canDragWorkspace) { console.warn('[bw] workspace lift refused: workspace reorder unavailable on this host'); return }
-        const targetParentKey = parentKeyOf(targetIdPath)
-        if (!folderContainerOf(targetParentKey)) { console.warn('[bw] workspace lift refused: target level not found', targetParentKey); return }
-        const cutAt = targetParentKey.lastIndexOf('//')
-        const levelNamePath = cutAt === -1 ? targetParentKey : targetParentKey.slice(cutAt + 2)
-        const sourceKey = source.levelKey || ''
-        const targetNamePath = namePathOf(targetIdPath)
-        const targetNode = findTreeNode(rawTree, targetNamePath)
-        const targetMembers = targetNode ? collectMemberIds(targetNode) : []
-        const registryIds = (items || []).map((w) => w.workspaceId)
-        // after = insert before whatever follows the target block in the
-        // registry (undefined = append). before = before the block's head.
-        // A row-anchored lift (dropped on a workspace row's half) anchors at
-        // that row itself, not at the head/tail of its whole group block.
+        const targetParent = groupParent(targetIdPath)
         let anchor
         if (anchorWorkspaceId) {
-          if (zone === 'before') {
-            anchor = anchorWorkspaceId
-          } else {
-            const rowAt = registryIds.indexOf(anchorWorkspaceId)
-            anchor = rowAt === -1 ? undefined : registryIds[rowAt + 1]
-          }
-        } else if (zone === 'before') {
-          anchor = targetMembers[0]
-        } else if (targetMembers.length) {
-          const tailAt = registryIds.indexOf(targetMembers[targetMembers.length - 1])
-          anchor = tailAt === -1 ? undefined : registryIds[tailAt + 1]
+          anchor = zone === 'after' ? nextRegistryIdAfter(anchorWorkspaceId) : anchorWorkspaceId
+        } else {
+          const node = findTreeNode(tree, targetIdPath)
+          const members = node ? collectMemberIds(node) : []
+          anchor = zone === 'before' ? members[0] : nextRegistryIdAfter(members[members.length - 1])
         }
-        const newTitle = levelNamePath !== '' ? levelNamePath + '/' + source.leaf : source.leaf
-        const sameNameLevel = (source.folderPath || '') === levelNamePath
-        Promise.resolve()
-          .then(() => (sameNameLevel ? Promise.resolve() : renameWorkspace(source.workspaceId, newTitle)))
-          .then(() => insertWorkspaceBefore(source.workspaceId, anchor))
-          .then(() => {
-            // The level token is always a GROUP token: a workspace row dropped on
-            // from another level is painted beside the group that row lives in,
-            // so the token to place it next to is that group's name in the
-            // parent level's list (the row's own "w:" token lives one level in).
-            insertLevelToken(targetParentKey, 'w:' + source.workspaceId, targetNamePath.split('/').pop(), zone)
-            if (sourceKey !== targetParentKey) removeLevelToken(sourceKey, 'w:' + source.workspaceId)
-          })
-          .catch(fail)
+        if (source.groupId !== targetParent) {
+          commitGroupOps([{ type: 'assignWorkspace', workspaceId: source.workspaceId, groupId: targetParent }])
+            .then(() => (typeof insertWorkspaceBefore === 'function' ? insertWorkspaceBefore(source.workspaceId, anchor) : undefined))
+            .catch(fail)
+          return
+        }
+        if (typeof insertWorkspaceBefore === 'function') insertWorkspaceBefore(source.workspaceId, anchor)
       }
       const commitWorkspaceMoveInto = (folderIdPath) => {
         const source = drag.source
         setDrag(null)
-        // idPath = [<wsId>//]*<namePath>: the name path is everything after
-        // the last separator.
-        const cutAt = folderIdPath.lastIndexOf('//')
-        const folderPath = cutAt === -1 ? folderIdPath : folderIdPath.slice(cutAt + 2)
-        if (source.folderPath === folderPath) return
-        const newTitle = folderPath !== '' ? folderPath + '/' + source.leaf : source.leaf
-        Promise.resolve()
-          .then(() => renameWorkspace(source.workspaceId, newTitle))
-          .then(() => insertWorkspaceBefore(source.workspaceId))
+        if (!source || source.groupId === folderIdPath) return
+        commitGroupOps([{ type: 'assignWorkspace', workspaceId: source.workspaceId, groupId: folderIdPath }])
+          .then(() => (typeof insertWorkspaceBefore === 'function' ? insertWorkspaceBefore(source.workspaceId) : undefined))
           .catch(fail)
       }
-      // Group drag (v0.36.0): moving a folder rewrites EVERY member's title
-      // under the target prefix — the same batch rename the rename-group
-      // dialog (submitFolderRename) performs. Titles are global name paths,
-      // so the member sweep is prefix-based over all items (same known
-      // limitation as that dialog: same-named groups on different disk
-      // levels move together). Self / descendant targets are already
-      // refused at hover time; re-checked here as belt and braces.
-      // v0.36.10 GROUP LIFT. Dropping a group row on a cross-level
-      // workspace row's EDGE band (same disk scope) means: take the whole
-      // group out of its parent, give it the target level's name prefix and
-      // place it beside that row — "把平行帮拖到和用户目录、工作平级".
-      // Mirrors commitWorkspaceLift: member renames plus a level token,
-      // never a disk move; the hover gate already checked scope and nesting.
+      // Group drag: membership only. A group dropped on another group's edge
+      // becomes its sibling; dropped in the middle it becomes its child.
       const commitFolderLift = (source, workspace, zone) => {
         setDrag(null)
-        if (!canDragWorkspace) { console.warn('[bw] folder lift refused: workspace reorder unavailable on this host'); return }
         const targetLevel = workspace.levelKey || ''
-        if (targetLevel === source.idPath || targetLevel.startsWith(source.idPath + '/')) { console.warn('[bw] folder lift refused: target level inside the source', targetLevel); return }
-        const sourceLeaf = namePathOf(source.idPath).split('/').pop()
-        // The target level's name prefix: '' = the disk root (the group
-        // becomes a plain top-level group), otherwise the level key's name
-        // path after the owner separator.
-        const cutAt = targetLevel.lastIndexOf('//')
-        const levelNamePath = cutAt === -1 ? '' : targetLevel.slice(cutAt + 2)
-        const newSourcePath = levelNamePath === '' ? sourceLeaf : levelNamePath + '/' + sourceLeaf
-        const prefix = source.path + '/'
-        const affected = (items || []).filter((w) => String(w.title || '').startsWith(prefix))
-        if (!affected.length) { console.warn('[bw] folder lift refused: no members under', source.path); return }
-        Promise.resolve()
-          .then(async () => {
-            for (const w of affected) {
-              await renameWorkspace(w.workspaceId, newSourcePath + String(w.title).slice(source.path.length))
-            }
-          })
-          .then(() => {
-            removeLevelToken(source.levelKey || '', sourceLeaf)
-            insertLevelToken(targetLevel, sourceLeaf, 'w:' + workspace.workspaceId, zone === 'after' ? 'after' : 'before')
-            // Carry the group's own member order across to its NEW level
-            // key, so the members keep their inside order after the rename.
-            const oldContainer = folderContainerOf(source.idPath)
-            if (oldContainer && typeof actions.setFolderOrder === 'function') {
-              const owner = ownerPrefixOf(source.idPath)
-              const newKey = owner === '' ? newSourcePath : owner + '//' + newSourcePath
-              if (newKey !== source.idPath) actions.setFolderOrder(newKey, levelSeqOf(oldContainer).map(levelTokenOf))
-            }
-          })
-          .catch(fail)
+        const targetParent = levelParentOf(targetLevel)
+        const targetScope = targetLevel && groupRec(targetLevel) ? groupScope(targetLevel) : targetLevel
+        if (groupScope(source.id) !== targetScope) { console.warn('[bw] folder lift refused: cross-scope target'); return }
+        if (isGroupDescendant(targetParent, source.id)) { console.warn('[bw] folder lift refused: target level inside the source'); return }
+        placeGroup(source.id, targetParent, zone === 'after' ? 'after' : 'before', null).catch(fail)
       }
       const commitFolderMoveInto = (source, targetIdPath) => {
         setDrag(null)
-        const targetPath = namePathOf(targetIdPath)
-        // v0.36.7: the DIRECT parent is the container the group already lives
-        // in. The hover already showed the framed INTO there, so "放进那个
-        // 组" means "move to the end of that group" — no rename involved.
-        // Checked BEFORE the ancestor refusal below.
-        const cutAt = source.path.lastIndexOf('/')
-        const directParent = cutAt === -1 ? '' : source.path.slice(0, cutAt)
-        if (targetPath === directParent) { moveFolderToLevelEnd(source); return }
-        // An ANCESTOR target means the group already lives there: a prefix
-        // rewrite would duplicate a segment (工作/A → 工作/工作/A). Refuse.
-        if (source.path === targetPath || targetPath.startsWith(source.path + '/') || (targetPath !== '' && source.path.startsWith(targetPath + '/'))) { console.warn('[bw] folder move refused: target is self, descendant or ancestor of', source.path); return }
-        const prefix = source.path + '/'
-        const affected = (items || []).filter((w) => String(w.title || '').startsWith(prefix))
-        if (!affected.length) { console.warn('[bw] folder move refused: no members under', source.path); return }
-        // v0.36.10 NEST semantics: the group keeps its identity UNDER the
-        // target (工作/平行帮 → 工作/Fis管理后台/平行帮). The old prefix
-        // swap merged the members straight into the target's own level —
-        // "平行帮/Web" became "Fis管理后台/Web", colliding with the
-        // target's own Web and dying on workspace/name-conflict before
-        // anything moved: the "平级的没法拖动" report. Nesting names every
-        // member BELOW the moved group, which cannot collide with the
-        // target's direct children.
-        const sourceLeaf = namePathOf(source.idPath).split('/').pop()
-        const newSourcePath = targetPath + '/' + sourceLeaf
-        Promise.resolve()
-          .then(async () => {
-            for (const w of affected) {
-              await renameWorkspace(w.workspaceId, newSourcePath + String(w.title).slice(source.path.length))
-            }
-          })
-          .then(() => {
-            // The group token moves from the source's level to INSIDE the
-            // target group, and the member order follows to the new key.
-            removeLevelToken(source.levelKey || '', sourceLeaf)
-            const targetContainer = folderContainerOf(targetIdPath)
-            if (targetContainer) {
-              const tokens = levelSeqOf(targetContainer).map(levelTokenOf)
-              if (tokens.length) insertLevelToken(targetIdPath, sourceLeaf, tokens[tokens.length - 1], 'after')
-              else if (typeof actions.setFolderOrder === 'function') actions.setFolderOrder(targetIdPath, [sourceLeaf])
-            }
-            const oldContainer = folderContainerOf(source.idPath)
-            if (oldContainer && typeof actions.setFolderOrder === 'function') {
-              const owner = ownerPrefixOf(source.idPath)
-              const newKey = owner === '' ? newSourcePath : owner + '//' + newSourcePath
-              if (newKey !== source.idPath) actions.setFolderOrder(newKey, levelSeqOf(oldContainer).map(levelTokenOf))
-            }
-          })
-          // (v0.36.4) NO automatic expand after a move-into. v0.36.3 opened
-          // the target group here so the move would be visible, but on the
-          // real tree a drop in the middle band is exactly the "变下级"
-          // gesture, and auto-opening made that read as "又被撑开了".
-          // The row the user just dropped into stays as it was; the moved
-          // members appear under it once the user opens that group.
-          .catch(fail)
+        if (!source || source.id === targetIdPath) return
+        if (isGroupDescendant(targetIdPath, source.id)) { console.warn('[bw] folder move refused: target is a descendant'); return }
+        placeGroup(source.id, targetIdPath, 'into', null).catch(fail)
       }
-      // Group REORDER (v0.36.0): a name group's position IS the registry
-      // order of its members, so reordering = sliding the whole member
-      // block (prefixes untouched) to just before / after the target
-      // group's block. Anchored like commitWorkspaceDrop: before = the
-      // target's first member, after = whatever follows the target's last
-      // member (undefined = block-append at the level tail). Hover only
-      // arms this between same-level groups (identical owner prefix);
-      // re-checked here as belt and braces.
-      const commitFolderReorder = (source, targetIdPath, zone, targetNode) => {
+      const commitFolderReorder = (source, targetIdPath, zone) => {
         setDrag(null)
-        if (!canDragWorkspace) { console.warn('[bw] folder reorder refused: workspace reorder unavailable on this host'); return }
-        if (ownerPrefixOf(source.idPath) !== ownerPrefixOf(targetIdPath)) { console.warn('[bw] folder reorder refused: cross-level target'); return }
-        // v0.36.4: SIBLINGS ONLY. A group's rendered position is decided by
-        // its parent's order list, so a target that hangs off a different
-        // parent cannot place it at all.
-        if (parentKeyOf(source.idPath) !== parentKeyOf(targetIdPath)) { console.warn('[bw] folder reorder refused: cross-parent target'); return }
-        const sourceIds = source.memberIds || []
-        if (!sourceIds.length) { console.warn('[bw] folder reorder refused: empty source block'); return }
-        // Whole-block anchors: the target's members include its nested
-        // sub-groups (a plain .workspaces read misses container groups and
-        // silently returned on them — the "drop did nothing" report).
-        // v0.36.3 drag-out: the source block IS part of the target's block
-        // (dropping a nested group onto its parent), so the source subtree
-        // is filtered out before anchoring — otherwise the anchor lands
-        // inside the moving subtree and the drop no-ops or oscillates.
-        const sourceSet = new Set(sourceIds)
-        const targetMembers = collectMemberIds(targetNode).filter((id) => !sourceSet.has(id))
-        if (!targetMembers.length) { console.warn('[bw] folder reorder refused: target has no members to anchor against'); return }
-        // before = the surviving block's first member; after = its last
-        // member (inserting before it = right after the block). Anchoring
-        // on the block tail itself replaces nextWorkspaceAfter, whose
-        // node.workspaces lookup missed nested tails (findIndex -1 →
-        // silent append).
-        const anchor = zone === 'after'
-          ? targetMembers[targetMembers.length - 1]
-          : targetMembers[0]
-        // v0.36.4: THE DISPLAYED ORDER IS PERSISTED HERE. Group order used to
-        // follow buildTree's name sort, so the registry edit below changed
-        // nothing the user could see ("拖了没反应"). folderOrder[parentKey]
-        // is the sibling name list buildTree sorts by; write it first so the
-        // drop is visible immediately, then sync the registry for the
-        // workspace order other surfaces read.
-        const orderParent = parentKeyOf(source.idPath)
-        const sourceName = namePathOf(source.idPath).split('/').pop()
-        const targetName = namePathOf(targetIdPath).split('/').pop()
-        // v0.36.5: write the MIXED token list (group names + w:<id> tokens),
-        // not just the folder names — a level that already interleaves a bare
-        // workspace with its groups must keep those workspace positions.
-        writeLevelOrder(orderParent, sourceName, targetName, zone)
-        Promise.resolve()
-          .then(async () => {
-            if (anchor === undefined) {
-              for (const id of sourceIds) await insertWorkspaceBefore(id)
-            } else {
-              for (const id of sourceIds) await insertWorkspaceBefore(id, anchor)
-            }
-          })
-          .catch(fail)
+        if (!source || source.id === targetIdPath) return
+        const parent = groupParent(targetIdPath)
+        if (groupParent(source.id) !== parent) { console.warn('[bw] folder reorder refused: cross-parent target'); return }
+        placeGroup(source.id, parent, zone, targetIdPath).catch(fail)
+      }
+      const moveFolderToLevelEnd = (source) => {
+        const parent = groupParent(source.id)
+        return placeGroup(source.id, parent, 'after', null)
+      }
+      const commitFolderMoveToLevelEnd = (source) => {
+        setDrag(null)
+        moveFolderToLevelEnd(source).catch(fail)
       }
 
       /* ---------------------- session drag & drop --------------------- */
 
+      const sessionRowOf = (workspaceId, sessionId) => {
+        const workspace = (items || []).find((w) => w.workspaceId === workspaceId)
+        return workspace ? sessionsOf(workspace).find((s) => s.id === sessionId) : null
+      }
       const sessDropHalf = (sessionId) => {
-        // Recency ordering is purely presentational: an anchor for a move
-        // the very next render would re-sort is a lie — suppress it.
         if (orderBy === 'updated') return null
         if (!dragMatches('session')) return null
         const over = drag.over
         return over && over.kind === 'session' && over.target === sessionId ? over.half : null
       }
-      // A session group row is a drop target for BOTH kinds (v0.44.0,
-      // issue #29): a session dropping on the middle band moves in (the old
-      // behaviour), and a GROUP dropping on the middle band nests inside it;
-      // the two outer bands reorder siblings. The highlight is therefore
-      // kind-agnostic — any live drag whose {over} names this row.
       const sgroupDropInto = (workspaceId, path) => drag !== null && drag.over != null && drag.over.kind === 'sgroup' && drag.over.target === path && (drag.over.zone === 'into' || drag.over.zone == null)
+      const sgroupSlotOf = (path) => {
+        const over = drag === null ? null : drag.over
+        if (!over || over.kind !== 'sgroup' || over.target !== path) return null
+        return over.zone === 'before' || over.zone === 'after' ? over.zone : null
+      }
+      const nextSessionIdAfter = (workspaceId, sessionId) => {
+        const row = sessionRowOf(workspaceId, sessionId)
+        if (!row) return undefined
+        const workspace = (items || []).find((w) => w.workspaceId === workspaceId)
+        const flat = sessionsOf(workspace)
+        const at = flat.findIndex((s) => s.id === sessionId)
+        return at === -1 ? undefined : (flat[at + 1] ? flat[at + 1].id : undefined)
+      }
+      const commitSessionDrop = (workspaceId, targetSessionId, half) => {
+        const source = drag.source
+        setDrag(null)
+        if (!canReorderSessions || !source || source.sessionId === targetSessionId) return
+        const target = sessionRowOf(workspaceId, targetSessionId)
+        if (!target) return
+        const targetGroup = target.groupId || null
+        // Pure reorder inside a group stays a reorder; a cross-group drop is
+        // a membership change. Pinned rows only reorder among pinned rows.
+        if (source.groupId === targetGroup) {
+          const sourceRow = sessionRowOf(workspaceId, source.sessionId)
+          if (sourceRow && !!sourceRow.pinned !== !!target.pinned) return
+        }
+        const anchor = half === 'after' ? nextSessionIdAfter(workspaceId, targetSessionId) : targetSessionId
+        const ops = source.groupId !== targetGroup
+          ? [{ type: 'assignSession', sessionId: source.sessionId, workspaceId, groupId: targetGroup }]
+          : []
+        commitGroupOps(ops)
+          .then(() => {
+            if (typeof insertSessionBefore === 'function') return insertSessionBefore(workspaceId, source.sessionId, anchor)
+            if (actions && typeof actions.setSessionOrder === 'function') {
+              const workspace = (items || []).find((w) => w.workspaceId === workspaceId)
+              return actions.setSessionOrder(workspaceId, reorderIds(sessionsOf(workspace).map((s) => s.id), source.sessionId, anchor))
+            }
+            return undefined
+          })
+          .catch(fail)
+      }
+      const commitSessionMoveOut = (workspaceId) => {
+        const source = drag.source
+        setDrag(null)
+        if (!source || source.workspaceId !== workspaceId) return
+        commitGroupOps([{ type: 'assignSession', sessionId: source.sessionId, workspaceId, groupId: null }])
+          .then(() => (typeof insertSessionBefore === 'function' ? insertSessionBefore(workspaceId, source.sessionId) : undefined))
+          .catch(fail)
+      }
+      const commitSgroupPlace = (source, parentId, anchorId, zone) => {
+        if (!source || !source.id) return
+        const parent = parentId || null
+        if (isGroupDescendant(parent, source.id)) return
+        setDrag(null)
+        placeGroup(source.id, parent, zone === 'after' ? 'after' : 'before', anchorId || null).catch(fail)
+      }
+      const commitSessionMoveInto = (workspaceId, groupId) => {
+        const source = drag.source
+        setDrag(null)
+        if (!source) return
+        const batchIds = Array.isArray(source.batchIds) && source.batchIds.length > 1 ? source.batchIds : null
+        const ops = (batchIds || [source.sessionId]).map((sessionId) => ({ type: 'assignSession', sessionId, workspaceId, groupId }))
+        commitGroupOps(ops)
+          .then(() => { if (batchIds) setSelection(null) })
+          .catch(fail)
+      }
       const sessionDragEvents = (session, workspaceId) => ({
         draggable: !searching,
         onDragStart: (event) => {
@@ -6448,11 +6077,19 @@ window.__ModuleLoader__.load({
             event.dataTransfer.effectAllowed = 'move'
             event.dataTransfer.setData('text/plain', session.id)
           } catch { }
-          // A row picked up from an open selection carries the WHOLE bag
-          // (v0.44.0, issue #29): dragging one of many selected rows is how a
-          // user files several sessions into a group in a single gesture.
           const batchIds = isSelected(workspaceId, session.id) ? liveSelectionIdsOf() : []
-          setDrag({ kind: 'session', source: { sessionId: session.id, workspaceId, title: session.title, leaf: session.leaf || session.title, allowGroups: session.allowGroups !== false, batchIds }, over: null })
+          setDrag({
+            kind: 'session',
+            source: {
+              sessionId: session.id,
+              workspaceId,
+              groupId: session.groupId || null,
+              title: session.title,
+              leaf: session.leaf || session.title,
+              batchIds,
+            },
+            over: null,
+          })
         },
         onDragEnd: () => setDrag(null),
         onDragOver: (event) => {
@@ -6473,28 +6110,7 @@ window.__ModuleLoader__.load({
           commitSessionDrop(workspaceId, session.id, half)
         },
       })
-      // Where this row's insertion slot is armed (v0.44.0, issue #29): the
-      // outer bands of a group row split it open exactly like a workspace
-      // group row does, so "a row will land here" is visible at a glance.
-      const sgroupSlotOf = (path) => {
-        const over = drag === null ? null : drag.over
-        if (!over || over.kind !== 'sgroup' || over.target !== path) return null
-        return over.zone === 'before' || over.zone === 'after' ? over.zone : null
-      }
-      /**
-       * The whole gesture grammar of a session group row (v0.44.0, issue
-       * #29). It is deliberately the SAME grammar the workspace tree already
-       * speaks (v0.36.x), because a user who learned one half of this sidebar
-       * must not have to learn the other:
-       * - outer 30% bands: this row's slot — SIBLING order when the source
-       *   already lives there, re-parenting AT THIS LEVEL when it does not;
-       * - middle 40% band: the source goes INSIDE this group (nesting);
-       * - a SESSION keeps its old single meaning (middle band = move in, and
-       *   the band split never applies to it: a session has no sibling slot
-       *   among groups).
-       * Self and descendant targets are refused without preventDefault, so
-       * the platform's own "no drop" cursor tells the truth.
-       */
+
       const sgroupDropEvents = (workspaceId, path) => ({
         draggable: !searching,
         onDragStart: (event) => {
@@ -6504,12 +6120,10 @@ window.__ModuleLoader__.load({
             event.dataTransfer.effectAllowed = 'move'
             event.dataTransfer.setData('text/plain', path)
           } catch { /* drag payload is best-effort */ }
-          // Same one-frame arm as every other row drag in this file: a source
-          // element that re-renders under the cursor cancels the gesture.
           if (wsDragArmTimer.current !== null) clearTimeout(wsDragArmTimer.current)
           wsDragArmTimer.current = setTimeout(() => {
             wsDragArmTimer.current = null
-            setDrag({ kind: 'sgroup', source: { workspaceId, path, name: sessionGroupLeafName(path) }, over: null })
+            setDrag({ kind: 'sgroup', source: { workspaceId, id: path, path, name: groupNameOf(path) }, over: null })
           }, 0)
         },
         onDragEnd: () => {
@@ -6520,27 +6134,21 @@ window.__ModuleLoader__.load({
           dragCancelledRef.current = false
           const live = dragStateRef.current
           setDrag(null)
-          // Resting-drag fallback, same reason as the workspace rows: a drop
-          // that never fires still had an armed target the user aimed at.
           if (committed || cancelled || !live || live.kind !== 'sgroup' || !live.over) return
           const over = live.over
-          // The workspace row is the lift target, exactly as it is for a
-          // session: a group resting on it (no drop event on the platforms
-          // that skip it) still means "back to this workspace's root level".
           if (over.kind === 'ws-root' && over.target === workspaceId) {
-            commitSgroupPlace(live.source, '', null, 'after')
+            commitSgroupPlace(live.source, null, null, 'after')
             return
           }
           if (over.kind !== 'sgroup' || over.workspaceId !== workspaceId) return
-          if (over.zone === 'before' || over.zone === 'after') commitSgroupPlace(live.source, over.parentPath, over.anchorName, over.zone)
-          else commitSgroupPlace(live.source, over.target, null, 'into')
+          if (over.zone === 'before' || over.zone === 'after') {
+            commitSgroupPlace(live.source, groupParent(over.target), over.target, over.zone)
+          } else {
+            commitSgroupPlace(live.source, over.target, null, 'into')
+          }
         },
         onDragOver: (event) => {
           const over = drag === null ? null : drag.over
-          // Same content-box re-judge the workspace rows use: while this row
-          // already holds a sibling slot, the padding band keeps the verdict
-          // but the content box re-runs the three bands, so the INTO middle
-          // stays reachable after entering through an edge.
           const holdingSlot = over !== null && over.kind === 'sgroup' && over.target === path && (over.zone === 'before' || over.zone === 'after')
           const zone = holdingSlot ? (pointerInRowBox(event) ? rowZone(event) : rowHalf(event)) : rowZone(event)
           if (dragMatches('session')) {
@@ -6554,10 +6162,9 @@ window.__ModuleLoader__.load({
             return
           }
           if (!dragMatches('sgroup') || drag.source.workspaceId !== workspaceId || zone === null) return
-          const from = drag.source.path
-          const parentPath = zone === 'into' ? path : sessionGroupParentPath(path)
-          const anchorName = zone === 'into' ? null : sessionGroupLeafName(path)
-          if (parentPath === from || parentPath.indexOf(from + '/') === 0) {
+          const source = drag.source
+          const parentPath = zone === 'into' ? path : groupParent(path)
+          if (parentPath === source.id || isGroupDescendant(parentPath, source.id)) {
             clearOver('sgroup', path)
             return
           }
@@ -6566,7 +6173,7 @@ window.__ModuleLoader__.load({
           try { event.dataTransfer.dropEffect = 'move' } catch { }
           setDrag(current => (current && current.over && current.over.kind === 'sgroup' && current.over.target === path && current.over.zone === zone)
             ? current
-            : (current ? { ...current, over: { kind: 'sgroup', workspaceId, target: path, zone, parentPath, anchorName } } : current))
+            : (current ? { ...current, over: { kind: 'sgroup', workspaceId, target: path, zone, parentPath, anchorId: zone === 'into' ? null : path } } : current))
         },
         onDrop: (event) => {
           const over = drag === null ? null : drag.over
@@ -6581,206 +6188,16 @@ window.__ModuleLoader__.load({
             return
           }
           if (!dragMatches('sgroup') || drag.source.workspaceId !== workspaceId || zone === null) return
-          const from = drag.source.path
-          const parentPath = zone === 'into' ? path : sessionGroupParentPath(path)
-          if (parentPath === from || parentPath.indexOf(from + '/') === 0) return
+          const source = drag.source
+          const parentPath = zone === 'into' ? path : groupParent(path)
+          if (parentPath === source.id || isGroupDescendant(parentPath, source.id)) return
           event.preventDefault()
           event.stopPropagation()
           dragDroppedRef.current = true
-          if (zone === 'into') commitSgroupPlace(drag.source, path, null, 'into')
-          else commitSgroupPlace(drag.source, parentPath, sessionGroupLeafName(path), zone)
+          if (zone === 'into') commitSgroupPlace(source, path, null, 'into')
+          else commitSgroupPlace(source, groupParent(path), path, zone)
         },
       })
-      const commitSessionDrop = (workspaceId, targetSessionId, half) => {
-        const source = drag.source
-        setDrag(null)
-        if (!canReorderSessions) return
-        if (source.sessionId === targetSessionId) return
-        const workspace = (items || []).find(w => w.workspaceId === workspaceId)
-        if (!workspace) return
-        const flat = sessionsOf(workspace)
-        const index = flat.findIndex(s => s.id === targetSessionId)
-        const anchor = half === 'after'
-          ? (index === -1 ? undefined : (flat[index + 1] ? flat[index + 1].id : undefined))
-          : targetSessionId
-        // v0.18.0 — a drop on a row of ANOTHER group MOVES the row (the name
-        // prefix is rewritten to the target row's group). Until then only the
-        // flat list was reordered while the visible order is decided by the
-        // groups, so a cross-group drop left the row exactly where it was and
-        // read as "the drag did nothing" (user report). Same group keeps the
-        // pure reorder; with the name layer off every group is '' — which is
-        // the same thing.
-        const target = flat.find(s => s.id === targetSessionId)
-        const nextTitle = sessionSlash && target ? titleMovedToGroup(source.title, target.title, { sourceOpaque: source.allowGroups === false, anchorOpaque: target.allowGroups === false }) : null
-        // Official pinned-block rule: a pinned row reorders only among pinned
-        // rows. A cross-block drop that would be a pure reorder is ignored;
-        // group moves keep working (the pin fronts the row in its new group).
-        if (target && nextTitle === null) {
-          const sourceRow = flat.find(s => s.id === source.sessionId)
-          if (sourceRow && !!sourceRow.pinned !== !!target.pinned) return
-        }
-        const reorder = () => {
-          if (typeof insertSessionBefore === 'function') {
-            return (anchor !== undefined ? insertSessionBefore(workspaceId, source.sessionId, anchor) : insertSessionBefore(workspaceId, source.sessionId))
-          }
-          // Host channel gone: commit the same move into the browser-local order.
-          if (actions && typeof actions.setSessionOrder === 'function') {
-            actions.setSessionOrder(workspaceId, reorderIds(flat.map((s) => s.id), source.sessionId, anchor))
-          }
-          return undefined
-        }
-        const chain = nextTitle !== null && nextTitle !== source.title
-          ? Promise.resolve().then(() => renameByUser(source.sessionId, nextTitle))
-          : Promise.resolve()
-        chain.then(reorder).catch(fail)
-      }
-      /**
-       * Drop a session ON ITS OWN WORKSPACE ROW = leave the group (v0.18.0).
-       * The workspace row is the root of the session tree, so it is the one
-       * drop target that always exists OUTSIDE every group — the user's "drag
-       * it out of 测试1" gesture had nowhere to land before this.
-       */
-      const commitSessionMoveOut = (workspaceId) => {
-        const source = drag.source
-        setDrag(null)
-        if (!source || source.workspaceId !== workspaceId) return
-        // An auto-titled row is already at the root: its "/" never formed a
-        // group, so there is nothing to leave.
-        const leaf = source.allowGroups === false ? source.title : leafOf(source.title)
-        if (leaf === source.title) return
-        Promise.resolve()
-          .then(() => renameByUser(source.sessionId, leaf))
-          .then(() => {
-            // Append to the end of the workspace's flat order: the row now
-            // lives at the root level, and the host order is what the tree
-            // renders there — without this it would surface somewhere in the
-            // middle of the top-level rows, wherever its id happens to sit.
-            if (typeof insertSessionBefore === 'function') return insertSessionBefore(workspaceId, source.sessionId)
-            return undefined
-          })
-          .catch(fail)
-      }
-      // The workspace-level tree that owns a session group: the ONE place the
-      // group rows, their persisted order and their nesting all come from.
-      const sessionGroupTreeOf = (workspace) => buildSessionTree(sessionsOf(workspace), sessionSlash, sessFolders, workspace.workspaceId, sessionGroupOrderMap)
-      /**
-       * Current sibling ORDER of one level, as the tree renders it (pure read).
-       * Seeded from the visible order — which is the persisted order where one
-       * exists and the name sort where it does not — so the first drag writes a
-       * list that preserves everything the user already saw.
-       */
-      const sessionGroupNamesAt = (workspace, parentPath) => {
-        const root = sessionGroupTreeOf(workspace)
-        const node = parentPath === '' ? root : findSessionGroup(root, parentPath)
-        return node ? node.groups.map((g) => g.name) : []
-      }
-      const writeSgroupOrder = (workspaceId, parentPath, names) => {
-        if (!actions || typeof actions.setSessionGroupOrder !== 'function') return
-        actions.setSessionGroupOrder(sessionGroupOrderKey(workspaceId, parentPath), names)
-      }
-      /**
-       * The ONE commit behind every session-group drop (v0.44.0, issue #29).
-       * A drop is always "this group now lives at THIS level, at THIS spot":
-       * - `parentPath` is the level it lands in ('' = the workspace root);
-       * - `anchorName` is the sibling it lands beside, or null for "append at
-       *   the end of that level" (an INTO drop);
-       * - `zone` is before/after around that sibling.
-       * Two writes make it true: the members' titles carry the nesting (the
-       * name prefix IS the hierarchy), and the level's name list carries the
-       * order. Same-parent moves skip the rename entirely — a pure reorder
-       * must never touch a title.
-       */
-      const commitSgroupPlace = (source, parentPath, anchorName, zone) => {
-        if (!source) return
-        const workspace = (items || []).find((w) => w.workspaceId === source.workspaceId)
-        if (!workspace) return
-        const workspaceId = workspace.workspaceId
-        const from = String(source.path || '')
-        if (from === '') return
-        const leaf = sessionGroupLeafName(from)
-        const parent = parentPath == null ? '' : String(parentPath)
-        // A group cannot land in itself or anywhere below itself.
-        if (parent === from || parent.indexOf(from + '/') === 0) return
-        const nextPath = parent !== '' ? parent + '/' + leaf : leaf
-        const before = zone !== 'after'
-        if (nextPath === from) {
-          const ordered = orderTokensWith(sessionGroupNamesAt(workspace, parent), leaf, anchorName, zone === 'after' ? 'after' : 'before')
-          writeSgroupOrder(workspaceId, parent, ordered)
-          return
-        }
-        const oldParent = sessionGroupParentPath(from)
-        const declared = sessFolders && Array.isArray(sessFolders[workspaceId]) ? sessFolders[workspaceId] : []
-        const prefix = from + '/'
-        const movingDeclared = declared.filter((p) => p === from || p.indexOf(prefix) === 0)
-        const node = findSessionGroup(sessionGroupTreeOf(workspace), from)
-        const rows = node ? collectSessionRows(node) : []
-        const oldNames = sessionGroupNamesAt(workspace, oldParent)
-        const newNames = parent === oldParent ? oldNames : sessionGroupNamesAt(workspace, parent)
-        Promise.resolve()
-          .then(async () => {
-            for (const row of rows) {
-              if (row.blank) continue
-              const nextTitle = retitleGroupMember(row.title, from, nextPath)
-              if (nextTitle !== row.title) await renameByUser(row.id, nextTitle)
-            }
-          })
-          .then(() => {
-            // A declared-but-empty group has no members to carry its new
-            // nesting, so the declaration itself must move — otherwise the
-            // group the user just dragged would simply disappear.
-            if (typeof actions.removeFolder === 'function' && movingDeclared.length > 0) {
-              actions.removeFolder('session', workspaceId, from)
-            }
-            if (typeof actions.addFolder === 'function') {
-              for (const path of movingDeclared) {
-                actions.addFolder('session', workspaceId, nextPath + path.slice(from.length))
-              }
-            }
-            writeSgroupOrder(workspaceId, oldParent, orderTokensWithout(oldNames, leaf))
-            const seeded = parent === oldParent ? orderTokensWithout(newNames, leaf) : newNames.slice()
-            writeSgroupOrder(workspaceId, parent, anchorName
-              ? orderTokensWith(seeded, leaf, anchorName, before ? 'before' : 'after')
-              : [...seeded, leaf])
-          })
-          .catch(fail)
-      }
-      const wsRootDropActive = (workspaceId) => drag !== null && drag.over !== null && drag.over.kind === 'ws-root' && drag.over.target === workspaceId && (dragMatches('session') || dragMatches('sgroup'))
-      // v0.36.7: a group block hovering the disk-level row that OWNS it lights
-      // the SAME framed INTO a workspace row gets on a group row — the visual
-      // is one language: edge bands reorder, the middle band "puts inside".
-      const wsGroupIntoActive = (workspaceId) => dragMatches('folder') && drag.over !== null && drag.over.kind === 'ws-level' && drag.over.target === workspaceId
-      const commitSessionMoveInto = (workspaceId, groupPath) => {
-        const source = drag.source
-        setDrag(null)
-        // A batch carried by the dragged row moves as one (v0.44.0, issue
-        // #29): every member gets the SAME prefix, each keeping its own leaf.
-        const batchIds = Array.isArray(source.batchIds) && source.batchIds.length > 1 ? source.batchIds : null
-        if (batchIds) {
-          const workspace = (items || []).find((w) => w.workspaceId === workspaceId)
-          if (!workspace) return
-          const byId = new Map(sessionsOf(workspace).map((s) => [s.id, s]))
-          Promise.resolve()
-            .then(async () => {
-              for (const id of batchIds) {
-                const row = byId.get(id)
-                if (!row || row.blank) continue
-                const leaf = leafForGroup(row.leaf || row.title, row.allowGroups === false)
-                const moved = groupPath !== '' ? groupPath + '/' + leaf : leaf
-                if (moved === row.title) continue
-                await renameByUser(id, moved)
-              }
-            })
-            .then(() => setSelection(null))
-            .catch(fail)
-          return
-        }
-        const leaf = leafForGroup(source.leaf, source.allowGroups === false)
-        const newTitle = groupPath !== '' ? groupPath + '/' + leaf : leaf
-        if (newTitle === source.title) return
-        Promise.resolve()
-          .then(() => renameByUser(source.sessionId, newTitle))
-          .catch(fail)
-      }
 
       /* ---------------------- group drop target ----------------------- */
       // The header's "New group" button doubles as a drop zone: dropping a
@@ -6860,27 +6277,19 @@ window.__ModuleLoader__.load({
           .catch(fail)
       }
 
-      /** Rename one session sub-group: rewrite the title prefix of every member. */
-      const submitSessionGroupRename = (target, rawName) => {
-        const name = normPath(rawName)
+      /**
+       * Rename ONE explicit group record. The name is a label: a "/" inside it
+       * is ordinary text and never splits into children (v0.47.0).
+       */
+      const submitGroupRename = (groupId, rawName) => {
+        const name = String(rawName || '').trim()
         if (name === '') { setErrorText(t('folder.error.empty')); return }
-        if (name === target.name) { setDialog(null); return }
-        const workspace = (items || []).find(w => w.workspaceId === target.workspaceId)
-        if (!workspace) { setDialog(null); return }
-        const node = findSessionGroup(buildSessionTree(sessionsOf(workspace), sessionSlash, sessFolders, workspace.workspaceId, sessionGroupOrderMap), target.path)
-        if (!node) { setDialog(null); return }
-        const parentPath = target.path.includes('/') ? target.path.slice(0, target.path.lastIndexOf('/')) : ''
-        const nextPath = parentPath !== '' ? parentPath + '/' + name : name
-        const affected = collectSessionRows(node)
+        const rec = groupRecordOf(getGroupState(), groupId)
+        if (!rec) { setDialog(null); return }
+        if (name === rec.name) { setDialog(null); return }
         Promise.resolve()
-          .then(async () => {
-            for (const row of affected) {
-              if (row.blank) continue
-              const nextTitle = nextPath + row.title.slice(target.path.length)
-              await renameByUser(row.id, nextTitle)
-            }
-          })
-          .then(() => setDialog(null))
+          .then(() => commitGroupOps([{ type: 'renameGroup', groupId, name }]))
+          .then((ok) => { if (ok) setDialog(null); else setErrorText(t('group.saveFailed')) })
           .catch(fail)
       }
 
@@ -6899,27 +6308,6 @@ window.__ModuleLoader__.load({
         return null
       }
 
-      const submitFolderRename = (oldPath, rawPath) => {
-        const newPath = normPath(rawPath)
-        if (newPath === '') { setErrorText(t('folder.error.empty')); return }
-        if (newPath === oldPath) { setDialog(null); return }
-        const node = findTreeNode(tree, oldPath)
-        const hasChildren = node ? countWorkspaces(node) > 0 : false
-        const prefix = oldPath + '/'
-        const affected = hasChildren
-          ? (items || []).filter(w => String(w.title || '').startsWith(prefix))
-          : []
-        Promise.resolve()
-          .then(async () => {
-            for (const w of affected) {
-              const nextTitle = newPath + String(w.title).slice(oldPath.length)
-              await renameWorkspace(w.workspaceId, nextTitle)
-            }
-          })
-          .then(() => setDialog(null))
-          .catch(fail)
-      }
-
       /* ---------------------------- rows ----------------------------- */
 
       const renderSessionTree = (workspace, depth) => {
@@ -6927,7 +6315,7 @@ window.__ModuleLoader__.load({
         // row keeps its count badge); an open one shows the full session tree.
         if (!searching && !sessionsOpenOf(workspace.workspaceId)) return []
         const full = visibleSessionsOf(workspace)
-        if (full.length === 0 && !hasDeclared(sessFolders, workspace.workspaceId)) return []
+        if (full.length === 0 && sessionGroupsOf(getGroupState(), workspace.workspaceId).length === 0) return []
         // Issue #8 progressive listing, two independent axes on top of the
         // quota: "extra" is this workspace's progressive reveal (every "Show
         // more" adds SESSION_PREVIEW_STEP rows; Infinity = everything, the
@@ -6986,11 +6374,11 @@ window.__ModuleLoader__.load({
             pulse: (statusPulse && !open) ? nodePulseOf(group) : null,
             count: countSessionTree(group),
             onToggle: () => { if (!searching) actions.setSessionGroupExpanded(key, !open) },
-            onContextMenu: (e) => openCtx('sgroup', { workspaceId, path: group.path, name: group.name, empty: countSessionTree(group) === 0 }, e),
+            onContextMenu: (e) => openCtx('sgroup', { workspaceId, path: group.path, name: group.name }, e),
             dropInto: sgroupDropInto(workspaceId, group.path),
             dropSlot: sgroupSlotOf(group.path),
             dragEvents: sgroupDropEvents(workspaceId, group.path),
-            custStyle: rowStyleOf('sgroup:' + workspaceId + '|' + group.path),
+            custStyle: rowStyleOf('group:' + group.id),
             t,
           }))
           if (open) out.push(...renderSessionNode(group, workspaceId, depth + 1))
@@ -7205,12 +6593,12 @@ window.__ModuleLoader__.load({
           depth,
           expanded,
           onToggle: () => { if (!searching) actions.setExpanded(idPath, !expanded) },
-          onContextMenu: (e) => openCtx('folder', { path: node.path, name: node.name, idPath, scope: node.scope, empty: countWorkspaces(node) === 0 }, e),
+          onContextMenu: (e) => openCtx('folder', { path: node.path, name: node.name, idPath, scope: node.scope }, e),
           dropInto: wsDropInto(idPath),
           dropSlot: wsFolderSlotOf(idPath),
           dragEvents: folderDropEvents(idPath, node.path, node),
-          custStyle: rowStyleOf('folder:' + idPath),
-          iconMode: (styleEntry('folder:' + idPath) || {}).icon || 'solid',
+          custStyle: rowStyleOf('group:' + idPath),
+          iconMode: (styleEntry('group:' + idPath) || {}).icon || 'solid',
           pulse: expanded ? null : folderPulseOf(node),
           active: pathHoldsCurrent(currentWsPath, node.path) || nodeHoldsCurrent(node),
           t,
@@ -7365,7 +6753,7 @@ window.__ModuleLoader__.load({
         const groupItem = { id: 'move-group', label: t('menu.moveToGroup'), icon: icon('IconFolderOpenOutline16', 16) }
         const ungroupItem = { id: 'move-out', label: t('menu.moveOutGroup'), icon: icon('IconRightUpOutline16', 16) }
         const sgroupItems = sessionSlash ? [groupItem] : []
-        const sessionUngroupItems = sessionSlash && payload && payload.allowGroups !== false && groupPrefixOf(String(payload.title || '')) !== '' ? [ungroupItem] : []
+        const sessionUngroupItems = sessionSlash && payload && (payload.groupId || sessionGroupIdOf(getGroupState(), payload.id)) ? [ungroupItem] : []
         // Batch selection entry (v0.44.0, issue #29): a plain session row can
         // start a selection; rows already in the bag offer to leave it. It
         // sits with the other plugin entries, below the official separator.
@@ -7415,15 +6803,15 @@ window.__ModuleLoader__.load({
         ]
       }
       // One group-LEAVING implementation for the local menu and the official
-      // contribution: retitle to the leaf and let the user-touch wrapper pin it.
+      // contribution: drop the membership record. The title is never touched.
+      const workspaceOfSession = (sessionId) => (items || []).find((w) => sessionsOf(w).some((row) => row.id === sessionId))
       const moveSessionOut = (payload) => {
-        const summary = list && list.byId ? list.byId[payload.id] : undefined
-        // Only a user-authored title has groups to leave; an automatic title's
-        // "/" is prose (issue #19).
-        if (payload.allowGroups === false || (summary && groupsAllowedFor(summary) === false)) return
-        const title = String(payload.title || '')
-        const leaf = leafOf(title)
-        if (leaf !== title) Promise.resolve().then(() => renameByUser(payload.id, leaf)).catch(fail)
+        const workspaceId = payload.workspaceId || (workspaceOfSession(payload.id) || {}).workspaceId
+        const groupId = payload.groupId || sessionGroupIdOf(getGroupState(), payload.id)
+        if (!workspaceId || !groupId) return
+        Promise.resolve()
+          .then(() => commitGroupOps([{ type: 'assignSession', sessionId: payload.id, workspaceId, groupId: null }]))
+          .catch(fail)
       }
       const pickSessionAction = (payload, id) => {
         if (id === 'rename') { setDialog({ kind: 'sess-rename', session: payload }); return true }
@@ -7586,15 +6974,15 @@ window.__ModuleLoader__.load({
         const groupItem = { id: 'move-group', label: t('menu.moveToGroup'), icon: icon('IconFolderOpenOutline16', 16) }
         const wsGroupItems = workspaceSlash ? [groupItem] : []
         const sgroupItems = sessionSlash ? [groupItem] : []
-        // "Delete group" only makes sense for a DECLARED group that holds
-        // nothing (v0.17.0): a group with members is a projection of their
-        // titles, so removing the declaration would change nothing on screen
-        // and the row would stay — offering it would be a lie.
+        // v0.47.0: a group is a first-class record, so deleting one is always
+        // meaningful — the host store lifts its subgroups and members to the
+        // parent level and never touches a session or workspace. The confirm
+        // dialog spells that out instead of pretending the row was empty.
         const deleteFolderEntry = { id: 'delete-folder', label: t('menu.deleteGroup'), icon: icon('IconTrashOutline16', 16), danger: true }
         const deleteSgroupEntry = { id: 'delete-sgroup', label: t('menu.deleteGroup'), icon: icon('IconTrashOutline16', 16), danger: true }
         if (ctx.kind === 'folder') return [
           { id: 'rename-folder', label: t('menu.renameFolder'), icon: icon('IconEditOutline16', 16) },
-          ...(ctx.payload && ctx.payload.empty ? [deleteFolderEntry] : []),
+          deleteFolderEntry,
           { type: 'separator', id: 'bw-sep' },
           ...wsGroupItems,
           customizeEntry,
@@ -7620,7 +7008,7 @@ window.__ModuleLoader__.load({
         }
         return [
           { id: 'rename-sgroup', label: t('menu.renameSgroup'), icon: icon('IconEditOutline16', 16) },
-          ...(ctx.payload && ctx.payload.empty ? [deleteSgroupEntry] : []),
+          deleteSgroupEntry,
           ...sgroupItems,
           { type: 'separator', id: 'bw-sep' },
           customizeEntry,
@@ -7652,15 +7040,16 @@ window.__ModuleLoader__.load({
         }
         if (id === 'move-group') {
           // Lock the clicked row as the dialog target; the group name starts
-          // at its CURRENT prefix so "retype to move elsewhere" is one edit.
-          const target = kind === 'folder' ? { kind: 'folder', path: payload.path, title: payload.path }
-            : kind === 'workspace' ? { kind: 'workspace', id: payload.workspaceId, title: payload.title || payload.leaf }
-              : kind === 'session' ? { kind: 'session', id: payload.id, title: payload.title, allowGroups: payload.allowGroups !== false }
-                : { kind: 'sgroup', path: payload.path, title: payload.path, workspaceId: payload.workspaceId }
-          setDialog({ kind: 'group-move', target, initial: target.allowGroups === false ? '' : groupPrefixOf(target.title), groupPaths: collectGroupPaths(target.kind) })
+          // at its CURRENT group so "retype to move elsewhere" is one edit.
+          const target = kind === 'folder' ? { kind: 'folder', groupId: payload.path || payload.id, title: payload.name || groupNameOf(payload.path || payload.id) }
+            : kind === 'workspace' ? { kind: 'workspace', id: payload.workspaceId, title: payload.title || payload.leaf, scopeKey: workspaceLevelScopeOf(rawTree, payload.workspaceId) || '', groupId: payload.groupId || null }
+              : kind === 'session' ? { kind: 'session', id: payload.id, title: payload.title, workspaceId: payload.workspaceId, groupId: payload.groupId || null }
+                : { kind: 'sgroup', groupId: payload.path || payload.id, title: payload.name || groupNameOf(payload.path || payload.id), workspaceId: payload.workspaceId }
+          const current = target.kind === 'folder' || target.kind === 'sgroup' ? groupPathOf(target.groupId) : groupPathOf(target.groupId)
+          setDialog({ kind: 'group-move', target, initial: current, groupPaths: collectGroupPaths(target.kind) })
         }
-        else if (kind === 'folder' && id === 'rename-folder') setDialog({ kind: 'folder-rename', path: payload.path })
-        else if (kind === 'folder' && id === 'delete-folder') setDialog({ kind: 'folder-delete', path: payload.path, scope: payload.scope, name: payload.name })
+        else if (kind === 'folder' && id === 'rename-folder') setDialog({ kind: 'folder-rename', groupId: payload.path || payload.id, name: payload.name })
+        else if (kind === 'folder' && id === 'delete-folder') setDialog({ kind: 'folder-delete', groupId: payload.path || payload.id, name: payload.name })
         else if (kind === 'sgroup' && id === 'delete-sgroup') setDialog({ kind: 'sgroup-delete', target: payload })
         else if (kind === 'workspace' && id === 'rename') setDialog({ kind: 'ws-rename', workspace: payload })
         else if (kind === 'workspace' && id === 'delete') setDialog({ kind: 'ws-delete', workspace: payload })
@@ -7680,13 +7069,6 @@ window.__ModuleLoader__.load({
       const menuBridgeValue = {
         slashes: { session: sessionSlash, workspace: workspaceSlash },
         hasPreset: () => !!presetFace,
-        groupPrefix: (title) => groupPrefixOf(title),
-        // The official session target carries only displayTitle, so provenance
-        // is looked up by id here — the same list snapshot the rows render from.
-        allowGroups: (sessionId) => {
-          const summary = list && list.byId ? list.byId[sessionId] : undefined
-          return !summary || groupsAllowedFor(summary)
-        },
         label: (key) => t(key),
         archiveOptions: (workspaceId) => archiveFilterOptions(workspaceId),
         setArchiveFilter: (workspaceId, value) => {
@@ -7700,16 +7082,14 @@ window.__ModuleLoader__.load({
         },
         moveGroup: (kind, payload) => {
           const title = kind === 'workspace' ? (payload.title || payload.leaf) : payload.title
+          const workspace = kind === 'session' ? (items || []).find((w) => sessionsOf(w).some((row) => row.id === payload.id)) : undefined
           const target = kind === 'workspace'
-            ? { kind: 'workspace', id: payload.workspaceId, title }
-            : { kind: 'session', id: payload.id, title }
-          const summary = kind === 'session' && list && list.byId ? list.byId[payload.id] : undefined
-          const allowGroups = !summary || groupsAllowedFor(summary)
-          if (kind === 'session') target.allowGroups = allowGroups
+            ? { kind: 'workspace', id: payload.workspaceId, title, scopeKey: workspaceLevelScopeOf(rawTree, payload.workspaceId) || '', groupId: payload.groupId || null }
+            : { kind: 'session', id: payload.id, title, workspaceId: workspace ? workspace.workspaceId : payload.workspaceId, groupId: payload.groupId || sessionGroupIdOf(getGroupState(), payload.id) }
           setDialog({
             kind: 'group-move',
             target,
-            initial: allowGroups ? groupPrefixOf(target.title) : '',
+            initial: groupPathOf(target.groupId),
             groupPaths: collectGroupPaths(kind),
           })
         },
@@ -7746,20 +7126,24 @@ window.__ModuleLoader__.load({
           // The "/" hint only tells the truth while the name layer is ON; with
           // workspaces rendering disk-only it would advertise grouping that is
           // switched off.
-          hint: workspaceSlash ? t('ws.rename.hint') : null,
+          hint: t('ws.rename.hint'),
           initial: dialog.workspace.title || dialog.workspace.leaf,
           onConfirm: (v) => submitWorkspaceRename(dialog.workspace, v),
           onClose: () => { settleWorkspaceRequest(); setDialog(null) },
           t,
         })
-        // Declared-empty groups are the only ones that can be deleted (the menu
-        // only offers it there): removing the declaration of a group whose
-        // members still carry the prefix would change nothing on screen.
+        // Deleting a group lifts its subgroups and members one level; the
+        // localized body says so, so a non-empty group is never a surprise.
         if (dialog.kind === 'folder-delete') return E(ConfirmDialog, {
           key: 'folder-delete',
           title: t('group.delete.title'),
           body: t('group.delete.body', { name: dialog.name }),
-          onConfirm: () => { actions.removeFolder('workspace', dialog.scope, dialog.path); setDialog(null) },
+          onConfirm: () => {
+            Promise.resolve()
+              .then(() => commitGroupOps([{ type: 'deleteGroup', groupId: dialog.groupId }]))
+              .then(() => setDialog(null))
+              .catch(fail)
+          },
           onClose: () => setDialog(null),
           t,
         })
@@ -7767,7 +7151,12 @@ window.__ModuleLoader__.load({
           key: 'sgroup-delete',
           title: t('group.delete.title'),
           body: t('group.delete.body', { name: dialog.target.name }),
-          onConfirm: () => { actions.removeFolder('session', dialog.target.workspaceId, dialog.target.path); setDialog(null) },
+          onConfirm: () => {
+            Promise.resolve()
+              .then(() => commitGroupOps([{ type: 'deleteGroup', groupId: dialog.target.id || dialog.target.path }]))
+              .then(() => setDialog(null))
+              .catch(fail)
+          },
           onClose: () => setDialog(null),
           t,
         })
@@ -7793,7 +7182,7 @@ window.__ModuleLoader__.load({
           // archive because this session still runs; confirming asks the
           // Host to stop that work first. Copy rides the official dictionary.
           const summary = list && list.byId ? list.byId[dialog.sessionId] : undefined
-          const displayTitle = summary ? rowTitleOf(dialog.sessionId, summary, prefsMap.graftTitlePrefix !== false) : ''
+          const displayTitle = summary ? rowTitleOf(dialog.sessionId, summary) : ''
           return E(ConfirmDialog, {
             key: 'sess-archive-confirm',
             title: officialText('archive.confirm.title', undefined, t('menu.archive')),
@@ -7811,9 +7200,9 @@ window.__ModuleLoader__.load({
         if (dialog.kind === 'sgroup-rename') return E(TextDialog, {
           key: 'sgroup-rename',
           title: t('menu.renameSgroup'),
-          hint: t('ws.rename.hint'),
+          hint: t('folder.rename.hint'),
           initial: dialog.target.name,
-          onConfirm: (v) => submitSessionGroupRename(dialog.target, v),
+          onConfirm: (v) => submitGroupRename(dialog.target.id || dialog.target.path, v),
           onClose: () => setDialog(null),
           t,
         })
@@ -7821,8 +7210,8 @@ window.__ModuleLoader__.load({
           key: 'folder-rename',
           title: t('folder.rename.title'),
           hint: t('folder.rename.hint'),
-          initial: dialog.path,
-          onConfirm: (v) => submitFolderRename(dialog.path, v),
+          initial: dialog.name || groupNameOf(dialog.groupId),
+          onConfirm: (v) => submitGroupRename(dialog.groupId, v),
           onClose: () => setDialog(null),
           t,
         })
@@ -7835,14 +7224,23 @@ window.__ModuleLoader__.load({
           // layers live the switch below decides, so the generic wording is
           // accurate there and only there.
           label: newGroupLabel(),
-          onConfirm: (kind, scope, path) => { actions.addFolder(kind, scope, path); setDialog(null) },
+          onConfirm: (kind, scope, parentId, name) => {
+            const id = newGroupId(kind)
+            const op = kind === 'session'
+              ? { type: 'createGroup', kind, workspaceId: scope, parentId: parentId || null, name, id }
+              : { type: 'createGroup', kind, scopeKey: scope, parentId: parentId || null, name, id }
+            Promise.resolve()
+              .then(() => commitGroupOps([op]))
+              .then((ok) => { if (ok) setDialog(null); else fail(new Error(t('group.saveFailed'))) })
+              .catch(fail)
+          },
           onClose: () => setDialog(null),
           t,
         })
         if (dialog.kind === 'group-move') return E(GroupDialog, {
           key: 'group-move',
           title: t('group.move.title'),
-          hint: t('ws.rename.hint'),
+          hint: t('group.move.hint'),
           initial: dialog.initial || '',
           // targets present = the picker shape (header button / drop slot);
           // absent = the row was locked by the context menu or a drop.
@@ -7999,13 +7397,12 @@ window.__ModuleLoader__.load({
       // leave the group. Row handlers stopPropagation, so this only fires
       // where no row claimed the drop.
       // v0.44.0 (issue #29): the same exit exists for GROUPS. A nested group
-      // dragged anywhere that is not a group row comes back out to the
-      // workspace's top level — the nesting IS a name prefix, so "lift" means
-      // "strip one level of prefix", exactly what a session leaving a group
-      // does. Only NESTED groups arm it: a top-level group gains nothing from
-      // dropping on empty space, so the container must not suggest it does.
-      const sessionCouldLeaveGroup = dragMatches('session') && sessionSlash && drag.source && drag.source.allowGroups !== false && leafOf(drag.source.title) !== drag.source.title
-      const sgroupCouldLeaveGroup = dragMatches('sgroup') && sessionSlash && drag.source && sessionGroupParentPath(drag.source.path) !== ''
+      // dragged anywhere that is not a group row moves up one explicit parent
+      // level (parentId), exactly what a session leaving a group does. Only
+      // NESTED groups arm it: a top-level group gains nothing from dropping on
+      // empty space, so the container must not suggest it does.
+      const sessionCouldLeaveGroup = dragMatches('session') && sessionSlash && drag.source && !!drag.source.groupId
+      const sgroupCouldLeaveGroup = dragMatches('sgroup') && sessionSlash && drag.source && groupParent(drag.source.id) !== null
       const couldLeaveGroup = sessionCouldLeaveGroup || sgroupCouldLeaveGroup
       const rootDropEvents = {
         onDragOver: (event) => {
@@ -8444,8 +7841,8 @@ window.__ModuleLoader__.load({
                 run: () => bridge.moveGroup('session', { id: target.sessionId, title }),
               })
             }
-            const allowGroups = !bridge.allowGroups || bridge.allowGroups(target.sessionId)
-            if (allowGroups && bridge.groupPrefix && bridge.groupPrefix(title) !== '') {
+            // Membership, not title text, decides whether "leave group" applies.
+            if (sessionGroupIdOf(getGroupState(), target.sessionId)) {
               actions.push({
                 id: 'bw-move-out',
                 label: bridge.label('menu.moveOutGroup'),
@@ -8794,9 +8191,9 @@ window.__ModuleLoader__.load({
       titleCacheRef = {
         getSnapshot: () => titleCache,
         rememberAllTitles,
-        // Manual renames clear a grafted display AND rewrite the cached baseline
-        // to the typed title, so the next snapshot cannot re-graft the old
-        // prefix (issue #25).
+        // Manual renames rewrite the cached baseline to the typed title so a
+        // cold restart cannot resurrect the previous one; legacy display
+        // fields left by older grafting builds are dropped here too.
         forgetDisplay: (id, title) => {
           const next = typeof title === 'string' ? title : undefined
           const entry = titleCache.byId[id]

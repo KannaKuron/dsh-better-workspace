@@ -7,6 +7,8 @@
  * valid Node entry and so Config metadata is available to the Loader.
  */
 import { registerTitleSource } from './title-source.js'
+import { openGroupStore } from './group-store.js'
+import { registerGroupApi } from './group-api.js'
 import { openPresetStore } from './preset-store.js'
 import { importLegacyWorkspacePresets, installWorkspacePresetInheritance, registerWorkspacePresetApi } from './workspace-presets.js'
 
@@ -46,7 +48,6 @@ try {
 export const Config = Schema === null
   ? undefined
   : Schema.object({
-    compactChains: Schema.boolean().default(true).volatile(),
     statusPulse: Schema.boolean().default(true).volatile(),
     styling: Schema.dict(Schema.any()).default({}).volatile(),
     appearance: Schema.dict(Schema.any()).default({}).volatile(),
@@ -89,8 +90,23 @@ export async function apply(ctx) {
   const presetApi = presetStore === null
     ? false
     : registerWorkspacePresetApi(ctx, presetStore, { warn })
+
+  // Explicit groups are application state too, but unlike presets the host
+  // never acts on them: the browser reads and writes the whole tree. One
+  // document under $DSH_HOME/storages/better-workspace/groups.json, edited
+  // through three authenticated POST routes. An unreadable/unwritable store
+  // degrades to "no explicit groups" (titles still render flat), never to a
+  // half-applied mutation.
+  let groupStore = null
+  try {
+    groupStore = await openGroupStore({ warn })
+  } catch (error) {
+    warn('[dsh-better-workspace] group store unavailable: ' + (error && error.message || String(error)))
+  }
+  const groupApi = groupStore === null ? false : registerGroupApi(ctx, groupStore, { warn })
   log('[dsh-better-workspace] host half loaded; UI runs in the browser (client half)'
     + (registered ? '; session title provenance projection registered' : '; title provenance unavailable')
     + (inheritance ? '; workspace preset inheritance armed' : '; workspace preset inheritance unavailable')
-    + (presetApi ? '; preset store API registered' : '; preset store API unavailable'))
+    + (presetApi ? '; preset store API registered' : '; preset store API unavailable')
+    + (groupApi ? '; group store API registered' : '; group store API unavailable'))
 }

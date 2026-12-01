@@ -19,9 +19,9 @@ const clientText = () => [...CLIENT_CHUNKS.map(read), read('src/client.js')].joi
  * Slice the module-level pure helpers the same way the shipped bundle runs
  * them: plain functions over plain data, no React, no store.
  * - basename..normPath: the title splitter buildSessionTree depends on;
- * - explicitSegsOf..buildTree: the declared-group reader;
- * - buildSessionTree..DISK_SEP: the tree builder plus every ordering helper
- *   that sits next to it (reorderIds, sessionGroup*, orderTokens*, retitle*).
+ * - folderLabelOf..buildTree: the explicit-group tree builder;
+ * - buildSessionTree..DISK_SEP: the session tree builder plus its ordering
+ *   helper (reorderIds); there is no title parsing left in this path.
  */
 const loadHelpers = () => {
   const text = read('src/client.js')
@@ -32,158 +32,85 @@ const loadHelpers = () => {
     return text.slice(start, end)
   }
   const src = cut('const basename =', 'const normPath =')
-    + cut('const explicitSegsOf =', 'function buildTree')
+    + cut('const folderLabelOf =', 'function buildTree')
     + cut('function buildSessionTree', 'const DISK_SEP =')
-    + '\nreturn { buildSessionTree, reorderIds, sessionGroupOrderKey, orderTokensWith, orderTokensWithout, sessionGroupParentPath, sessionGroupLeafName, retitleGroupMember }'
+    + cut('const groupOrderCompare =', '// rc.1: the shared context menu')
+    + '\nreturn { buildSessionTree, reorderIds, sessionGroupsOf, sessionGroupIdOf, groupRecordOf, groupKindOf, groupScopeOf, groupParentOf, groupIsDescendantOf, siblingGroupIdsOf }'
   return new Function(src)()
 }
 
 const groupNames = (node) => node.groups.map((g) => g.name)
 
-test('v0.44.0: session group order key namespaces the level by workspace + parent path', () => {
+test('v0.47.0: buildSessionTree renders explicit groups in persisted order', () => {
   const h = loadHelpers()
-  // The root level of a workspace has its own bucket; a nested level appends
-  // the parent path. Two workspaces can never share a bucket.
-  assert.equal(h.sessionGroupOrderKey('w1', ''), 'w1|')
-  assert.equal(h.sessionGroupOrderKey('w2', ''), 'w2|')
-  assert.equal(h.sessionGroupOrderKey('w1', 'web'), 'w1|web')
-  assert.equal(h.sessionGroupOrderKey('w1', 'web/api'), 'w1|web/api')
-  // Missing inputs must not produce the string 'undefined' — hydration gives
-  // old snapshots no such key at all.
-  assert.equal(h.sessionGroupOrderKey(null, null), '|')
-  assert.equal(h.sessionGroupOrderKey(undefined, undefined), '|')
-  // Session buckets can never collide with a workspace-tree level key, which
-  // is an idPrefix ('' or a bare workspaceId) and never contains '|'.
-  assert.ok(!h.sessionGroupOrderKey('w1', '').startsWith('w:'))
-})
-
-test('v0.44.0: orderTokensWith moves one name inside a level (pure)', () => {
-  const h = loadHelpers()
-  const level = ['alpha', 'beta', 'gamma']
-  // before / after place the mover relative to the anchor.
-  assert.deepEqual(h.orderTokensWith(level, 'gamma', 'alpha', 'before'), ['gamma', 'alpha', 'beta'])
-  assert.deepEqual(h.orderTokensWith(level, 'alpha', 'gamma', 'after'), ['beta', 'gamma', 'alpha'])
-  assert.deepEqual(h.orderTokensWith(level, 'alpha', 'gamma', 'after'), ['beta', 'gamma', 'alpha'])
-  // A droppped-adjacent pair stays put (idempotent for the store write guard).
-  assert.deepEqual(h.orderTokensWith(level, 'alpha', 'beta', 'before'), level)
-  // Unknown anchor (the target vanished mid-drag) appends instead of throwing.
-  assert.deepEqual(h.orderTokensWith(level, 'alpha', 'missing', 'after'), ['beta', 'gamma', 'alpha'])
-  // Dropping a row onto itself is a no-op that still returns a list — not a
-  // silent jump to the end of the level.
-  assert.deepEqual(h.orderTokensWith(level, 'beta', 'beta', 'after'), level)
-  assert.deepEqual(h.orderTokensWith(level, 'beta', 'beta', 'before'), level)
-  // Defensive inputs: the store can hold a malformed value after a bad write.
-  assert.deepEqual(h.orderTokensWith(null, 'x', 'y', 'after'), ['x'])
-  assert.deepEqual(h.orderTokensWith(undefined, 'x', 'y', 'before'), ['x'])
-  // The source array is never mutated (React state is the caller's).
-  assert.deepEqual(level, ['alpha', 'beta', 'gamma'], 'input list untouched')
-})
-
-test('v0.44.0: orderTokensWithout drops a name out of a level (pure)', () => {
-  const h = loadHelpers()
-  assert.deepEqual(h.orderTokensWithout(['a', 'b', 'c'], 'b'), ['a', 'c'])
-  assert.deepEqual(h.orderTokensWithout(['a'], 'a'), [])
-  // Absent name = the level already forgot it (a group was renamed on disk).
-  assert.deepEqual(h.orderTokensWithout(['a', 'b'], 'zzz'), ['a', 'b'])
-  assert.deepEqual(h.orderTokensWithout(null, 'a'), [])
-})
-
-test('v0.44.0: group path split mirrors the workspace-tree parentKey contract', () => {
-  const h = loadHelpers()
-  assert.equal(h.sessionGroupParentPath('a/b/c'), 'a/b')
-  assert.equal(h.sessionGroupParentPath('a'), '', 'a top-level group has the root parent')
-  assert.equal(h.sessionGroupParentPath(''), '')
-  assert.equal(h.sessionGroupParentPath(null), '')
-  assert.equal(h.sessionGroupLeafName('a/b/c'), 'c')
-  assert.equal(h.sessionGroupLeafName('a'), 'a')
-  assert.equal(h.sessionGroupLeafName(''), '')
-  // Round-trip: parent + leaf rebuilds the path, which is what the drop
-  // commit relies on when it computes the new prefix.
-  for (const path of ['a', 'a/b', 'a/b/c']) {
-    const parent = h.sessionGroupParentPath(path)
-    const leaf = h.sessionGroupLeafName(path)
-    assert.equal(parent === '' ? leaf : parent + '/' + leaf, path)
+  const state = {
+    sessionGroups: {
+      sg_alpha: { workspaceId: 'w1', parentId: null, name: 'alpha', order: 0 },
+      sg_beta: { workspaceId: 'w2', parentId: null, name: 'beta', order: 1 },
+      sg_gamma: { workspaceId: 'w1', parentId: null, name: 'gamma', order: 2 },
+    },
+    sessionMembers: {
+      '1': { workspaceId: 'w1', groupId: 'sg_alpha' },
+      '2': { workspaceId: 'w1', groupId: 'sg_beta' },
+      '3': { workspaceId: 'w1', groupId: 'sg_gamma' },
+    },
   }
-})
-
-test('v0.44.0: retitleGroupMember re-prefixes members and refuses foreign rows', () => {
-  const h = loadHelpers()
-  // Moving a group keeps each member's own leaf.
-  assert.equal(h.retitleGroupMember('a/x', 'a', 'b'), 'b/x')
-  assert.equal(h.retitleGroupMember('a/b/x', 'a/b', 'a/c'), 'a/c/x')
-  // An empty destination lifts the member to the workspace root level.
-  assert.equal(h.retitleGroupMember('a/x', 'a', ''), 'x')
-  assert.equal(h.retitleGroupMember('a/b/x', 'a/b', ''), 'x')
-  // Rows that never lived in the group come back untouched — this is what
-  // keeps an auto-titled (opaque, flat) session from being stapled with a
-  // prefix it never agreed to.
-  assert.equal(h.retitleGroupMember('other/x', 'a', 'b'), 'other/x')
-  assert.equal(h.retitleGroupMember('x', 'a', 'b'), 'x')
-  assert.equal(h.retitleGroupMember('ab/x', 'a', 'b'), 'ab/x', 'prefix must match a whole segment')
-  // An empty source is a no-op: there is no prefix to strip.
-  assert.equal(h.retitleGroupMember('a/x', '', 'b'), 'a/x')
-  assert.equal(h.retitleGroupMember(null, 'a', 'b'), '')
-  assert.equal(h.retitleGroupMember('a/x', 'a', null), 'x')
-})
-
-test('v0.44.0: buildSessionTree orders sibling groups by the stored level order', () => {
-  const h = loadHelpers()
   const rows = [
-    { id: '1', title: 'alpha/one' },
-    { id: '2', title: 'beta/two' },
-    { id: '3', title: 'gamma/three' },
+    { id: '1', title: 'one' },
+    { id: '2', title: 'two' },
+    { id: '3', title: 'three' },
   ]
-  // No stored order (fresh install / pre-0.44 snapshot): name sort, exactly
-  // the behaviour every earlier version shipped.
-  const plain = h.buildSessionTree(rows, true, {}, 'w1', {})
-  assert.deepEqual(groupNames(plain), ['alpha', 'beta', 'gamma'])
-  const noArg = h.buildSessionTree(rows, true, {}, 'w1')
-  assert.deepEqual(groupNames(noArg), ['alpha', 'beta', 'gamma'], 'the parameter is optional')
-  // A stored order wins, and names the caller forgot are appended by name
-  // (a group can exist before its first ordered drop).
-  const ordered = h.buildSessionTree(rows, true, {}, 'w1', { 'w1|': ['gamma', 'alpha'] })
-  assert.deepEqual(groupNames(ordered), ['gamma', 'alpha', 'beta'], 'listed first, unlisted appended by name')
-  // Another workspace's bucket is never consulted.
-  const foreign = h.buildSessionTree(rows, true, {}, 'w1', { 'w2|': ['gamma', 'alpha'] })
-  assert.deepEqual(groupNames(foreign), ['alpha', 'beta', 'gamma'])
-  // Stale names in the stored order are ignored, not resurrected.
-  const stale = h.buildSessionTree(rows, true, {}, 'w1', { 'w1|': ['gone', 'beta'] })
-  assert.deepEqual(groupNames(stale), ['beta', 'alpha', 'gamma'])
-  // A malformed value (hand-edited localStorage) degrades to the name sort.
-  const malformed = h.buildSessionTree(rows, true, {}, 'w1', { 'w1|': 'not-an-array' })
-  assert.deepEqual(groupNames(malformed), ['alpha', 'beta', 'gamma'])
+  const tree = h.buildSessionTree(rows, true, {}, 'w1', {}, state)
+  // Persisted order is the only source: alpha and gamma belong to w1, beta to
+  // w2, so the foreign group is not rendered here.
+  assert.deepEqual(groupNames(tree), ['alpha', 'gamma'])
+  assert.deepEqual(tree.groups.map((g) => g.sessions.map((s) => s.id)), [['1'], ['3']])
+  // A title is never parsed: the rows keep their whole title as the leaf.
+  assert.equal(tree.groups[0].sessions[0].leaf, 'one')
+  // Membership only exists through sessionMembers, not through the title.
+  const ungrouped = h.buildSessionTree([{ id: '9', title: 'alpha/nine' }], true, {}, 'w1', {}, state)
+  assert.deepEqual(ungrouped.sessions.map((s) => s.id), ['9'])
+  assert.deepEqual(groupNames(ungrouped), ['alpha', 'gamma'])
 })
 
-test('v0.44.0: the stored order applies PER LEVEL, including nested groups', () => {
+test('v0.47.0: group nesting is parentId-based and ordered per level', () => {
   const h = loadHelpers()
-  const rows = [
-    { id: '1', title: 'outer/inner-b/one' },
-    { id: '2', title: 'outer/inner-a/two' },
-    { id: '3', title: 'top/three' },
-  ]
-  const order = {
-    'w1|': ['top', 'outer'],
-    'w1|outer': ['inner-b', 'inner-a'],
+  const state = {
+    sessionGroups: {
+      outer: { workspaceId: 'w1', parentId: null, name: 'outer', order: 1 },
+      top: { workspaceId: 'w1', parentId: null, name: 'top', order: 0 },
+      innerB: { workspaceId: 'w1', parentId: 'outer', name: 'inner-b', order: 0 },
+      innerA: { workspaceId: 'w1', parentId: 'outer', name: 'inner-a', order: 1 },
+    },
+    sessionMembers: {
+      one: { workspaceId: 'w1', groupId: 'innerB' },
+      two: { workspaceId: 'w1', groupId: 'innerA' },
+      three: { workspaceId: 'w1', groupId: 'top' },
+    },
   }
-  const tree = h.buildSessionTree(rows, true, {}, 'w1', order)
-  assert.deepEqual(groupNames(tree), ['top', 'outer'], 'root level order')
+  const rows = [{ id: 'one', title: 'x' }, { id: 'two', title: 'y' }, { id: 'three', title: 'z' }]
+  const tree = h.buildSessionTree(rows, true, {}, 'w1', {}, state)
+  assert.deepEqual(groupNames(tree), ['top', 'outer'], 'root level follows order')
   const outer = tree.groups.find((g) => g.name === 'outer')
-  assert.deepEqual(groupNames(outer), ['inner-b', 'inner-a'], 'nested level has its own bucket')
-  // The nested bucket is ignored when the parent is not listed at all, but the
-  // ROOT bucket still holds: levels are independent.
-  const rootOnly = h.buildSessionTree(rows, true, {}, 'w1', { 'w1|': ['top', 'outer'] })
-  assert.deepEqual(groupNames(rootOnly.groups.find((g) => g.name === 'outer')), ['inner-a', 'inner-b'])
+  assert.deepEqual(groupNames(outer), ['inner-b', 'inner-a'], 'nested level has its own order')
+  // Renaming a group changes only its display name; membership is by id.
+  const renamed = { ...state, sessionGroups: { ...state.sessionGroups, outer: { ...state.sessionGroups.outer, name: 'renamed' } } }
+  const again = h.buildSessionTree(rows, true, {}, 'w1', {}, renamed)
+  assert.deepEqual(groupNames(again.groups.find((g) => g.id === 'outer')), ['inner-b', 'inner-a'])
 })
 
-test('v0.44.0: declared empty groups ride the same order as members', () => {
+test('v0.47.0: an explicitly declared empty group renders with no members', () => {
   const h = loadHelpers()
-  // An explicitly declared group with no session in it must be reorderable
-  // too (the drop writes its NAME; the builder must honour it before any row
-  // ever lands inside).
-  const declared = { w1: ['zeta'] }
-  const tree = h.buildSessionTree([{ id: '1', title: 'alpha/one' }], true, declared, 'w1', { 'w1|': ['zeta', 'alpha'] })
+  const state = {
+    sessionGroups: {
+      zeta: { workspaceId: 'w1', parentId: null, name: 'zeta', order: 0 },
+      alpha: { workspaceId: 'w1', parentId: null, name: 'alpha', order: 1 },
+    },
+    sessionMembers: { one: { workspaceId: 'w1', groupId: 'alpha' } },
+  }
+  const tree = h.buildSessionTree([{ id: 'one', title: 'alpha/one' }], true, {}, 'w1', {}, state)
   assert.deepEqual(groupNames(tree), ['zeta', 'alpha'])
-  assert.equal(tree.groups[0].sessions.length, 0, 'the declared group starts empty')
+  assert.equal(tree.groups[0].sessions.length, 0)
 })
 
 test('v0.44.0: group-by-names off keeps every row flat (order is irrelevant)', () => {
@@ -203,22 +130,24 @@ test('v0.44.0: reorderIds keeps the insertSessionBefore anchor semantics', () =>
   assert.deepEqual(h.reorderIds([], 'a', undefined), ['a'])
 })
 
-test('v0.44.0: session group drag wiring (three bands, draggable, cycle guard)', () => {
+test('v0.47.0: session group drag wiring (three bands, draggable, cycle guard)', () => {
   const text = clientText()
   // The row is draggable now — before this version only sessions were.
   assert.match(text, /const sgroupDropEvents = \(workspaceId, path\) => \(\{\s*\n\s*draggable: !searching,/)
   // The drag arm is delayed one frame, like the workspace rows: Chromium
   // cancels a drag whose source element moves out from under the cursor.
-  assert.match(text, /setDrag\(\{ kind: 'sgroup', source: \{ workspaceId, path, name: sessionGroupLeafName\(path\) \}, over: null \}\)/)
+  // The source carries the group ID; the display name is read from the store.
+  assert.match(text, /setDrag\(\{ kind: 'sgroup', source: \{ workspaceId, id: path, path, name: groupNameOf\(path\) \}, over: null \}\)/)
   // Three bands: the outer thirds open a sibling insertion slot, the middle
   // third nests. The slot probe must read the CURRENT over, not the stale one.
   assert.match(text, /const holdingSlot = over !== null && over\.kind === 'sgroup' && over\.target === path && \(over\.zone === 'before' \|\| over\.zone === 'after'\)/)
   assert.match(text, /const zone = holdingSlot \? \(pointerInRowBox\(event\) \? rowZone\(event\) : rowHalf\(event\)\) : rowZone\(event\)/)
   // A group can never be dropped inside itself or one of its own children.
-  assert.match(text, /if \(parentPath === from \|\| parentPath\.indexOf\(from \+ '\/'\) === 0\) \{\s*\n\s*clearOver\('sgroup', path\)/)
-  // Drop commits both shapes: an edge = sibling placement, the middle = nest.
-  assert.match(text, /if \(zone === 'into'\) commitSgroupPlace\(drag\.source, path, null, 'into'\)/)
-  assert.match(text, /else commitSgroupPlace\(drag\.source, parentPath, sessionGroupLeafName\(path\), zone\)/)
+  // A group can never be dropped inside itself or one of its own children —
+  // the guard walks parentId links, not the name text.
+  assert.match(text, /if \(parentPath === source\.id \|\| isGroupDescendant\(parentPath, source\.id\)\) \{\s*\n\s*clearOver\('sgroup', path\)/)
+  assert.match(text, /if \(zone === 'into'\) commitSgroupPlace\(source, path, null, 'into'\)/)
+  assert.match(text, /else commitSgroupPlace\(source, groupParent\(path\), path, zone\)/)
   // The resting-drag fallback exists for groups too (a drop that landed
   // without the drop event being dispatched still commits).
   assert.match(text, /if \(over\.kind !== 'sgroup' \|\| over\.workspaceId !== workspaceId\) return/)
@@ -242,31 +171,30 @@ test('v0.44.0: group rows carry the insertion slot class and its metric', () => 
   assert.match(css, /\.bw-sgroup-row\.bw-slot-below\{padding-bottom:var\(--bw-session-h,32px\)/)
 })
 
-test('v0.44.0: committing a group move re-homes members, declarations and order', () => {
+test('v0.47.0: committing a group move writes ids, never titles', () => {
   const text = clientText()
-  assert.match(text, /const commitSgroupPlace = \(source, parentPath, anchorName, zone\) => \{/)
-  // Same level = pure order write (no title touched).
-  assert.match(text, /const ordered = orderTokensWith\(sessionGroupNamesAt\(workspace, parent\), leaf, anchorName, zone === 'after' \? 'after' : 'before'\)/)
-  // Cross level: re-title every member through the skip-blank batch.
-  assert.match(text, /const nextTitle = retitleGroupMember\(row\.title, from, nextPath\)/)
-  // Declared-but-empty groups follow their bucket, or the empty group would
-  // silently reappear under its old name.
-  assert.match(text, /if \(typeof actions\.removeFolder === 'function' && movingDeclared\.length > 0\) \{\s*\n\s*actions\.removeFolder\('session', workspaceId, from\)/)
-  assert.match(text, /for \(const path of movingDeclared\) \{\s*\n\s*actions\.addFolder\('session', workspaceId, nextPath \+ path\.slice\(from\.length\)\)/)
-  // Both levels are rewritten: the old one loses the name, the new one gains it.
-  assert.match(text, /writeSgroupOrder\(workspaceId, oldParent, orderTokensWithout\(oldNames, leaf\)\)/)
-  assert.match(text, /writeSgroupOrder\(workspaceId, parent, anchorName\s*\n\s*\? orderTokensWith\(seeded, leaf, anchorName, before \? 'before' : 'after'\)\s*\n\s*: \[\.\.\.seeded, leaf\]\)/)
+  const start = text.indexOf('const commitSgroupPlace = (source, parentId, anchorId, zone) => {')
+  const end = text.indexOf('const commitSessionMoveInto =', start)
+  assert.ok(start !== -1 && end > start, 'the sgroup commit sits before the session move-in')
+  const body = text.slice(start, end)
+  assert.doesNotMatch(body, /retitle|rename|title/, 'a group move never edits a session title')
+  assert.match(body, /if \(isGroupDescendant\(parent, source\.id\)\) return/)
+  assert.match(body, /placeGroup\(source\.id, parent, zone === 'after' \? 'after' : 'before', anchorId \|\| null\)/)
+  // placeGroup sends one move + one sibling reorder in a single atomic mutate.
+  assert.match(text, /const placeGroup = \(groupId, parentId, zone, targetId\) => \{/)
+  assert.match(text, /\{ type: 'moveGroup', groupId, parentId: parentId \|\| null \}/)
+  assert.match(text, /reorderGroupsOp\(kind, scope, parentId \|\| null, ids\)/)
 })
 
-test('v0.44.0: lifting a group out of its parent reaches the root and the workspace row', () => {
+test('v0.47.0: lifting a group out of its parent reaches the root and the workspace row', () => {
   const text = clientText()
-  assert.match(text, /const sgroupCouldLeaveGroup = dragMatches\('sgroup'\) && sessionSlash && drag\.source && sessionGroupParentPath\(drag\.source\.path\) !== ''/)
+  assert.match(text, /const sgroupCouldLeaveGroup = dragMatches\('sgroup'\) && sessionSlash && drag\.source && groupParent\(drag\.source\.id\) !== null/)
   assert.match(text, /const couldLeaveGroup = sessionCouldLeaveGroup \|\| sgroupCouldLeaveGroup/)
   assert.match(text, /couldLeaveGroup && 'bw-root-drop-out'/)
   assert.match(text, /commitSgroupPlace\(source, '', null, 'after'\)/)
   // The workspace row accepts the lift too, so dropping onto your own
   // workspace row is the same gesture as dropping on the tree background.
-  assert.match(text, /if \(!sessionSlash \|\| drag\.source\.workspaceId !== workspace\.workspaceId\) return\s*\n\s*if \(sessionGroupParentPath\(drag\.source\.path\) === ''\) return/)
+  assert.match(text, /if \(!sessionSlash \|\| drag\.source\.workspaceId !== workspace\.workspaceId \|\| !groupParent\(drag\.source\.id\)\) return/)
 })
 
 test('v0.44.0: the store persists a second, separate order bag for session groups', () => {
@@ -283,24 +211,21 @@ test('v0.44.0: the store persists a second, separate order bag for session group
   assert.match(text, /useStore\(s => s\.sessionGroupOrder\) \|\| EMPTY_FOLDERS/)
 })
 
-test('v0.44.0: multi-select files several sessions into one group', () => {
+test('v0.47.0: multi-select files several sessions into one group', () => {
   const text = clientText()
   // Selection is a gesture, not a preference: component state, never the store.
   assert.match(text, /const \[selection, setSelection\] = React\.useState\(null\)/)
   assert.match(text, /const toggleSelected = \(workspaceId, sessionId\) => setSelection\(/)
-  // The batch branch resolves every member's own leaf before prefixing, so a
-  // batch of already-grouped rows lands in the target group one level deeper.
+  // The batch branch ensures one target group and assigns every picked id in
+  // ONE atomic mutate — no per-row title rewrite.
   assert.match(text, /if \(target\.kind === 'batch'\) \{/)
-  // It must be answered BEFORE the single-target prelude: a batch has no
-  // `target.title`, so the "unchanged title" shortcut would read undefined and
-  // reject the move, and an empty group ('') — a real verb here, unstacking the
-  // selection to the root — would be swallowed as well.
+  assert.match(text, /const groupId = await ensureGroupPath\('session', target\.workspaceId, path\)/)
+  assert.match(text, /const ops = ids\.map\(\(sessionId\) => \(\{ type: 'assignSession', sessionId, workspaceId: target\.workspaceId, groupId \}\)\)/)
+  assert.match(text, /await commitGroupOps\(ops\)/)
   const batchAt = text.indexOf("if (target.kind === 'batch') {")
-  const singleNextAt = text.indexOf("const next = group ? group + '/' + safe : safe")
-  assert.ok(batchAt !== -1 && singleNextAt !== -1 && batchAt < singleNextAt, 'the batch branch precedes the single-target prelude')
-  assert.match(text, /const label = row\.allowGroups === false \? String\(row\.title \|\| ''\) : leafOf\(row\.title\)/)
-  assert.match(text, /const safeLeaf = leafForGroup\(label, row\.allowGroups === false\)/)
-  assert.match(text, /const moved = group \? group \+ '\/' \+ safeLeaf : safeLeaf/)
+  const ensureAt = text.indexOf("const groupId = await ensureGroupPath('session', target.workspaceId, path)")
+  assert.ok(batchAt !== -1 && ensureAt !== -1 && batchAt < ensureAt, 'the batch branch owns its own target resolution')
+  assert.doesNotMatch(text.slice(batchAt, ensureAt + 400), /renameByUser|retitleGroupMember|safeLeaf/)
   // The row asks for selection instead of navigating while a pick is open.
   assert.match(text, /if \(selecting && typeof onSelectToggle === 'function'\) \{ onSelectToggle\(node\.id\); return \}/)
   // Dragging one selected row carries the whole bag.

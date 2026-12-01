@@ -146,7 +146,7 @@ DSH 的侧边栏浏览区是一个公开插槽 `sidebar.workspaces`(single),官�
 - **会话可见性(v0.46.0)**:alpha.3 新增 `origin: 'side'`,与 `subagent` 一样不进入侧栏列表;当前会话仍由 `retainedBy.mainView` 决定,但若命中的是 side / subagent 行,会沿 `parentId` 上溯到它所属的可见父行(`seen` 防环),与官方 `ui-workspace` 的 `currentRowSessionId` 一致。
 - **弹层定位**:官方 `Menu` 使用 `anchorRef`(元素锚点)与 `anchorPoint`(坐标锚点);alpha.3 的契约里已没有旧的 `getAnchorRect`,本插件两处弹层分别只发 `anchorRef` / `anchorPoint`。`ui-workspace` 删除的 `openWorkspaceMenu` / `openSessionMenu` 注入本插件未使用;alpha.3 复核未发现其它破坏性变化。
 - **设置持久化**:插件 Config 只公开 `statusPulse` / `styling` / `appearance` 三个 volatile 字段;其余视图偏好留在浏览器本地 store,不再尝试写宿主。跨端手动同步已随共享 `settings.yaml` 时代一起移除。
-- **用户数据迁移**:旧快照的 `workspaceTitleSlash` / 缺省 `stroke` 键 / 旧图标名仍按读时分代解析,升级不会改变既有外观与分组;v0.45.0 起还会把旧版 blank 会话的 `agentPreset` 投影(缺失时回退会话头)里的工作区默认预设一次性导入(见上方「工作区默认预设沿磁盘层级继承」)。自 v0.47.0 起,旧标题层级、声明的空组、同级顺序与旧外观键(`folder:` / `sgroup:`)会一次性迁成显式组记录并改写为 `group:<id>`;标记保证只迁一次,之后标题里的 `/` 只是普通文字。这类兼容只针对**本插件自己的旧数据**,不针对旧宿主。
+- **用户数据迁移**:旧快照的 `workspaceTitleSlash` / 缺省 `stroke` 键 / 旧图标名仍按读时分代解析,升级不会改变既有外观与分组;v0.45.0 起还会把旧版 blank 会话的 `agentPreset` 投影(缺失时回退会话头)里的工作区默认预设一次性导入(见上方「工作区默认预设沿磁盘层级继承」)。v0.47.0 起旧标题层级、空分组声明、组顺序与旧外观键(`folder:` / `sgroup:`)会一次性迁移到显式组并改写成 `group:<id>`;迁移标记保证只跑一次,之后标题里的 `/` 只是普通文字。迁移不会改写标题:当行所在上级组的名称仍逐段等于标题前缀时,树上只显示最后一段(完整标题仍保留在悬停提示与重命名对话框里),因此旧前缀不会在组内重复出现;组被改名或行被移动后,标题会恢复完整显示。这类兼容只针对**本插件自己的旧数据**,不针对旧宿主。
 
 ## 限制与路线图
 

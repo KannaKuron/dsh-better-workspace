@@ -115,6 +115,7 @@
     - **设置卡片单座位(v0.39.0)**:只注册 `plugins.bundle.config`(**按包名** key 'dsh-better-workspace',渲染时 props.view==='page' → 平铺无折叠壳),注册 `{locale:NS, store:viewStore}`。旧 `settings.plugin.item` 座位已删除,冒烟断言不存在;不要再按「任一宿主年代恰好一个座位活」的思路加回双注册。
     - **默认外观区(v0.10.0)**:卡片内嵌 `AppearanceControls`(与行级 CustomizeDialog 同一组件,只有 allowIcon 不同),写 `prefs.appearance` 并经 setPref 双写宿主 `appearance` 字段;宿主 schema 用 `Schema.dict(Schema.any())`(形状由 client 半自管,与 styling 同款)。描边新装默认**关**(v0.31.0;升级安装保持各自现状)、宽度默认 1px。
     - **宿主 Config schema 必须用 @deepseek-ai/schemastery**:host 半静态导出 `Config`(三个 volatile 字段),client 半经 `configForms` 读取;zod 对象**不可调用**,不能拿来当 Config。src/index.js 用动态 `import('@deepseek-ai/schemastery')`(冒烟零依赖);runtime 解析走 profile 共享 fallback(已实测可解析)。
+    - **设置页 tab 与块级布局(v0.48.0,issues #37–#41)**:三个分区由 `SETTINGS_TABS` 决定顺序(树与列表 / 会话交互 / 外观),`SettingsTabList` 优先用官方 `ui.SegmentedTabs`,缺包时回退自绘 `role="tablist"`(←/→/Home/End 与焦点移动);tab/panel 的 id 必须是 `bw-settings-tab-<value>` / `bw-settings-panel-<value>` 并带齐 `aria-selected` / `aria-controls` / `aria-labelledby`。每个设置必须经 `setting(label, control, hint)` 生成独立的 `.bw-setting`(标签 + 控件 + 说明),**禁止**恢复 `.bw-fold` 折叠壳或设置卡里的 `.bw-hint` 段落;说明走 `SettingsInfo` 的 info 按钮 + 官方 `Tooltip`(缺包回退原生 `title`)。`.bw-seg-btn-active` 文字必须用 `--dsw-alias-label-primary-foreground`,不要用 `brand-text`(暗色下与品牌底同色)。天数选项用 `settings.sessionAge.days` 拼单位,别再写裸数字。
 14. **透明/磨砂适配纪律**(第三方主题插件(dsh-any-background)实测):自绘表面一律走「主题 token + 插件 CSS 变量」链,禁止写死不透明背景。右键菜单底色 = var(--dsw-specific-menu, var(--dsw-alias-bg-overlay, rgba(28,28,32,.72)))(官方菜单同款 token,插件覆盖它时自动生效);磨砂 = backdrop-filter: var(--dsh-any-blur-card-panels, blur(12px) saturate(1.15))(-webkit- 同步)。其他表面同理:行透明 / 输入用 bg-layer-2 / 弹窗用 primitives Modal(官方面)。新增自绘面板必须复用该链,v0.4.1 已全仓扫过无残留硬背景。
 - flat 视图未接管;磁盘层嵌套默认生效,「仅名称」(slash)模式关闭磁盘层但仍显示显式组,「磁盘目录」(disk)模式隐藏显式组;`folders.ws` / `folders.sess` 等旧声明只服务迁移,不再影响渲染。
 - 折叠状态与标题缓存每端本地;显式分组与外观 / 开关随当前 DSH profile / 宿主持久化。
@@ -139,6 +140,7 @@
     - 行内布局:provider 徽标紧贴 leading cell,补 `.bw-session-row > span[data-dsh-provider-logo]{margin-left:0}`;没有该插件时这条选择器不命中,零副作用。
 
 17. **显式分组(v0.47.0)**:宿主持久化在 `$DSH_HOME/storages/better-workspace/groups.json`,认证路由 `POST /api/better-workspace/groups/{snapshot,mutate,migrate}`。`mutate` 接受 op 列表(createGroup / renameGroup / moveGroup / deleteGroup / assignSession / assignWorkspace / reorderGroups),**一次 mutate 原子执行**:任一失败整体不写、revision 不变;`moveGroup` 禁止移入自身后代,跨 scope 拒绝;`deleteGroup` 把子组与成员上移,**绝不删会话/工作区**。`migrate` 用 `legacyWorkspacesAt` 与 `legacySessions[workspaceId]` 双 marker 保证一次性,失败不写 marker。官方 workspace registry(成员关系、顺序、sessionIds)永远是唯一事实源,本插件只叠加 group id 与显示状态;组与裸工作区不混排,组顺序只由 `reorderGroups` 维护。客户端所有拖拽/对话框都只发这些 op,**不写任何标题**。
+18. **会话位置是视图偏好,不是结构(v0.48.0,issue #34)**:`prefs.sessionPosition` 只有 `before`(默认,工作区自己的会话先列)/ `after`(内层工作区在前);`setSessionPosition` 对任何非 `after` 值一律归 `before`,视图菜单的 `session-before` / `session-after` 必须与 `selectedIds` 勾选一致。它只决定 `renderWorkspaceEntry` 里 `sessionRows` 与 `nestedRows` 的拼接顺序,**不得**改写官方 registry 顺序、组记录或任何标题;持久化走 `dsh.betterWorkspace.view.v1`(与其它视图选项同一个 store),刷新后保持。
 
 ## 验证清单(改动后)
 

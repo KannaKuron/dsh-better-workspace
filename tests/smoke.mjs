@@ -1008,7 +1008,7 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   const text = clientText()
   // v0.47.0: the modern shape (disk + explicit groups) is the default and the
   // session toggle still governs whether explicit session groups render.
-  assert.match(text, /groupBy: 'workspace-tree', orderBy: 'manual', archivedFilter: 'default', workspaceArchivedFilters: \{\}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true/)
+  assert.match(text, /groupBy: 'workspace-tree', orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default', workspaceArchivedFilters: \{\}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true/)
   // v0.20.0: the archived filter rides the same store (official mirror).
   assert.match(text, /setArchivedFilter: \(d, value\)/)
   assert.match(text, /useStore\(s => s\.archivedFilter\) \|\| 'default'/)
@@ -1638,6 +1638,7 @@ test('current session: mainView retention decides', () => {
 test('workspace "/" grouping: opt-in default, pre-0.13 snapshots stay on', () => {
   const text = clientText()
   assert.match(text, /workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true/, 'init shows disk nesting plus explicit groups')
+  assert.match(text, /orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default'/, 'session position defaults to before nested workspaces')
   assert.match(text, /const workspaceSlashOf = \(value\) => value === undefined \? true : value === true/, 'tri-state read')
   const start = text.indexOf('const workspaceSlashOf = (value) =>')
   const end = text.indexOf('\n', start)
@@ -2814,6 +2815,42 @@ test('session age filter hides old rows without archiving them', () => {
   assert.match(text, /setPref\('sessionAgeDays', value\)/)
 })
 
+test('settings page: tabs, tooltip hints, isolated blocks and day units (issues #37/#38/#39/#40/#41)', () => {
+  const text = clientText()
+  const settings = text.slice(
+    text.indexOf('    function BetterWorkspaceSettings('),
+    text.indexOf('    /* --------- settings → plug-ins card'),
+  )
+  assert.ok(settings.length > 1000, 'the settings component is present')
+  // #41: one caller-owned tab panel, never the old collapsible sections.
+  assert.match(settings, /E\(SettingsTabList, \{ value: tab, onChange: setTab, t \}\)/)
+  assert.match(settings, /role: 'tabpanel'/)
+  assert.match(settings, /id: 'bw-settings-panel-' \+ tab/)
+  assert.doesNotMatch(settings, /bw-fold|fold\('settings\.group/)
+  assert.match(text, /const SETTINGS_TABS = \[[\s\S]{0,400}'tree',[\s\S]{0,200}'interaction',[\s\S]{0,200}'appearance'/)
+  assert.match(text, /E\(ui\.SegmentedTabs, \{[\s\S]{0,220}size: 'sm'/)
+  // #39: every explanation is an info button (Tooltip when the host has it).
+  assert.match(text, /function SettingsInfo\(\{ label \}\)/)
+  assert.match(text, /E\(ui\.Tooltip, \{ label, side: 'top', maxWidth: 320, portal: true, openOnClick: true \}/)
+  assert.match(text, /'aria-label': label,/)
+  // #38: each setting owns its label row; the panel supplies the block gap.
+  assert.match(settings, /className: 'bw-setting'/)
+  assert.match(settings, /className: 'bw-setting-head'/)
+  assert.match(settings, /className: 'bw-settings-panel'/)
+  assert.match(text, /\.bw-setting\{[^}]*gap:8px/)
+  assert.match(text, /\.bw-settings-panel\{[^}]*gap:20px/)
+  // #40: full-day labels in all 21 dictionaries, selected by the card.
+  assert.equal((text.match(/'settings\.sessionAge\.days':/g) || []).length, 21)
+  assert.match(text, /settings\.sessionAge\.days'\)\.replace\('\{n\}', String\(days\)\)/)
+  assert.match(text, /'settings\.sessionAge': "Hide sessions not updated for"/)
+  assert.match(text, /'settings\.sessionAge\.days': "\{n\} days"/)
+  // #37: active segments and primary buttons keep their label readable.
+  assert.match(text, /\.bw-seg-btn-active\{[^}]*color:var\(--dsw-alias-label-primary-foreground/)
+  assert.match(text, /\.bw-btn-primary\{[^}]*color:var\(--dsw-alias-label-primary-foreground/)
+  assert.doesNotMatch(text, /bw-fold(?:Head|Chevron|Title)/)
+  assert.doesNotMatch(text, /\.bw-fold\{/)
+})
+
 test('closing an expanded workspace restores the per-workspace preview for its own branch only', () => {
   const source = read('src/client.js')
   const slice = (start, end) => {
@@ -2832,6 +2869,7 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     const renderSessionRow = node => node.title
     const hasDeclared = () => false, sessionSlash = false, sessFolders = {}
     const sessionLimit = 5, countActive = false, currentId = undefined, normalizedQuery = 'no match'
+    const sessionPosition = 'before'
     const limitLifted = state.lifted
     const setLimitLifted = update => { state.lifted = update(state.lifted) }
     const sessionsOpenOf = id => state.open[id] !== false
@@ -2889,6 +2927,57 @@ test('closing an expanded workspace restores the per-workspace preview for its o
   assert.equal(histories('child'), 5)
   assert.equal(histories('nested'), 0)
   assert.equal(histories('sibling', sibling), 6)
+})
+test('v0.48.0: session position places own sessions before or after nested workspaces (issue #34)', () => {
+  const source = read('src/client.js')
+  const slice = (start, end) => {
+    const from = source.indexOf(start)
+    const to = source.indexOf(end, from)
+    assert.ok(from >= 0 && to > from)
+    return source.slice(from, to)
+  }
+  const render = new Function('position', 'workspace', 'searching', `
+    const E = (type, props, ...children) => ({ type, props, children })
+    const WorkspaceRow = 'workspace', workspaceVisible = () => true
+    const visibleSessionsOf = entry => entry.sessions
+    const countSessionTree = node => node.sessions.length
+    const buildSessionTree = sessions => ({ sessions, groups: [] })
+    const sessionGroupOrderMap = {}, sessionGroupOpen = () => true
+    const renderSessionRow = node => node.title
+    const hasDeclared = () => false, sessionSlash = false, sessFolders = {}
+    const sessionLimit = 0, countActive = false, currentId = undefined, normalizedQuery = ''
+    const sessionPosition = position
+    const limitLifted = {}, setLimitLifted = () => {}
+    const sessionsOpenOf = () => true
+    const actions = { setSessionsExpanded: () => undefined }
+    const noop = () => undefined, t = key => key, openCtx = noop, wsHasCurrent = noop
+    const wsDropHalf = noop, wsRootDropActive = noop, wsGroupIntoActive = noop
+    const workspaceDragEvents = noop, rowStyleOf = noop, styleEntry = noop
+    const shortcutLabel = noop, shortcutAria = noop, workspaceHoverBody = undefined
+    const ctx = null, activeContextMenu = null, startSession = noop
+    ${slice('const SESSION_PREVIEW_STEP =', 'const createViewStore')}
+    ${slice('const levelSeqOf =', 'const levelTokenOf =')}
+    ${slice('const renderSessionTree =', 'const renderSessionRow =')}
+    ${slice('const clearBranchSessionLimits =', '// Official folderActive semantics')}
+    const renderLevelRows = (level, depth) => levelSeqOf(level).flatMap(item => {
+      if (item.kind === 'ws') return renderWorkspaceEntry({ workspace: item.entry }, depth)
+      if (item.node.kind === 'ws') return renderWorkspaceEntry({ workspace: item.node.workspace }, depth)
+      return renderLevelRows(item.node, depth)
+    })
+    return renderWorkspaceEntry({ workspace }, 0)
+  `)
+  const make = (workspaceId, count) => ({
+    workspaceId,
+    sessions: Array.from({ length: count }, (_, index) => ({ id: workspaceId + '-' + index, title: workspaceId + ' ' + index })),
+  })
+  const child = make('child', 1)
+  const parent = make('parent', 2)
+  parent.sub = { seq: [{ kind: 'ws', entry: child }] }
+  const shape = rows => rows.map(row => row && row.type === 'workspace'
+    ? 'ws:' + row.props.workspace.workspaceId
+    : typeof row === 'string' ? row : '?')
+  assert.deepEqual(shape(render('before', parent, false)), ['ws:parent', 'parent 0', 'parent 1', 'ws:child', 'child 0'], 'own sessions render first by default')
+  assert.deepEqual(shape(render('after', parent, false)), ['ws:parent', 'ws:child', 'child 0', 'parent 0', 'parent 1'], 'nested workspaces render first when picked')
 })
 test('workspace preset inheritance follows the nearest explicit disk ancestor', () => {
   const workspaces = [

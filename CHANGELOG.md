@@ -3,6 +3,21 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.48.0 — 2026-12-03
+
+**类型**:feat / fix(设置页体验重做;[issues #36](https://github.com/KannaKuron/dsh-better-workspace/issues/36) [#37](https://github.com/KannaKuron/dsh-better-workspace/issues/37) [#38](https://github.com/KannaKuron/dsh-better-workspace/issues/38) [#39](https://github.com/KannaKuron/dsh-better-workspace/issues/39) [#40](https://github.com/KannaKuron/dsh-better-workspace/issues/40) [#41](https://github.com/KannaKuron/dsh-better-workspace/issues/41);[#34](https://github.com/KannaKuron/dsh-better-workspace/issues/34) 会话位置)
+
+- **设置页改为三个 tab(#41)**:「树与列表 / 会话交互 / 外观」一次只展开一个分区,替换原先三个默认折叠的 `fold(...)`;默认停在「树与列表」。优先用官方 `ui-primitives` 的 `SegmentedTabs`(缺包时回退自绘 `role="tablist"`,支持 ←/→/Home/End 与焦点移动),tab 与 panel 用稳定的 `bw-settings-tab-*` / `bw-settings-panel-*` id 配对,`aria-selected` / `aria-controls` / `aria-labelledby` 齐全。
+- **每个设置独立成块(#38)**:新增 `.bw-setting`(标签行 + 控件 + 说明)与 panel 级 `gap`,不再靠换行把开关和下一个设置挤在一起;`Count active sessions` 开关不再紧跟一段讲 1–500 的配额 hint,避免被读成该开关的说明。
+- **暗色选中项可读(#37)**:`.bw-seg-btn-active` 的文字改用 `--dsw-alias-label-primary-foreground`(与开关滑块同款),暗色下不再白底白字;Customize 对话框共用的分段按钮一并生效。
+- **长说明收进 info tooltip(#39)**:标签旁新增 `.bw-info` 按钮,优先用官方 `Tooltip`(hover / focus 打开,带 `maxWidth`),宿主没有 Tooltip 时回退原生 `title`;设置页不再渲染 `.bw-hint` 段落,「新增项自动配色」这类百字说明不再占版面。
+- **「隐藏较早会话」改说人话(#40)**:标签改为「隐藏超过以下时长未更新的会话」/ `Hide sessions not updated for`,选项改成「关闭 / 3 天 / 7 天 / 14 天 / 30 天」(带单位);hint 只保留例外(当前、置顶、运行中、等待交互仍显示,搜索时显示全部)。21 门词典同步新增 `settings.sessionAge.days`,旧的 `settings.sessionLimit.countActiveHint` 保留但不再渲染。
+- **会话位置(#34)**:侧栏「视图选项」新增「嵌套工作区之前 / 嵌套工作区之后」,默认 **之前**(工作区自己的会话先列出),选「之后」恢复内层工作区在前的旧顺序。选择进视图 store(`dsh.betterWorkspace.view.v1` 的 `sessionPosition`),与其它视图偏好一样按浏览器持久化;只改同级渲染顺序,不碰官方 registry 序、组记录或任何标题。
+- **测试**:`npm test` **132/132**(新增设置页 tabs / tooltip / 块间距 / 天数单位与 sessionPosition 两条);`node --check` 全部通过。
+- **真机验证**(dsh 0.2.2-rc.5 隔离 profile):设置卡三个 tab 的 ARIA 正确;暗色选中项计算样式为深字浅底、亮色为浅字深底;4 个设置块间距 46/46/40px、`.bw-hint` 计数 0;info 按钮 hover 出现官方 Tooltip;中文标签与天数选项正确;旧 `.bw-fold` 全部消失;视图菜单切「之后」后 `sessionPosition:"after"` 落盘、刷新后勾选保持;全程 0 pageerror。
+
+**链接**:[issue #34](https://github.com/KannaKuron/dsh-better-workspace/issues/34) · [issue #36](https://github.com/KannaKuron/dsh-better-workspace/issues/36)
+
 ## v0.47.1 — 2026-12-01
 
 **类型**:fix(旧标题显示兼容:迁移后组内不再重复显示完整旧路径)

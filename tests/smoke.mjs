@@ -821,9 +821,19 @@ test('icons: emoji tab plus the provider-badge DOM contracts (0.42.0)', () => {
   assert.match(text, /custom\.icon\.emojiHint/)
   // Provider badge contracts: class token suffix, title class suffix, row key prefix.
   assert.match(text, /cls\('bw-row', 'bw-session-row', 'bw-sessionRow'/, 'the row must end in a sessionRow class token')
-  assert.match(text, /className: 'bw-row-label bw-title'/, 'the title class must end in title')
+  assert.match(text, /className: 'bw-row-label _title bw-title'/, 'the title class must expose _title and end in title')
   assert.match(text, /key: 'session:' \+ session\.id/, 'the session React key must carry the session: prefix')
   assert.match(text, /\[data-dsh-provider-logo\]\{margin-left:0\}/, 'the injected badge sits flush in the leading cell')
+  // Issue #43: dsh-tag decorates titles through [data-row-key] [class*="_title"].
+  // The token is a unilateral third-party compatibility hook; bw-title stays
+  // last so the provider badge contract above keeps working.
+  assert.match(text, /cls\('bw-row-label', '_title'/, 'workspace titles expose the _title token')
+  assert.match(text, /_title bw-title'/, 'the session _title token precedes the final bw-title')
+  // dsh-tag also keys its workspace color rules and its row scan by the
+  // official workspace:<id> row key (Rows.tsx). AnimatedRows reads positions
+  // through the same data-row-key, so the React key must carry this prefix.
+  assert.match(text, /key: 'workspace:' \+ workspace\.workspaceId/, 'workspace rows use the official workspace: row key')
+  assert.doesNotMatch(text, /key: 'ws-' \+ workspace\.workspaceId/, 'the legacy ws- prefix must not come back')
 })
 
 /**

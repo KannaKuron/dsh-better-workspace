@@ -134,9 +134,10 @@
 
 16. **provider 图标插件 DOM 契约(v0.42.0,issue #23)**:`dsh-sidebar-session-provider-icon@0.1.13` 不注册 slot,而是 MutationObserver + rAF 直接改官方 DOM;它只认三个标记,本插件必须一直保留:
     - 会话行 class 必须含 token `bw-sessionRow`(`SessionRow` 的 className 拼接,不是 CSS 装饰);对方按 `classList` 中 token 以 `sessionRow` 结尾来认行。
-    - 标题 class 必须是 `bw-row-label bw-title` 且 `bw-title` **最后**;对方找 `span[class$='title']` 并把徽标插到它前面。
+    - 标题 class 必须是 `bw-row-label _title bw-title`（工作区标题为 `bw-row-label _title`）且 `bw-title` **最后**;对方找 `span[class$='title']` 并把徽标插到它前面。`_title` 是 `dsh-tag` 的兼容标记(issue #43,按 `[data-row-key] [class*="_title"]` 匹配),不得删除。
     - `renderSessionRow` 的 key 必须是 `'session:' + session.id`;对方按 `data-row-key` 的前缀 `session:` 取会话 id,`bodyRowKeys` / cloneElement 的 `data-row-key` 会自动跟随,不要单独改一处。
     这三项不是样式自由度:改 class 拼接、调换标题 class 顺序或把 key 改回裸 id 都会让对方静默失效(不报错、只是徽标不出现),冒烟测试已锁死。对方若升级改契约,优先在本插件侧补兼容;需要对方改时才去提 issue。
+    **dsh-tag 行 key 兼容(v0.48.1,issue #43)**:工作区行的 key 必须是 `'workspace:' + workspace.workspaceId`。这是官方 `Rows.tsx` 的工作区行契约,`dsh-tag` 的工作区颜色规则与行扫描也只认 `workspace:` 前缀。`AnimatedRows` 通过 DOM 的 `data-row-key` 读位置、用 `bodyRowKeys` 判断成员变化,两者必须同值;不要把 React key 单独改成别的形态。
     - 行内布局:provider 徽标紧贴 leading cell,补 `.bw-session-row > span[data-dsh-provider-logo]{margin-left:0}`;没有该插件时这条选择器不命中,零副作用。
 
 17. **显式分组(v0.47.0)**:宿主持久化在 `$DSH_HOME/storages/better-workspace/groups.json`,认证路由 `POST /api/better-workspace/groups/{snapshot,mutate,migrate}`。`mutate` 接受 op 列表(createGroup / renameGroup / moveGroup / deleteGroup / assignSession / assignWorkspace / reorderGroups),**一次 mutate 原子执行**:任一失败整体不写、revision 不变;`moveGroup` 禁止移入自身后代,跨 scope 拒绝;`deleteGroup` 把子组与成员上移,**绝不删会话/工作区**。`migrate` 用 `legacyWorkspacesAt` 与 `legacySessions[workspaceId]` 双 marker 保证一次性,失败不写 marker。官方 workspace registry(成员关系、顺序、sessionIds)永远是唯一事实源,本插件只叠加 group id 与显示状态;组与裸工作区不混排,组顺序只由 `reorderGroups` 维护。客户端所有拖拽/对话框都只发这些 op,**不写任何标题**。

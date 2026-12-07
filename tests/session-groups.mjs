@@ -237,7 +237,7 @@ test('v0.47.0: multi-select files several sessions into one group', () => {
   // The DOM contract of the provider-icon plugin survives selection: the row
   // token and the title classes are untouched by the new props.
   assert.match(text, /cls\('bw-row', 'bw-session-row', 'bw-sessionRow'/)
-  assert.match(text, /'bw-row-label bw-title'/)
+  assert.match(text, /'bw-row-label _title bw-title'/)
 })
 
 test('v0.44.0: the five batch strings exist in all 21 dictionaries', () => {

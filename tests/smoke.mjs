@@ -829,6 +829,11 @@ test('icons: emoji tab plus the provider-badge DOM contracts (0.42.0)', () => {
   // last so the provider badge contract above keeps working.
   assert.match(text, /cls\('bw-row-label', '_title'/, 'workspace titles expose the _title token')
   assert.match(text, /_title bw-title'/, 'the session _title token precedes the final bw-title')
+  // dsh-tag also keys its workspace color rules and its row scan by the
+  // official workspace:<id> row key (Rows.tsx). AnimatedRows reads positions
+  // through the same data-row-key, so the React key must carry this prefix.
+  assert.match(text, /key: 'workspace:' \+ workspace\.workspaceId/, 'workspace rows use the official workspace: row key')
+  assert.doesNotMatch(text, /key: 'ws-' \+ workspace\.workspaceId/, 'the legacy ws- prefix must not come back')
 })
 
 /**

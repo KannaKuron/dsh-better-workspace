@@ -6579,7 +6579,11 @@ window.__ModuleLoader__.load({
         if (!workspaceVisible(workspace)) return []
         const count = countSessionTree(buildSessionTree(visibleSessionsOf(workspace), sessionSlash, sessFolders, workspace.workspaceId, sessionGroupOrderMap))
         const rows = [E(WorkspaceRow, {
-          key: 'ws-' + workspace.workspaceId,
+          // Official row-key contract (Rows.tsx workspace row): third-party
+          // decorators such as dsh-tag match [data-row-key="workspace:<id>"]
+          // [class*="_title"]. AnimatedRows keys its DOM positions by this same
+          // value, so the React key and data-row-key must stay identical.
+          key: 'workspace:' + workspace.workspaceId,
           workspace,
           depth,
           count,

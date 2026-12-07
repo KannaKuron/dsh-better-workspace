@@ -134,7 +134,7 @@
 
 16. **provider 图标插件 DOM 契约(v0.42.0,issue #23)**:`dsh-sidebar-session-provider-icon@0.1.13` 不注册 slot,而是 MutationObserver + rAF 直接改官方 DOM;它只认三个标记,本插件必须一直保留:
     - 会话行 class 必须含 token `bw-sessionRow`(`SessionRow` 的 className 拼接,不是 CSS 装饰);对方按 `classList` 中 token 以 `sessionRow` 结尾来认行。
-    - 标题 class 必须是 `bw-row-label bw-title` 且 `bw-title` **最后**;对方找 `span[class$='title']` 并把徽标插到它前面。
+    - 标题 class 必须是 `bw-row-label _title bw-title`（工作区标题为 `bw-row-label _title`）且 `bw-title` **最后**;对方找 `span[class$='title']` 并把徽标插到它前面。`_title` 是 `dsh-tag` 的兼容标记(issue #43,按 `[data-row-key] [class*="_title"]` 匹配),不得删除。
     - `renderSessionRow` 的 key 必须是 `'session:' + session.id`;对方按 `data-row-key` 的前缀 `session:` 取会话 id,`bodyRowKeys` / cloneElement 的 `data-row-key` 会自动跟随,不要单独改一处。
     这三项不是样式自由度:改 class 拼接、调换标题 class 顺序或把 key 改回裸 id 都会让对方静默失效(不报错、只是徽标不出现),冒烟测试已锁死。对方若升级改契约,优先在本插件侧补兼容;需要对方改时才去提 issue。
     - 行内布局:provider 徽标紧贴 leading cell,补 `.bw-session-row > span[data-dsh-provider-logo]{margin-left:0}`;没有该插件时这条选择器不命中,零副作用。

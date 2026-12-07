@@ -3,6 +3,17 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.48.1 — 2026-12-07
+
+**类型**:fix([issue #43](https://github.com/KannaKuron/dsh-better-workspace/issues/43):与 dsh-tag 的标题选择器兼容)
+
+- **标题补上 `_title` token**:工作区标题 class 改为 `bw-row-label _title`,会话标题改为 `bw-row-label _title bw-title`。`dsh-tag@0.1.2` 用 `[data-row-key="session:<id>"] [class*="_title"]` 与 `[data-row-key="workspace:<id>"] [class*="_title"]` 给标题上色并给未读会话加粗;此前本插件标题没有该 token,两条规则都匹配不到。
+- **不破坏既有 DOM 契约**:`bw-title` 仍排在最后,provider 图标插件继续用 `span[class$='title']` 找标题并插徽标;`bw-sessionRow` 行 token 与 `session:` / `workspace:` 行 key 未变。`_title` 是跨插件兼容标记,已写进 AGENTS 不变量 16。
+- **测试**:工作区/会话标题 class 断言改为锁定 `_title`,并新增 `_title` 在 `bw-title` 之前的顺序断言;`npm test` **132/132**,`node --check` 与 `git diff --check` 通过。
+- **依据**:核对 `dsh-tag@0.1.2` 的 `lib/client.js`(选择器生成与行扫描),工作区行 key 由 `src/client.js` 的 `'workspace:' + payload.workspaceId` 提供,会话行 key 为 `'session:' + session.id`,因此两类选择器均可命中。
+
+**链接**:[issue #43](https://github.com/KannaKuron/dsh-better-workspace/issues/43)
+
 ## v0.48.0 — 2026-12-03
 
 **类型**:feat / fix(设置页体验重做;[issues #36](https://github.com/KannaKuron/dsh-better-workspace/issues/36) [#37](https://github.com/KannaKuron/dsh-better-workspace/issues/37) [#38](https://github.com/KannaKuron/dsh-better-workspace/issues/38) [#39](https://github.com/KannaKuron/dsh-better-workspace/issues/39) [#40](https://github.com/KannaKuron/dsh-better-workspace/issues/40) [#41](https://github.com/KannaKuron/dsh-better-workspace/issues/41);[#34](https://github.com/KannaKuron/dsh-better-workspace/issues/34) 会话位置)

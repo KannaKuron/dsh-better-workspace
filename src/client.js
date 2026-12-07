@@ -2594,7 +2594,7 @@ window.__ModuleLoader__.load({
         // the folder glyph blue (folderActive), not the whole row.
         E('span', { className: cls('bw-chevron', sessionsOpen && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
         E('span', { className: cls('bw-row-icon', 'bw-folder-cell', currentInside && !pulse && 'bw-folder-active') }, iconChild),
-        E('span', { className: cls('bw-row-label', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text'), title: workspace.title || workspace.leaf }, workspace.leaf),
+        E('span', { className: cls('bw-row-label', '_title', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text'), title: workspace.title || workspace.leaf }, workspace.leaf),
         count > 0 ? E('span', { className: 'bw-row-count' }, String(count)) : null,
         // The in-row ellipsis is retired (mirrors the session-row decision):
         // the ctx surface is the right-click path; hover keeps only the
@@ -2874,7 +2874,7 @@ window.__ModuleLoader__.load({
               : E(ui.StateDot, { state: status.state }))
             : (markNode || E('span', { className: 'bw-dot' })),
         ),
-        E('span', { className: 'bw-row-label bw-title', ref: marquee.titleRef }, title),
+        E('span', { className: 'bw-row-label _title bw-title', ref: marquee.titleRef }, title),
         // Official blank rows carry no time, no pin, no actions (a standing
         // "new session" placeholder, not a session).
         !node.blank ? E('span', { className: 'bw-row-time' }, timeLabel(node.updatedAt, now, t)) : null,
@@ -6605,7 +6605,11 @@ window.__ModuleLoader__.load({
         if (!workspaceVisible(workspace)) return []
         const count = countSessionTree(buildSessionTree(visibleSessionsOf(workspace), sessionSlash, sessFolders, workspace.workspaceId, sessionGroupOrderMap))
         const rows = [E(WorkspaceRow, {
-          key: 'ws-' + workspace.workspaceId,
+          // Official row-key contract (Rows.tsx workspace row): third-party
+          // decorators such as dsh-tag match [data-row-key="workspace:<id>"]
+          // [class*="_title"]. AnimatedRows keys its DOM positions by this same
+          // value, so the React key and data-row-key must stay identical.
+          key: 'workspace:' + workspace.workspaceId,
           workspace,
           depth,
           count,

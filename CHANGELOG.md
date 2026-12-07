@@ -3,6 +3,18 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.48.1 — 2026-12-07
+
+**类型**:fix([issue #43](https://github.com/KannaKuron/dsh-better-workspace/issues/43):与 dsh-tag 的标题选择器与行 key 兼容)
+
+- **标题补上 `_title` token**:工作区标题 class 改为 `bw-row-label _title`,会话标题改为 `bw-row-label _title bw-title`。`dsh-tag@0.1.2` 用 `[data-row-key="session:<id>"] [class*="_title"]` 与 `[data-row-key="workspace:<id>"] [class*="_title"]` 给标题上色并给未读会话加粗;此前本插件标题没有该 token,两条规则都匹配不到。
+- **工作区行改用官方 `workspace:<id>` 行 key**:此前工作区 React key(同时也是 `data-row-key`)是 `ws-<id>`,而 `dsh-tag` 的行扫描只认 `[data-row-key^="session:"]` / `[data-row-key^="workspace:"]` / `empty`,所以工作区颜色规则永远不命中。现在与官方 `Rows.tsx` 一致,使用 `'workspace:' + workspace.workspaceId`;会话行继续是 `'session:' + session.id`。`AnimatedRows` 按同一个 `data-row-key` 读取位置,React key 与 DOM key 因此必须保持同值。
+- **不破坏既有 DOM 契约**:`bw-title` 仍排在最后,provider 图标插件继续用 `span[class$='title']` 找标题并插徽标;`bw-sessionRow` 行 token 与会话行 key 未变,`_title` 是跨插件兼容标记,已写进 AGENTS 不变量 16。
+- **测试**:工作区/会话标题 class 断言锁定 `_title` 与 `bw-title` 顺序,新增工作区行 key 必须是 `workspace:`、旧 `ws-` 前缀不得回归的断言;`npm test` 全部通过,`node --check` 与 `git diff --check` 通过。
+- **依据**:核对 `dsh-tag@0.1.2` 的 `lib/client.js`(选择器生成与行扫描)与官方 `packages/client/ui-workspace/src/client/rows/Rows.tsx`(工作区 / 会话行的 `data-row-key`),并用真实浏览器探针确认修复前工作区行是 `ws-<id>`、会话行是 `session:<id>`,修复后两类选择器均可命中。
+
+**链接**:[issue #43](https://github.com/KannaKuron/dsh-better-workspace/issues/43)
+
 ## v0.48.0 — 2026-12-03
 
 **类型**:feat / fix(设置页体验重做;[issues #36](https://github.com/KannaKuron/dsh-better-workspace/issues/36) [#37](https://github.com/KannaKuron/dsh-better-workspace/issues/37) [#38](https://github.com/KannaKuron/dsh-better-workspace/issues/38) [#39](https://github.com/KannaKuron/dsh-better-workspace/issues/39) [#40](https://github.com/KannaKuron/dsh-better-workspace/issues/40) [#41](https://github.com/KannaKuron/dsh-better-workspace/issues/41);[#34](https://github.com/KannaKuron/dsh-better-workspace/issues/34) 会话位置)

@@ -1,10 +1,10 @@
 {
   "id": "dsh-external/dsh-better-workspace",
-  "version": "0.48.1",
+  "version": "0.48.2",
   "main": "./src/index.js",
   "description": "侧边栏工作区树:按官方磁盘目录嵌套(官方 workspace-tree 语义),并用宿主持久化的显式分组组织工作区与会话;新会话页的工作区选择器同树。Workspace tree for the DSH sidebar workspace list, nested by official disk folders plus explicit host-persisted groups; the New Session workspace picker shows the same tree.",
   "engines": {
-    "dsh": ">=0.2.3-alpha.3"
+    "dsh": ">=0.2.3-alpha.4"
   },
   "contributes": {
     "tools": [],

@@ -539,7 +539,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Official visibility rule (dsh 0.2.3-alpha.3 ui-workspace tree.ts
+     * Official visibility rule (dsh 0.2.3-alpha.4 ui-workspace tree.ts
      * sessionVisible): subagent and side children live in their parent's
      * catalog, a blank row is the provisional New Session of the current
      * selection, and archived rows follow the archived filter — 'default'
@@ -3955,9 +3955,13 @@ window.__ModuleLoader__.load({
      * and the shipped entry keeps owning HERO_FLOW_HOLE), so the shipped
      * occupant COMPONENT is read off the slot ledger and rendered directly —
      * with this surface supplying the same owner conversation the shipped
-     * picker would, plus that entry's own injected face. Native and browse
-     * hosts therefore keep the interaction they shipped with; a host whose
-     * ledger hides the entry loses the add action, never the picker.
+     * picker would. Before alpha.4 the occupant also carried an injected face
+     * (pick / list capabilities); alpha.4 ships a plain DirectoryFlowOutlet
+     * with no inject, so the renderer-issued renderFactorySlot seat has to be
+     * forwarded instead. Without that seat the outlet's unified
+     * 'directory.browser' factory call is undefined and the dialog crashes.
+     * Native and browse hosts keep the interaction they shipped with; a host
+     * whose ledger hides the entry loses the add action, never the picker.
      */
     function HeroWorkspacePicker(props) {
       const t = typeof props.t === 'function' ? props.t : (key => key)
@@ -3973,6 +3977,11 @@ window.__ModuleLoader__.load({
       const onClose = props.onClose
       const heroFlowEntry = props.heroFlowEntry
       const createWorkspace = props.createWorkspace
+      // alpha.4: the shipped occupant is a plain outlet that renders the
+      // unified 'directory.browser' factory through this render seat. The
+      // seat comes from the renderer (one per entry) and must be forwarded
+      // verbatim; without it the outlet would call undefined.
+      const renderFactorySlot = props.renderFactorySlot
 
       const snapshot = typeof useWorkspaces === 'function' ? useWorkspaces(state => state) : null
       const groupBy = typeof useStore === 'function'
@@ -4098,6 +4107,8 @@ window.__ModuleLoader__.load({
       const flowEntry = flowAvailable && typeof heroFlowEntry === 'function' ? heroFlowEntry() : null
       const flowComponent = flowEntry && flowEntry.component ? flowEntry.component : null
       const flowFace = flowFaceOf(flowEntry)
+      const flowSeat = flowFace || (typeof renderFactorySlot === 'function' ? { renderFactorySlot } : EMPTY_FOLDERS)
+      const flowRenderable = flowComponent !== null && (flowFace !== null || typeof renderFactorySlot === 'function')
       const openFlow = () => {
         setErrorText(null)
         setFlowOpen(true)
@@ -4121,7 +4132,7 @@ window.__ModuleLoader__.load({
       }
       const menuReady = typeof ui.Menu === 'function'
       const menuOpen = props.open === true && (rows.length > 0 || addEntry !== null)
-      const flowNode = flowComponent && flowOpen
+      const flowNode = flowRenderable && flowOpen
         ? E(flowComponent, {
           key: 'bw-hero-flow',
           open: true,
@@ -4129,7 +4140,7 @@ window.__ModuleLoader__.load({
           onPicked: adoptPath,
           onCancel: () => { setFlowOpen(false) },
           onError: (message) => { setFlowOpen(false); setErrorText(String(message)) },
-          ...(flowFace || EMPTY_FOLDERS),
+          ...flowSeat,
         })
         : null
       const errorNode = menuReady && errorText !== null
@@ -4179,11 +4190,12 @@ window.__ModuleLoader__.load({
         useStore: injectedUseStore, actions: injectedActions,
         localStore: localStoreProp,
         startSession, open, renameSession, forkSession, renameWorkspace, deleteWorkspace,
-        archiveSession, openWorkspace, createWorkspace, pinSession, unpinSession, unarchiveSession,
+        archiveSession, archiveAllSessions, openWorkspace, createWorkspace, pinSession, unpinSession, unarchiveSession,
         insertWorkspaceBefore, insertSessionBefore,
         useDirectoryFlow,
         pickDirectory, listDirectory, createDirectory,
         sidebarFlowEntry,
+        renderFactorySlot,
         shippedBrowserFace, seatEntriesReader,
         officialT,
         presetFaceOf,
@@ -7119,6 +7131,16 @@ window.__ModuleLoader__.load({
         ]
         if (ctx.kind === 'workspace') return [
           { id: 'rename', label: ot ? ot('rename') : t('menu.rename'), icon: icon('IconEditOutline16', 16) },
+          // alpha.4 mirrors the official workspace menu entry (order 250):
+          // archive every unarchived Session of THIS workspace, nested
+          // workspaces excluded exactly like the shipped action. Disabled
+          // once every member is already archived, matching the Host menu.
+          ...(typeof archiveAllSessions === 'function' ? [{
+            id: 'archive-all',
+            label: officialText('menu.archiveAllSessions', undefined, t('menu.archiveAllSessions')),
+            icon: icon('IconArchiveOutline20', 16),
+            disabled: (Array.isArray(ctx.payload.sessionIds) ? ctx.payload.sessionIds : []).every(id => archivedSet.has(id)),
+          }] : []),
           { id: 'delete', label: ot ? ot('delete.workspace') : t('menu.delete'), icon: icon('IconTrashOutline16', 16), danger: true },
           { type: 'separator', id: 'bw-sep' },
           ...wsGroupItems,
@@ -7166,6 +7188,45 @@ window.__ModuleLoader__.load({
           if (actions && typeof actions.setWorkspaceArchivedFilter === 'function') {
             actions.setWorkspaceArchivedFilter(payload.workspaceId, archiveValue)
           }
+          return
+        }
+        if (kind === 'workspace' && id === 'archive-all' && typeof archiveAllSessions === 'function') {
+          // Same acceptance as the shipped action: success reports the count,
+          // a Host refusal for running work names it and asks the user to
+          // stop first, anything else is the generic failure notice.
+          Promise.resolve()
+            .then(() => archiveAllSessions(payload.workspaceId))
+            .then((archived) => {
+              const count = Array.isArray(archived) ? archived.length : 0
+              const text = officialText(
+                count === 1 ? 'toast.workspaceSessionsArchived.one' : 'toast.workspaceSessionsArchived.other',
+                { n: count },
+                t('toast.archiveAllDone').replace('{n}', String(count)),
+              )
+              setCopyNotice((prev) => ({ seq: (prev ? prev.seq : 0) + 1, ok: true, text }))
+            })
+            .catch((reason) => {
+              const failure = reason instanceof Error && reason.name === 'WorkspaceArchiveError'
+                ? reason.rpcError
+                : undefined
+              if (failure && failure.code === 'workspace/sessions-active') {
+                const count = Array.isArray(failure.details && failure.details.sessions)
+                  ? failure.details.sessions.length : 0
+                const text = officialText(
+                  count === 1 ? 'toast.workspaceSessionsActive.one' : 'toast.workspaceSessionsActive.other',
+                  { n: count },
+                  t('toast.archiveAllActive').replace('{n}', String(count)),
+                )
+                setCopyNotice((prev) => ({ seq: (prev ? prev.seq : 0) + 1, ok: false, text }))
+                return
+              }
+              console.warn('workspace sessions archive rejected:', reason)
+              setCopyNotice((prev) => ({
+                seq: (prev ? prev.seq : 0) + 1,
+                ok: false,
+                text: officialText('toast.workspaceSessionsArchiveFailed', undefined, t('toast.archiveAllFailed')),
+              }))
+            })
           return
         }
         if (id === 'move-group') {
@@ -7385,23 +7446,32 @@ window.__ModuleLoader__.load({
           // The occupant's component is read off the sidebar hole's ledger
           // (the hero read, v0.22.0) and rendered with this seat's owner
           // conversation: a confirmed directory is adopted exactly like a
-          // native pick, dismissal just closes. The ledger hiding the entry
-          // (or an 'add-guide' outright) keeps the pointer dialog as the
-          // floor. All references below are callback-scoped: adoptDirectory
-          // and fail are defined after this IIFE, so no render-time TDZ.
+          // native pick, dismissal just closes. alpha.4 ships a plain
+          // DirectoryFlowOutlet without an inject face, so the renderer-issued
+          // renderFactorySlot seat is forwarded below; older occupants still
+          // bring their own injected folder face and skip that seat. The
+          // ledger hiding the entry (or an 'add-guide' outright) keeps the
+          // pointer dialog as the floor. All references below are
+          // callback-scoped: adoptDirectory and fail are defined after this
+          // IIFE, so no render-time TDZ.
           const flowEntry = dialog.kind === 'add-flow'
             && typeof sidebarFlowEntry === 'function' ? sidebarFlowEntry() : null
           if (flowEntry && flowEntry.component) {
             const flowFace = flowFaceOf(flowEntry)
-            return E(flowEntry.component, {
-              key: 'bw-sidebar-flow',
-              open: true,
-              busy: flowBusy,
-              onPicked: (path) => { setDialog(null); if (path) adoptDirectory(String(path)) },
-              onCancel: () => { setDialog(null) },
-              onError: (message) => { setDialog(null); fail(String(message)) },
-              ...(flowFace || EMPTY_FOLDERS),
-            })
+            // alpha.4 ships a plain outlet here; the unified factory needs
+            // the renderer-issued seat forwarded, exactly like the hero.
+            const flowSeat = flowFace || (typeof renderFactorySlot === 'function' ? { renderFactorySlot } : null)
+            if (flowSeat !== null) {
+              return E(flowEntry.component, {
+                key: 'bw-sidebar-flow',
+                open: true,
+                busy: flowBusy,
+                onPicked: (path) => { setDialog(null); if (path) adoptDirectory(String(path)) },
+                onCancel: () => { setDialog(null) },
+                onError: (message) => { setDialog(null); fail(String(message)) },
+                ...flowSeat,
+              })
+            }
           }
           return E(ui.Modal, {
             key: 'add-guide',
@@ -7714,8 +7784,10 @@ window.__ModuleLoader__.load({
               : E('button', {
                 key: item.id,
                 type: 'button',
-                className: cls('bw-ctx-item', item.danger && 'bw-ctx-danger'),
-                onClick: () => handleCtxPick(item.id),
+                className: cls('bw-ctx-item', item.danger && 'bw-ctx-danger', item.disabled === true && 'bw-ctx-disabled'),
+                disabled: item.disabled === true,
+                'aria-disabled': item.disabled === true ? 'true' : undefined,
+                onClick: () => { if (item.disabled !== true) handleCtxPick(item.id) },
               }, item.label),
             ),
           ),
@@ -8238,6 +8310,11 @@ window.__ModuleLoader__.load({
         // options rides through for the rc.1 stop-and-archive hop; a service
         // without that option simply never receives a second argument.
         archiveSession: (sessionId, options) => uiWorkspace.archiveSession(sessionId, options),
+        // alpha.4: one Verb archives every unarchived Session of a workspace.
+        // The service lives here because BetterBrowser has no uiWorkspace.
+        archiveAllSessions: typeof uiWorkspace.archiveAllSessions === 'function'
+          ? (workspaceId) => uiWorkspace.archiveAllSessions(workspaceId)
+          : undefined,
         pinSession: typeof uiWorkspace.pinSession === 'function' ? (sessionId) => uiWorkspace.pinSession(sessionId) : undefined,
         unpinSession: typeof uiWorkspace.unpinSession === 'function' ? (sessionId) => uiWorkspace.unpinSession(sessionId) : undefined,
         unarchiveSession: typeof uiWorkspace.unarchiveSession === 'function' ? (sessionId) => uiWorkspace.unarchiveSession(sessionId) : undefined,

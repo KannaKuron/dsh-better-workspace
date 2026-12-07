@@ -35,13 +35,13 @@ test('package.json declares a dual-face dsh web plugin', () => {
   assert.ok(pkg.files.includes('src/index.js'), 'host entry must ship')
 })
 
-test('package.json declares the dsh peer the 0.2.3-alpha.3 compatibility gate reads', () => {
+test('package.json declares the dsh peer the 0.2.3-alpha.4 compatibility gate reads', () => {
   // app-boot's plugin-compatibility check compares the plugin's dsh range with
   // prereleases participating. The plugin targets exactly one host generation
-  // now: dsh >= 0.2.3-alpha.3. No upper bound — a bound would disable the plugin
+  // now: dsh >= 0.2.3-alpha.4. No upper bound — a bound would disable the plugin
   // on the next line before any real break was observed.
   const pkg = JSON.parse(read('package.json'))
-  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh'], '>=0.2.3-alpha.3')
+  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh'], '>=0.2.3-alpha.4')
   assert.doesNotMatch(pkg.peerDependencies['@deepseek-ai/dsh'], /</, 'the dsh peer stays open-ended')
   // Still OPTIONAL: autoInstallPeers resolves the range against the registry,
   // and published dsh versions are prereleases that a plain range excludes
@@ -56,7 +56,7 @@ test('dsh.plugin.json version matches package.json', () => {
   assert.equal(manifest.id, 'dsh-external/dsh-better-workspace')
   assert.equal(manifest.version, pkg.version)
   assert.equal(manifest.main, './src/index.js')
-  assert.equal(manifest.engines.dsh, '>=0.2.3-alpha.3')
+  assert.equal(manifest.engines.dsh, '>=0.2.3-alpha.4')
 })
 
 test('cordis.patch.yml inserts exactly one plugin row', () => {
@@ -71,7 +71,7 @@ test('cordis.patch.yml inserts exactly one plugin row', () => {
 test('package.json declares the dsh engine floor (plugin market requirement)', () => {
   const pkg = JSON.parse(read('package.json'))
   assert.equal(pkg.engines.node, '>=24.9.0')
-  assert.equal(pkg.engines.dsh, '>=0.2.3-alpha.3')
+  assert.equal(pkg.engines.dsh, '>=0.2.3-alpha.4')
 })
 
 test('client half is a __ModuleLoader__ bundle with baseline requires only', () => {
@@ -1217,6 +1217,31 @@ test('add-workspace flow: official chooser, browse Host renders the shipped dial
 })
 
 /**
+ * alpha.4: browse/native surfaces became Component Factories and the shipped
+ * hole occupant is a plain DirectoryFlowOutlet that renders 'directory.browser'
+ * through the framework-issued renderFactorySlot. Both bw add-workspace paths
+ * render that occupant directly, so they must forward the seat; rendering it
+ * without one calls undefined and crashes the dialog. The direct component
+ * path (alpha.3, entry.inject face) stays untouched.
+ */
+test('alpha.4: directory flow forwards the renderer factory seat to the shipped outlet', () => {
+  const text = clientText()
+  const hero = text.slice(text.indexOf('function HeroWorkspacePicker('), text.indexOf('function BetterBrowser('))
+  const sidebarStart = text.indexOf("if (dialog.kind === 'add-guide' || dialog.kind === 'add-flow') {")
+  const sidebar = text.slice(sidebarStart, text.indexOf("if (dialog.kind === 'ws-preset')", sidebarStart))
+  assert.ok(sidebarStart !== -1, 'the add-flow dialog branch exists')
+  assert.match(hero, /const renderFactorySlot = props\.renderFactorySlot/)
+  assert.match(hero, /const flowSeat = flowFace \|\| \(typeof renderFactorySlot === 'function' \? \{ renderFactorySlot \} : EMPTY_FOLDERS\)/)
+  assert.match(hero, /const flowRenderable = flowComponent !== null && \(flowFace !== null \|\| typeof renderFactorySlot === 'function'\)/)
+  assert.match(hero, /\.\.\.flowSeat,/)
+  assert.match(sidebar, /typeof renderFactorySlot === 'function' \? \{ renderFactorySlot \} : null/)
+  assert.match(sidebar, /if \(flowSeat !== null\) \{/)
+  assert.match(sidebar, /\.\.\.flowSeat,/)
+  assert.doesNotMatch(text, /renderFactorySlot\('directory\.browser'/,
+    'bw forwards the seat; it never calls the unified factory itself')
+})
+
+/**
  * Issue #20: a workspace with no standing blank still edits its default preset
  * by preparing a workspace MEMBER through the official blank path. BetterBrowser
  * is a module-level component with no `sessions` service in scope, so
@@ -1239,7 +1264,7 @@ test('workspace preset: no blank prepares and reveals the injected workspace bla
     'the orphan-prone raw create channel is gone')
   assert.doesNotMatch(body, /connectWorkspace\(/,
     'connectWorkspace alone leaves the blank hidden until reload')
-  assert.match(text, /archiveSession, openWorkspace, createWorkspace, pinSession,/,
+  assert.match(text, /archiveSession, archiveAllSessions, openWorkspace, createWorkspace, pinSession,/,
     'BetterBrowser destructures the workspace blank channel')
   assert.match(text, /openWorkspace: \(workspaceId, beforeOpen, options\) => uiWorkspace\.openWorkspace\(workspaceId, beforeOpen, options\)/,
     'browserInjected exposes the official workspace blank navigation channel')

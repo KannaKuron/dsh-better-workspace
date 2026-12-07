@@ -3,6 +3,19 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.48.2 — 2026-12-07
+
+**类型**:feat / fix(适配 dsh 0.2.3-alpha.4:目录流工厂座位、归档全部会话、单代门槛)
+
+- **目录流跟上 alpha.4 的 Component Factory**:官方 browse / native 客户端不再直接向两个 `directoryFlow` 洞注册带注入面的流程组件;统一由 `directory-picker-auto` 注册 `directory.browser` 工厂,洞里放的是普通 `DirectoryFlowOutlet`。本插件仍按 ledger 读占用组件并补 owner 对话,但 outlet 没有 `inject` 面,必须把渲染器注入的 `renderFactorySlot` 原样转发,否则 outlet 调用的工厂座位是 `undefined`,打开「添加工作区」直接崩溃。hero 选择器与侧栏添加对话框都走这条座位;仍带 `inject` 面的旧占用者继续走原路径。
+- **工作区菜单补「归档所有会话」**:对齐 alpha.4 官方工作区菜单(order 250),调用 `uiWorkspace.archiveAllSessions`;全部会话都已归档时置灰;成功 / 仍有会话在跑(`workspace/sessions-active`)/ 失败三种结果都经官方 toast 文案反馈,没有官方 toast 时回退本插件文案。本插件自绘 `sidebar.workspaces`,官方新增的这条菜单不会自动出现,所以在这里补镜像。
+- **回退菜单支持禁用项**:宿主没有 primitives `Menu` 时使用的自绘右键菜单补上 `disabled` / `aria-disabled` 与灰显样式,与官方菜单的置灰语义一致。
+- **21 门词典**:新增 `menu.archiveAllSessions`、`toast.archiveAllDone` / `archiveAllActive` / `archiveAllFailed` 四个键。
+- **单代门槛升级**:`engines.dsh` 与 peer `@deepseek-ai/dsh` 从 `>=0.2.3-alpha.3` 升到 `>=0.2.3-alpha.4`;README / README_EN、源码注释与 AGENTS 的单代基线同步到 alpha.4。
+- **测试**:新增目录流工厂座位与归档菜单的冒烟断言,版本门槛断言同步 alpha.4;`npm test` **133/133** 通过,`node --check` 与 `git diff --check` 通过。
+- **真机验证**:独立 `DSH_HOME` + 发布版 `dsh 0.2.3-alpha.4` CLI,以非回环地址(192.168.100.100:3099)启动 browse 宿主。侧栏「添加工作区」与空态工作区选择器的「添加工作区」都正常弹出官方应用内目录浏览器(未出现 outlet 调 undefined 崩溃),全程 0 pageerror;工作区右键菜单出现「归档所有会话」,点击后成功归档当前会话并提示「已归档 1 个会话,可筛选已归档会话」。
+- **说明**:本条是 `alpha适配` 分支的适配记录;合并 main 与发版另行记录。
+
 ## v0.48.1 — 2026-12-07
 
 **类型**:fix([issue #43](https://github.com/KannaKuron/dsh-better-workspace/issues/43):与 dsh-tag 的标题选择器与行 key 兼容)

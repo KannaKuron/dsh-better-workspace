@@ -4208,10 +4208,20 @@ window.__ModuleLoader__.load({
         console.error('[dsh-better-workspace] standard snapshot hooks missing; browser renders nothing')
         return null
       }
-      // useSessionAccess is a GLOBAL standard hook on rc.1. Shipped seat
-      // occupants (row.action pin/archive) call it directly, so
-      // an in-row reproduction hands it down exactly like the slot renderer.
-      const seatStandardProps = { useSessionAccess }
+      // Shipped seat occupants call the GLOBAL standard hooks directly
+      // (row.action pin/archive, and the Forge bundle's row icons, which
+      // destructure useSessions). Hand down every hook this host exposes,
+      // exactly like the slot renderer, so a shipped occupant added by the
+      // host still finds what it calls.
+      const seatStandardProps = { useSessions, useWorkspaces, useSessionStatus, useSessionAccess }
+      for (const name of [
+        'useSessionRetainInfo',
+        'useTheme', 'useMediaQuery', 'useMobile',
+        'useContextMenu', 'useWorkspaceAccess',
+        'useDocumentPortal', 'useDocumentViewport', 'useResource',
+      ]) {
+        if (typeof props[name] === 'function') seatStandardProps[name] = props[name]
+      }
 
       const storedItems = useWorkspaces(s => s.items)
       // Official rc.2 first-use naming (see withDisplayTitles): every surface

@@ -2448,8 +2448,10 @@ test('rc.1: shipped seat occupants receive the global useSessionAccess hook', ()
   // the whole sidebar degrades to empty.
   assert.match(text, /useWorkspaces,\n        useSessionAccess,/,
     'the browser must read the rc.1 global access hook')
-  assert.match(text, /const seatStandardProps = \{ useSessionAccess \}/,
-    'the hook is always handed down on rc.1')
+  assert.match(text, /const seatStandardProps = \{ useSessions, useWorkspaces, useSessionStatus, useSessionAccess \}/,
+    'the core hooks are always handed down')
+  assert.match(text, /if \(typeof props\[name\] === 'function'\) seatStandardProps\[name\] = props\[name\]/,
+    'optional host hooks are forwarded when offered')
   assert.match(text, /function ShippedSeatOccupant\(\{ seat, ownerProps, standardProps, t, useMenuOpenState \}\)/,
     'the seat occupant accepts standard props')
   assert.match(text, /Object\.assign\(\{\}, standardProps \|\| null, ownerProps, bound/,

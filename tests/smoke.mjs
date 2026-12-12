@@ -2499,7 +2499,7 @@ test('alpha.3: shipped seat occupants receive the global standard hooks', () => 
   assert.match(text, /const seatStandardProps = \{ useSessions, useWorkspaces, useSessionStatus, useSessionAccess \}/,
     'the core hooks are always handed down')
   assert.match(text, /if \(typeof props\[name\] === 'function'\) seatStandardProps\[name\] = props\[name\]/,
-    'alpha.3 hooks are forwarded when the host offers them')
+    'optional host hooks are forwarded when offered')
   assert.match(text, /function ShippedSeatOccupant\(\{ seat, ownerProps, standardProps, t, useMenuOpenState \}\)/,
     'the seat occupant accepts standard props')
   assert.match(text, /Object\.assign\(\{\}, standardProps \|\| null, ownerProps, bound/,

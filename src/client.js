@@ -4237,10 +4237,10 @@ window.__ModuleLoader__.load({
         return null
       }
       // Shipped seat occupants (row.action pin/archive) call the GLOBAL
-      // standard hooks directly. alpha.3 widened that contract (theme,
-      // responsive, document portal, resources); hand down every hook this
-      // host exposes, exactly like the slot renderer, so a shipped occupant
-      // added by a newer host still finds what it calls.
+      // standard hooks directly; the Forge bundle's row icon also destructures
+      // useSessions. Hand down every hook this host exposes, exactly like the
+      // slot renderer, so a shipped occupant added by a newer host still finds
+      // what it calls.
       const seatStandardProps = { useSessions, useWorkspaces, useSessionStatus, useSessionAccess }
       for (const name of [
         'useSessionRetainInfo',

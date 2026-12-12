@@ -18,6 +18,15 @@
 - **说明**:本条是 `alpha适配` 分支的适配记录,对应下一轮 alpha 发布(v0.49.0);`engines.dsh` 保持 `>=0.2.3-alpha.4`。#44 修复另以兼容 0.2.2-rc.5 的 v0.48.2 同步发布在 `main` 线。
 - **链接**:[issue #44](https://github.com/KannaKuron/dsh-better-workspace/issues/44)
 
+## v0.48.2 — 2026-12-11
+
+**类型**:fix([issue #44](https://github.com/KannaKuron/dsh-better-workspace/issues/44):Forge 行尾座位缺 `useSessions`)
+
+- **修复 `TypeError: useSessions is not a function`**:`sidebar.session.row.trailing` 的 Forge 占用者(`@deepseek-ai/dsh-experimental-client-ui-forge` 的 `SessionRowForge`)直接解构 `useSessions`;本插件自绘会话行转发座位标准 props 时只给了 `useSessionAccess`,每渲染一行就在 `ErrorBoundary` 里炸一次(装了 Forge bundle 的宿主 135+ 条报错,侧栏整区降级为空)。现在始终转发 `useSessions` / `useWorkspaces` / `useSessionStatus` / `useSessionAccess`,并按 `typeof === 'function'` 追加宿主暴露的可选 hooks(`useSessionRetainInfo` / `useTheme` / `useMediaQuery` / `useMobile` / `useContextMenu` / `useWorkspaceAccess` / `useDocumentPortal` / `useDocumentViewport` / `useResource`)。
+- **兼容性**:本版基于 v0.48.1,`engines.dsh` 保持 `>=0.2.2-rc.1`,**不含** 0.2.3-alpha.4 适配;`alpha适配` 分支的 v0.49.0 另行发布。装了 Forge bundle 的 0.2.2-rc.5 桌面端可直接升级。
+- **测试**:`npm test` 132/132;断言改为「core hooks 始终转发 + 可选 hooks 按存在性转发」。
+- **真机验证**(dsh 0.2.2-rc.5 隔离 profile,加载 Forge bundle):`dsh --dump-config` 确认 better-workspace 与 forge / forge-github / forge-session / forge-panel 均已加载;新建会话后侧栏会话行正常渲染,console 无 `useSessions` / `render error` / `region degraded` 相关报错(修复前该组合必现 135+ 条)。
+
 ## v0.48.1 — 2026-12-07
 
 **类型**:fix([issue #43](https://github.com/KannaKuron/dsh-better-workspace/issues/43):与 dsh-tag 的标题选择器与行 key 兼容)

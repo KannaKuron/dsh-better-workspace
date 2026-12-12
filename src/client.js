@@ -539,8 +539,9 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Official visibility rule (dsh 0.2.3-alpha.4 ui-workspace tree.ts
-     * sessionVisible): subagent and side children live in their parent's
+     * Official visibility rule (0.3.x ui-workspace tree.ts sessionVisible;
+     * 0.2.2-rc.x only knows subagent, which this rule already covers): subagent
+     * and side children live in their parent's
      * catalog, a blank row is the provisional New Session of the current
      * selection, and archived rows follow the archived filter — 'default'
      * hides them, 'show' mixes them into their kept slots, 'only' restricts
@@ -559,14 +560,24 @@ window.__ModuleLoader__.load({
      * The "open" session: the one retained under the mainView source —
      * navigation belongs to the view owner (official ui-workspace
      * tree.ts currentRowSessionId). SessionListState has no `current` field.
-     * alpha.3 moved subagent/side sessions into their parent's view, so walk
-     * parentId until a real row is reached; `seen` stops a malformed cycle.
+     *
+     * Two host generations share this code path (v0.50.0):
+     *  - 0.2.2-rc.x currentRowSessionId is the first mainView-retained row, and
+     *    its sessionVisible only knows the `subagent` origin;
+     *  - 0.3.0-rc.1 moved subagent/side sessions (and their retention) into the
+     *    parent's view, so the first retained row may itself be a subagent/side
+     *    row: walk parentId until a real row is reached (seen stops a cycle).
+     * apply() probes which generation is running once (hostWalksParentLineage)
+     * and passes the flag in; tests call the pure helper with both values.
      */
-    const mainSessionIdOf = (list) => {
+    let hostWalksParentLineage = false
+    const mainSessionIdOf = (list, walksLineage) => {
       if (!list || !list.byId) return undefined
       let session = Object.values(list.byId).find(
         (row) => row && row.retainedBy && (row.retainedBy.mainView || 0) > 0,
       )
+      if (!session) return undefined
+      if (!walksLineage) return session.id
       const seen = new Set()
       while (
         session
@@ -4166,9 +4177,11 @@ window.__ModuleLoader__.load({
           portal: true,
           dense: true,
           side: 'bottom',
-          // alpha.3 Menu positions a portal popover from anchorRef only;
-          // the old rect predicate is no longer part of the contract.
+          // Dual host lines: 0.3.x positions a portal popover from anchorRef;
+          // 0.2.2-rc.x still reads the rect predicate. Each host ignores the
+          // prop it does not know, so both ride here.
           anchorRef,
+          getAnchorRect: () => (anchorRef && anchorRef.current ? anchorRef.current.getBoundingClientRect() : null),
           onClose: () => { if (typeof onClose === 'function') onClose() },
           onSelect: (id) => { if (id === HERO_ADD_ID) openFlow() },
         }, rows) : null,
@@ -4536,7 +4549,7 @@ window.__ModuleLoader__.load({
       }
       // The session retained under mainView (see mainSessionIdOf).
       const currentId = React.useMemo(
-        () => mainSessionIdOf(list),
+        () => mainSessionIdOf(list, hostWalksParentLineage),
         [list ? list.byId : null],
       )
       // Last-known real titles for the cold-restart fallback window (see
@@ -7766,8 +7779,11 @@ window.__ModuleLoader__.load({
           align: 'start',
           dense: true,
           portal: true,
-          // alpha.3 positions the popup from the captured client point.
+          // Dual host lines: 0.3.x positions the popup from the captured
+          // client point; 0.2.2-rc.x reads the rect predicate. Each host
+          // ignores the prop it does not know.
           anchorPoint: { x: ctx.x, y: ctx.y },
+          getAnchorRect: () => new DOMRect(ctx.x, ctx.y, 0, 0),
         }) : (ctx !== null ? E('div', {
           className: 'bw-ctx-overlay',
           onMouseDown: () => setCtx(null),
@@ -7902,6 +7918,19 @@ window.__ModuleLoader__.load({
       // service (list is served by browse alone), so the state module needs
       // the handle before any flow can open.
       pickerState.api = uiWorkspace
+
+      // Host generation probe (v0.50.0 dual support). 0.3.0-rc.1 registers the
+      // session status table as the standalone dotted service
+      // `uiSession.sessionStatus` (ui-session-status); 0.2.2-rc.x keeps the same
+      // table as a plain property of `uiSession` and registers no dotted
+      // service, so the literal name stays absent. Cordis resolves dotted
+      // service names literally, and ctx.get needs no inject — an unknown host
+      // (or a missing service) keeps the legacy first-retained-row read.
+      try {
+        hostWalksParentLineage = ctx.get('uiSession.sessionStatus') !== undefined
+      } catch (error) {
+        hostWalksParentLineage = false
+      }
 
       // rc.1 context menus. The service is acquired SOFTLY for the same reason
       // as remote.agentPresets: a hard inject would pend the whole bundle

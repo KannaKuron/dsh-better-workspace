@@ -35,13 +35,14 @@ test('package.json declares a dual-face dsh web plugin', () => {
   assert.ok(pkg.files.includes('src/index.js'), 'host entry must ship')
 })
 
-test('package.json declares the dsh peer the 0.2.3-alpha.4 compatibility gate reads', () => {
+test('package.json declares the dsh peer the dual-generation compatibility gate reads', () => {
   // app-boot's plugin-compatibility check compares the plugin's dsh range with
-  // prereleases participating. The plugin targets exactly one host generation
-  // now: dsh >= 0.2.3-alpha.4. No upper bound — a bound would disable the plugin
-  // on the next line before any real break was observed.
+  // prereleases participating. v0.50.0 supports BOTH live host lines from one
+  // code path (0.2.2-rc.x desktop / 0.3.0-rc.1 web), so the floor stays at the
+  // older line: dsh >= 0.2.2-rc.1. No upper bound — a bound would disable the
+  // plugin on the next line before any real break was observed.
   const pkg = JSON.parse(read('package.json'))
-  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh'], '>=0.2.3-alpha.4')
+  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh'], '>=0.2.2-rc.1')
   assert.doesNotMatch(pkg.peerDependencies['@deepseek-ai/dsh'], /</, 'the dsh peer stays open-ended')
   // Still OPTIONAL: autoInstallPeers resolves the range against the registry,
   // and published dsh versions are prereleases that a plain range excludes
@@ -56,7 +57,7 @@ test('dsh.plugin.json version matches package.json', () => {
   assert.equal(manifest.id, 'dsh-external/dsh-better-workspace')
   assert.equal(manifest.version, pkg.version)
   assert.equal(manifest.main, './src/index.js')
-  assert.equal(manifest.engines.dsh, '>=0.2.3-alpha.4')
+  assert.equal(manifest.engines.dsh, '>=0.2.2-rc.1')
 })
 
 test('cordis.patch.yml inserts exactly one plugin row', () => {
@@ -71,7 +72,7 @@ test('cordis.patch.yml inserts exactly one plugin row', () => {
 test('package.json declares the dsh engine floor (plugin market requirement)', () => {
   const pkg = JSON.parse(read('package.json'))
   assert.equal(pkg.engines.node, '>=24.9.0')
-  assert.equal(pkg.engines.dsh, '>=0.2.3-alpha.4')
+  assert.equal(pkg.engines.dsh, '>=0.2.2-rc.1')
 })
 
 test('client half is a __ModuleLoader__ bundle with baseline requires only', () => {
@@ -163,7 +164,10 @@ test('hero picker: the sidebar tree shadows the shipped flat picker (v0.22.0)', 
   // alpha.3 anchors a portal Menu on the owner's chip element only
   // (anchorRef); the old rect predicate was dropped from the contract.
   assert.match(hero, /anchorRef,/)
-  assert.doesNotMatch(hero, /getAnchorRect/, 'alpha.3 Menu ignores the retired rect prop')
+  // Dual host lines: 0.3.x positions from anchorRef, 0.2.2-rc.x still reads the
+  // rect predicate (each host ignores the prop it does not know).
+  assert.match(hero, /getAnchorRect: \(\) => \(anchorRef && anchorRef\.current \? anchorRef\.current\.getBoundingClientRect\(\) : null\)/,
+    '0.2.2-rc.x still positions the picker from the rect predicate')
   assert.match(text, /function PickerRow\(/)
   // The tree reads the SAME view-store selectors the sidebar reads, so a view
   // option changed on either surface moves both.
@@ -1304,7 +1308,9 @@ test('context menu: official alignment via the workspace dictionary (0.14.0)', (
   // Rendered through the official primitives Menu, positioned by the event.
   assert.match(text, /typeof ui\.Menu === 'function'\) \? E\(ui\.Menu/)
   assert.match(text, /anchorPoint: \{ x: ctx\.x, y: ctx\.y \},/)
-  assert.doesNotMatch(text, /getAnchorRect/, 'alpha.3 positions from anchorPoint only')
+  // Dual host lines: 0.3.x positions from the point, 0.2.2-rc.x from the rect.
+  assert.match(text, /getAnchorRect: \(\) => new DOMRect\(ctx\.x, ctx\.y, 0, 0\)/,
+    '0.2.2-rc.x still positions the row menu from the rect predicate')
   // dsh 0.2.1-alpha.5's fifth official entry rides after archive (order 450):
   // the clipboard write is feature-probed on the host primitive, so the whole
   // row hides where the primitives lack it.
@@ -1621,23 +1627,27 @@ test('session rename: binding, private manager bridge, public using fallback', (
  * The current session comes from the mainView retention source only: rc.1
  * SessionListState carries ids/byId/phase and no `current` wire field.
  */
-test('current session: mainView retention decides', () => {
+test('current session: mainView retention decides (both host generations)', () => {
   const text = clientText()
-  const start = text.indexOf('const mainSessionIdOf = (list) => {')
+  const start = text.indexOf('const mainSessionIdOf = (list, walksLineage) => {')
   const end = text.indexOf('const DEFAULT_WORKSPACE_TITLE')
   assert.ok(start !== -1 && end > start, 'mainSessionIdOf sits before DEFAULT_WORKSPACE_TITLE')
   const { mainSessionIdOf } = new Function(text.slice(start, end) + '\nreturn { mainSessionIdOf }')()
 
-  assert.equal(mainSessionIdOf({ byId: { a: { id: 'a' }, b: { id: 'b', retainedBy: { mainView: 1 } } } }), 'b')
+  assert.equal(mainSessionIdOf({ byId: { a: { id: 'a' }, b: { id: 'b', retainedBy: { mainView: 1 } } } }, false), 'b')
+  assert.equal(mainSessionIdOf({ byId: { a: { id: 'a' }, b: { id: 'b', retainedBy: { mainView: 1 } } } }, true), 'b')
   // Nothing open (or no list at all): undefined, never a throw.
-  assert.equal(mainSessionIdOf({ byId: { a: { id: 'a' } } }), undefined)
-  assert.equal(mainSessionIdOf({ byId: {} }), undefined)
-  assert.equal(mainSessionIdOf(null), undefined)
+  assert.equal(mainSessionIdOf({ byId: { a: { id: 'a' } } }, false), undefined)
+  assert.equal(mainSessionIdOf({ byId: { a: { id: 'a' } } }, true), undefined)
+  assert.equal(mainSessionIdOf({ byId: {} }, true), undefined)
+  assert.equal(mainSessionIdOf(null, true), undefined)
   // The wire field is gone: a stray `current` must not resurrect the highlight.
-  assert.equal(mainSessionIdOf({ byId: { a: { id: 'a' } }, current: 'a' }), undefined)
+  assert.equal(mainSessionIdOf({ byId: { a: { id: 'a' } }, current: 'a' }, true), undefined)
 
-  // alpha.3: subagent and side rows are retained under mainView but belong to
-  // their parent's row. Walk parentId like ui-workspace currentRowSessionId.
+  // 0.2.2-rc.x: currentRowSessionId is the first mainView-retained row itself,
+  // even when that row is a subagent (the old host has no side origin).
+  // 0.3.0-rc.1: subagent and side rows are retained under mainView but belong
+  // to their parent's row; walk parentId like currentRowSessionId.
   const chain = {
     byId: {
       s: { id: 's', origin: 'side', parentId: 'sub', retainedBy: { mainView: 1 } },
@@ -1645,7 +1655,8 @@ test('current session: mainView retention decides', () => {
       root: { id: 'root', retainedBy: { mainView: 1 } },
     },
   }
-  assert.equal(mainSessionIdOf(chain), 'root')
+  assert.equal(mainSessionIdOf(chain, false), 's', 'the legacy host keeps the first retained row')
+  assert.equal(mainSessionIdOf(chain, true), 'root', 'the rc.1 host walks to the real row')
   // A malformed cycle stops at the last visited row instead of looping.
   const cycle = {
     byId: {
@@ -1653,12 +1664,19 @@ test('current session: mainView retention decides', () => {
       b: { id: 'b', origin: 'side', parentId: 'a' },
     },
   }
-  assert.equal(mainSessionIdOf(cycle), 'a')
+  assert.equal(mainSessionIdOf(cycle, true), 'a')
 
   assert.match(text, /summary\.origin === 'subagent' \|\| summary\.origin === 'side'/,
     'side sessions stay out of the visible session list')
   assert.doesNotMatch(text.slice(start, end), /list\.current/, 'mainSessionIdOf never reads the removed wire field')
   assert.match(text, /\[list \? list\.byId : null\]/, 'currentId memo watches byId only')
+
+  // v0.50.0 dual support: the dotted status service exists on 0.3.x only, and
+  // the render path passes the probed generation into the pure helper.
+  assert.match(text, /hostWalksParentLineage = ctx\.get\('uiSession\.sessionStatus'\) !== undefined/,
+    'apply probes the 0.3.x-only dotted service for the host generation')
+  assert.match(text, /mainSessionIdOf\(list, hostWalksParentLineage\)/,
+    'the render path passes the probed generation in')
 })
 
 /**

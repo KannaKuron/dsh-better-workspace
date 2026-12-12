@@ -142,10 +142,10 @@ DSH 的侧边栏浏览区是一个公开插槽 `sidebar.workspaces`(single),官�
 
 ## 版本兼容
 
-- **运行时下限:dsh >= 0.2.3-alpha.4,Node.js >= 24.9.0**。本插件自 v0.46.0 起只维护 0.2.3-alpha.4 这一代宿主,不再为更早的 dsh 保留探测或回退。
-- **0.2.3-alpha.4 契约**:全局标准 hook 除 `useSessionStatus` / `useSessionAccess` 外还包含 `useTheme` / `useMediaQuery` / `useMobile` / `useDocumentPortal` / `useDocumentViewport` / `useResource` 等;行内复刻的官方座位占用者会按宿主实际提供的 hook 透传。会话/工作区行接入官方 `contextMenus`;会话行渲染官方 `sidebar.session.row.trailing` 与 `sidebar.session.row.leading` 座位(leading 是**列表**座位,v0.44.1 起按官方规则渲染**全部**占用者,`inject` 可选的装饰同样渲染);设置只注册官方插件面板的 `plugins.bundle.config` 座位。
-- **会话可见性(v0.46.0)**:alpha.3 新增 `origin: 'side'`,与 `subagent` 一样不进入侧栏列表;当前会话仍由 `retainedBy.mainView` 决定,但若命中的是 side / subagent 行,会沿 `parentId` 上溯到它所属的可见父行(`seen` 防环),与官方 `ui-workspace` 的 `currentRowSessionId` 一致。
-- **弹层定位**:官方 `Menu` 使用 `anchorRef`(元素锚点)与 `anchorPoint`(坐标锚点);alpha.3 的契约里已没有旧的 `getAnchorRect`,本插件两处弹层分别只发 `anchorRef` / `anchorPoint`。`ui-workspace` 删除的 `openWorkspaceMenu` / `openSessionMenu` 注入本插件未使用;alpha.3 复核未发现其它破坏性变化。
+- **运行时下限:dsh >= 0.2.2-rc.1,Node.js >= 24.9.0**。自 v0.50.0 起**同时服务两条在用的宿主代际**:桌面端内置的 `0.2.2-rc.x` 与 Web 端 `0.3.0-rc.1`。两代差异只在客户端契约形状不同的少数几处,全部写成**运行时探测 + 兼容并集**,不按版本号做年代分叉渲染,也不要求用户升级宿主。
+- **两代契约的并集**:全局标准 hook 除 `useSessionStatus` / `useSessionAccess` 外还包含 `useTheme` / `useMediaQuery` / `useMobile` / `useDocumentPortal` / `useDocumentViewport` / `useResource` 等;行内复刻的官方座位占用者会按宿主实际提供的 hook 透传(`typeof` 门控,旧代没有的键自动缺席)。会话/工作区行接入官方 `contextMenus`;会话行渲染官方 `sidebar.session.row.trailing` 与 `sidebar.session.row.leading` 座位(leading 是**列表**座位,v0.44.1 起按官方规则渲染**全部**占用者,`inject` 可选的装饰同样渲染);设置只注册官方插件面板的 `plugins.bundle.config` 座位。目录流占用者的两种形态并存:旧代占用者自带 `inject` 面,0.3.0-rc.1 的 `DirectoryFlowOutlet` 改为转发渲染器的 `renderFactorySlot` 座位;官方能力(如 `archiveAllSessions`)一律 `typeof` 探测,旧代自动不显示。
+- **会话可见性(v0.46.0)**:alpha.3 新增 `origin: 'side'`,与 `subagent` 一样不进入侧栏列表。`retainedBy.mainView` 的解析按宿主代际分支:0.2.2-rc.x 与官方旧 `currentRowSessionId` 一致,直接取首条命中行;0.3.0-rc.1 若命中行是 side / subagent,会沿 `parentId` 上溯到可见父行(`seen` 防环),与新的官方实现一致。代际用 `ctx.get('uiSession.sessionStatus')` 是否存在探测(该点号服务由 0.3.x 的 `ui-session-status` 包注册),探测失败时退回旧代语义。
+- **弹层定位**:官方 `Menu` 新契约用 `anchorRef`(元素锚点)与 `anchorPoint`(坐标锚点),旧契约读 `getAnchorRect` 谓词。本插件两处弹层**同时发送**新旧锚点,各代忽略自己不认识的 prop;不要因为新契约文档删掉了旧字段就停止发送。`ui-workspace` 删除的 `openWorkspaceMenu` / `openSessionMenu` 注入本插件未使用。
 - **设置持久化**:插件 Config 只公开 `statusPulse` / `styling` / `appearance` 三个 volatile 字段;其余视图偏好留在浏览器本地 store,不再尝试写宿主。跨端手动同步已随共享 `settings.yaml` 时代一起移除。
 - **用户数据迁移**:旧快照的 `workspaceTitleSlash` / 缺省 `stroke` 键 / 旧图标名仍按读时分代解析,升级不会改变既有外观与分组;v0.45.0 起还会把旧版 blank 会话的 `agentPreset` 投影(缺失时回退会话头)里的工作区默认预设一次性导入(见上方「工作区默认预设沿磁盘层级继承」)。v0.47.0 起旧标题层级、空分组声明、组顺序与旧外观键(`folder:` / `sgroup:`)会一次性迁移到显式组并改写成 `group:<id>`;迁移标记保证只跑一次,之后标题里的 `/` 只是普通文字。迁移不会改写标题:当行所在上级组的名称仍逐段等于标题前缀时,树上只显示最后一段(完整标题仍保留在悬停提示与重命名对话框里),因此旧前缀不会在组内重复出现;组被改名或行被移动后,标题会恢复完整显示。这类兼容只针对**本插件自己的旧数据**,不针对旧宿主。
 

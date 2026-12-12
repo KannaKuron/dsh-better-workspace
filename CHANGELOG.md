@@ -3,6 +3,30 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.50.0 — 2026-12-13
+
+**类型**:feat / fix(适配 dsh 0.3.0-rc.1,同时保留 dsh 0.2.2-rc.5 兼容;两代宿主运行时探测,一套代码路径)
+
+- **双代运行时下限**:目标版本 0.50.0。`engines.dsh`、peer `@deepseek-ai/dsh` 与 `dsh.plugin.json` 的 `engines.dsh` 统一保持 `>=0.2.2-rc.1`(不写 `>=0.3.0-rc.1`),`engines.node` 保持 `>=24.9.0`;README / README_EN / AGENTS 的兼容段同步为「0.2.2-rc.x 桌面 + 0.3.0-rc.1 Web」双代契约并集。
+- **恢复 0.49.0 删掉的旧宿主路径,改为运行时探测/并集**:
+  - **Menu 弹层定位**:hero 工作区选择器与右键菜单在 `anchorRef` / `anchorPoint` 之外重新发送 `getAnchorRect`。0.3.x 按新锚点定位,0.2.2-rc.x 读旧 rect 谓词,各代忽略自己不认识的 prop。
+  - **当前会话行**:新增 `hostWalksParentLineage` 探测(`ctx.get('uiSession.sessionStatus') !== undefined`)。0.3.0-rc.1 把会话状态注册成独立点号服务,当前行需要沿 `parentId` 上溯 side/subagent 到第一个真实祖先;0.2.2-rc.x 没有该服务,`currentRowSessionId` 仍是首条 `retainedBy.mainView` 行,直接返回。`mainSessionIdOf(list, walksLineage)` 双分支,探测在 `apply()` 启动时做一次。
+  - **目录流工厂座位**:0.49.0 的 `renderFactorySlot` 转发与旧占用者的 `inject` 面继续并存 —— rc.1 的 `DirectoryFlowOutlet` 没有注入面,靠转发渲染器工厂渲染;0.2.2-rc.x 的旧占用者仍走原 `flowFace` 路径。
+  - **能力型 API 继续 `typeof` 门控**:`archiveAllSessions`、`useSessionRetainInfo` / `useTheme` / `useMediaQuery` / `useMobile` / `useContextMenu` / `useWorkspaceAccess` / `useDocumentPortal` / `useDocumentViewport` / `useResource` 等标准 hooks 只在宿主暴露时转发;旧宿主自动降级,不会因此丢整个侧栏。
+- **rc.1 契约核对**:`ui-slots` / `ui-primitives` / `ui-workspace` 在 alpha.4..rc.1 之间源码零 diff(只有版本号),0.49.0 的目录流工厂座位、归档全部会话、座位占用者单源渲染继续有效;rc.1 boot 图里 7 个 `dsh.client.inject` 包全部到达,`plugins.bundle.config` 设置卡正常渲染三个 tab。
+- **测试**:`npm test` **133/133**;版本门槛断言改为 `>=0.2.2-rc.1`;当前会话行测试覆盖两代语义(0.2.2-rc.x 首条 mainView 行 / 0.3.0-rc.1 沿 parentId 上溯 + 环保护);Menu 两条断言从「不得出现 `getAnchorRect`」改为「新旧锚点并存」;新增代际探测源码断言。
+- **真机验证(两套隔离 `DSH_HOME` + 发布版 CLI;均 0 pageerror、0 console error、0 warning)**:
+  - **dsh 0.3.0-rc.1 Web**(端口 49402):默认工作区树渲染(侧栏 2 个 `.bw-row`、1 个 `.bw-sessionRow`,`data-row-key` 为 `workspace:<id>` 与 `session:<id>`);点击顶栏「新会话」后当前 blank 会话行保持正常(官方 blank 行复用,仍为 1 行,属预期);首页「选择工作区」弹层出现「默认工作区 / 添加工作区」;插件详情页显示 v0.50.0,设置卡三个 tab「树与列表 / 会话交互 / 外观」与 4 个 `.bw-setting` 正常;分组快照 API `POST /api/better-workspace/groups/snapshot` 200(revision 2)。截图:`/tmp/plugin-030rc1/dsh-better-workspace/rc1-{initial,newsession,hero,plugins,card,card-tabs}.png`。
+  - **dsh 0.2.2-rc.5**(端口 49403,同一探针):默认树、新会话、hero 选择器、插件详情与设置卡全部通过,0 pageerror;截图 `/tmp/plugin-030rc1/dsh-better-workspace/rc5-*.png`。
+  - **Forge #44 回归**:rc.1 隔离 profile 额外启用 `@deepseek-ai/dsh-experimental-forge-bundle`(boot 图含 `@deepseek-ai/dsh-experimental-client-ui-forge`;`sidebar.session.row.trailing` / `.hover` 的占用者 `SessionRowForge` / `SessionHoverForge` 无条件解构并调用 `useSessions`)。侧栏会话行照常渲染,0 pageerror / 0 console error,`useSessions is not a function` 未复现。
+- **风险与限制**:
+  - 桌面 App 当前为 0.2.2-rc.5,不能代表 0.3.0-rc.1;rc.1 真机证据来自 Web CLI。若桌面端后续跟进 rc.1,仍需在桌面宿主复验。
+  - 「新会话」按钮在已有当前 blank 会话时复用该行(官方语义);本轮没有模型凭据,未覆盖发送首条消息后非 blank 会话行的创建链路。
+  - Forge 场景没有真实变更请求数据,只验证了座位渲染不抛错,未覆盖行尾徽标 / 悬停卡片的数据态。
+  - alpha.4..rc.1 的客户端工作区契约无源码差异,本轮适配主要是元数据与双路径恢复;rc.2 若改动座位 / 树契约需重新审计。
+
+**链接**:[issue #44](https://github.com/KannaKuron/dsh-better-workspace/issues/44)
+
 ## v0.49.0 — 2026-12-11
 
 **类型**:feat / fix(适配 dsh 0.2.3-alpha.4:目录流工厂座位、归档全部会话、单代门槛;修复 [issue #44](https://github.com/KannaKuron/dsh-better-workspace/issues/44) Forge 行尾座位崩溃)

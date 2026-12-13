@@ -22,6 +22,8 @@ const clientText = () => [...CLIENT_CHUNKS.map(read), read('src/client.js')].joi
  * - folderLabelOf..buildTree: the explicit-group tree builder;
  * - buildSessionTree..DISK_SEP: the session tree builder plus its ordering
  *   helper (reorderIds); there is no title parsing left in this path.
+ * - the row-state helpers mirrored from official Rows.tsx (status priority,
+ *   directory resolution) and the picker search predicates.
  */
 const loadHelpers = () => {
   const text = read('src/client.js')
@@ -32,10 +34,14 @@ const loadHelpers = () => {
     return text.slice(start, end)
   }
   const src = cut('const basename =', 'const normPath =')
+    + cut('const sessionDirectoryOf =', 'let hostWalksParentLineage')
+    + cut('const pickerFuzzyMatch =', 'const shippedBrowserFaceOf =')
     + cut('const folderLabelOf =', 'function buildTree')
     + cut('function buildSessionTree', 'const DISK_SEP =')
     + cut('const groupOrderCompare =', '// rc.1: the shared context menu')
-    + '\nreturn { buildSessionTree, reorderIds, sessionGroupsOf, sessionGroupIdOf, sessionDragGroupIdOf, groupRecordOf, groupKindOf, groupScopeOf, groupParentOf, groupIsDescendantOf, siblingGroupIdsOf }'
+    + cut('const sessionStatusLabels =', 'const PULSE_RANK =')
+    + cut('const relayStateOf =', '// Official title marquee')
+    + '\nreturn { buildSessionTree, reorderIds, sessionGroupsOf, sessionGroupIdOf, sessionDragGroupIdOf, groupRecordOf, groupKindOf, groupScopeOf, groupParentOf, groupIsDescendantOf, siblingGroupIdsOf, sessionDirectoryOf, homePathOf, pickerMatches, sessionStatusesOf, primaryStatusOf, relayStateOf }'
   return new Function(src)()
 }
 
@@ -318,4 +324,73 @@ test('v0.44.0: a batch pick answers in the flat view too (selection scope is not
   // Ungrouped rows have no workspace at all — a session group is a title prefix
   // INSIDE a workspace tree, so there is nothing there to file them into.
   assert.match(text, /for \(const s of visible\) rows\.push\(renderSessionRow\(s, 0\)\)/)
+})
+
+test('official status priority: pending work keeps its running and unread companions', () => {
+  const h = loadHelpers()
+  const t = (key) => key
+  const pending = h.sessionStatusesOf({ pending: 'approval', subagents: 2, completed: true, failed: true, running: true }, t)
+  assert.deepEqual(pending.map((s) => s.state), ['warning', 'ongoing', 'error'])
+  assert.equal(pending[0].label, 'status.waitingApproval')
+  assert.equal(pending[0].trailingLabel, 'status.compact.approval')
+  assert.equal(pending[1].label, 'status.subagentsRunning.other')
+  assert.equal(pending[2].label, 'status.failed')
+  assert.equal(h.sessionStatusesOf({ pending: 'plan-review' }, t)[0].trailingLabel, 'status.compact.planReview')
+  assert.equal(h.sessionStatusesOf({ pending: 'question' }, t)[0].trailingLabel, 'status.compact.answer')
+  assert.deepEqual(h.sessionStatusesOf({ running: true, subagents: 1 }, t), [{ state: 'ongoing', label: 'status.running' }])
+  assert.deepEqual(h.sessionStatusesOf({ subagents: 1 }, t), [{ state: 'ongoing', label: 'status.subagentsRunning.one' }])
+  assert.deepEqual(h.sessionStatusesOf({ completed: true, failed: true }, t), [{ state: 'error', label: 'status.failed' }])
+  assert.deepEqual(h.sessionStatusesOf({ completed: true }, t), [{ state: 'done', label: 'status.unread' }])
+  assert.deepEqual(h.sessionStatusesOf({}, t), [{ state: 'idle', label: 'status.idle' }])
+  assert.deepEqual(h.sessionStatusesOf(null, t), [])
+  // relayStateOf runs on every render without a translator; the default
+  // identity keeps that path from throwing and still filters ongoing work.
+  assert.deepEqual(h.sessionStatusesOf({}), [{ state: 'idle', label: 'status.idle' }])
+  assert.equal(h.relayStateOf({ running: true }), null)
+  assert.equal(h.relayStateOf({ completed: true }), 'done')
+  assert.equal(h.relayStateOf({ completed: true, failed: true }), 'error')
+  assert.deepEqual(h.primaryStatusOf([]), null)
+})
+
+test('session directory reads the live projection, then the cached one, then cwd', () => {
+  const h = loadHelpers()
+  const list = {
+    projectionsBySession: { live: { values: { workingDirectory: '/live' } }, empty: { values: { workingDirectory: '' } } },
+    byId: {
+      live: { projectionValues: { workingDirectory: '/cached' }, cwd: '/cwd' },
+      empty: { projectionValues: { workingDirectory: '/cached' }, cwd: '/cwd' },
+      cached: { projectionValues: { workingDirectory: '/cached' }, cwd: '/cwd' },
+      cwd: { cwd: '/cwd' },
+      bare: {},
+    },
+  }
+  assert.equal(h.sessionDirectoryOf(list, 'live'), '/live')
+  assert.equal(h.sessionDirectoryOf(list, 'empty'), '/cached')
+  assert.equal(h.sessionDirectoryOf(list, 'cached'), '/cached')
+  assert.equal(h.sessionDirectoryOf(list, 'cwd'), '/cwd')
+  assert.equal(h.sessionDirectoryOf(list, 'bare'), undefined)
+  assert.equal(h.sessionDirectoryOf(list, 'missing'), undefined)
+  assert.equal(h.sessionDirectoryOf(null, 'live'), undefined)
+})
+
+test('hover paths abbreviate a POSIX home and leave Windows paths intact', () => {
+  const h = loadHelpers()
+  assert.equal(h.homePathOf('/Users/u', '/Users/u'), '~')
+  assert.equal(h.homePathOf('/Users/u/', '/Users/u/'), '~')
+  assert.equal(h.homePathOf('/Users/u/project', '/Users/u'), '~/project')
+  assert.equal(h.homePathOf('/Users/u2/a', '/Users/u'), '/Users/u2/a')
+  assert.equal(h.homePathOf('/Users/u/a', undefined), '/Users/u/a')
+  assert.equal(h.homePathOf('/Users/u/a', '/'), '/Users/u/a')
+  assert.equal(h.homePathOf('C:\\Users\\u\\a', 'C:\\Users\\u'), 'C:\\Users\\u\\a')
+})
+
+test('workspace picker search is fuzzy on the title and substring on the path', () => {
+  const h = loadHelpers()
+  assert.equal(h.pickerMatches('bw', { title: 'Better Workspace', path: '/tmp' }), true)
+  assert.equal(h.pickerMatches('better ws', { title: 'Better Workspace', path: '/tmp' }), true)
+  assert.equal(h.pickerMatches('wb', { title: 'Better Workspace', path: '/tmp' }), false)
+  assert.equal(h.pickerMatches('workspace', { title: 'Better Workspace', path: '/tmp' }), true)
+  assert.equal(h.pickerMatches('users', { title: 'Better Workspace', path: '/Users/kanna' }), true)
+  assert.equal(h.pickerMatches('zzz', { title: 'Better Workspace', path: '/Users/kanna' }), false)
+  assert.equal(h.pickerMatches('', { title: 'mine', path: '/tmp' }), true)
 })

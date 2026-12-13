@@ -180,6 +180,12 @@ test('hero picker: the sidebar tree shadows the shipped flat picker (v0.22.0)', 
   // keeps the shipped picker instead of being left with no popover.
   assert.match(text, /role: 'menuitem'/)
   assert.match(text, /if \(typeof ui\.Menu === 'function'\) \{\s*\n\s*const heroInjected/)
+  // Search filters the same tree on both host lines; the plugin's own empty
+  // state covers hosts whose Menu only measures `items`, which stay empty
+  // because the rows ride as children.
+  assert.match(hero, /const searchEmptyNode = showSearch && rows\.length === 0/)
+  assert.match(hero, /placeholder: officialLabel\(ot, 'picker\.search', undefined, t\('picker\.search'\)\)/)
+  assert.match(hero, /\.\.\.\(nativeSearch \? \{\s*\n\s*search: \{/)
 })
 
 test('customize dialog seeds the draft by row identity, not the rebuilt initial (v0.22.0)', () => {
@@ -364,8 +370,14 @@ test('alpha.3: the official context menu owns session/workspace rows (v0.38.0)',
   // anchored at the focused row instead of the viewport corner.
   assert.match(text, /const menuTriggerProps = \(onContextMenu\) =>/)
   assert.match(text, /event\.key !== 'ContextMenu' && !\(event\.shiftKey && event\.key === 'F10'\)/)
-  assert.equal((text.match(/\.\.\.menuTriggerProps\(onContextMenu\)/g) || []).length, 4,
-    'folder / workspace / session / session-group rows all open the menu from the keyboard')
+  // Session and workspace rows ride the shared menu bindings (which own the
+  // same ContextMenu / Shift+F10 keyboard handling); the plugin's virtual
+  // folder and session-group rows keep the local trigger helper.
+  assert.equal((text.match(/\.\.\.menuTriggerProps\(onContextMenu\)/g) || []).length, 2,
+    'folder and session-group rows keep the local keyboard trigger')
+  assert.equal((text.match(/\.\.\.trigger,/g) || []).length, 2,
+    'session and workspace rows use the shared trigger')
+  assert.match(text, /menuHook\.getTriggerProps\(menuTarget, \{ tabIndex: 0, onKeyDown: rowKeyDown \}, openerId\)/)
   assert.match(text, /const menuPointOf = \(e\) => \{/)
   assert.match(text, /return rect \? \{ x: rect\.left, y: rect\.bottom \} : \{ x, y \}/)
   // Extras ride AFTER the official contributions (order 700) and the first
@@ -376,6 +388,43 @@ test('alpha.3: the official context menu owns session/workspace rows (v0.38.0)',
   assert.match(text, /id: 'bw-workspace-extras',[\s\S]{0,80}target: 'workspace'/)
   assert.match(text, /separatorBefore: true/)
   assert.match(text, /ctx\.effect\(\(\) => \{[\s\S]{0,600}?menus\.register\(sessionExtras\)/)
+})
+
+test('official row parity: status lines, hover path, factory button, marquee hold and drag MIME', () => {
+  const text = clientText()
+  // Status is a list in official priority order; the primary entry draws
+  // the dot and its trailingLabel replaces the row time while at rest.
+  assert.match(text, /const sessionStatusesOf = \(row, t\) => \{/)
+  assert.match(text, /const statuses = sessionStatusesOf\(node\.archived \? \{ \.\.\.node, completed: false \} : node, sessionActions && sessionActions\.ot\)/)
+  assert.match(text, /primary\.trailingLabel/)
+  // Hover cards show the working directory (home abbreviated) and every
+  // status line; the workspace card also shows createdAt.
+  assert.match(text, /workspace\.path \? E\('div', \{ className: 'bw-hover-path' \}, homePathOf\(workspace\.path, home\)\) : null/)
+  assert.match(text, /node\.cwd \? E\('div', \{ className: 'bw-hover-path' \}, homePathOf\(node\.cwd, home\)\) : null/)
+  // The workspace card copies the full path with the host's own labels.
+  assert.match(text, /copyText: String\(workspace\.path\), copyLabel, copiedLabel/)
+  // The official ellipsis factory button is the host's contribution; it
+  // shares the row's menu opener and blank rows never render one.
+  assert.match(text, /renderFactorySlot\('contextMenu\.button', \{/)
+ assert.match(text, /const factoryButton = !node\.blank && menuTarget/)
+  // The row menu is open when either host store names it: the active
+  // target or the opener token. A single-store read leaves hover cards
+  // enabled on a host that publishes the other one.
+  assert.match(text, /const menuOpen = menuOpenProp === true \|\| targetOpen === true \|\| openerOpen === true/)
+  assert.match(text, /const menuOpen = targetOpen === true \|\| openerOpen === true/)
+  // Marquee holds while the row menu is open and ignores touch pointers.
+  // The host marquee pair owns the title element and row handlers when
+  // exported; otherwise the local implementation runs.
+  assert.match(text, /const hostTitle = !!ui\.MarqueeText && typeof ui\.useHoverMarquee === 'function'/)
+  assert.match(text, /const useHostMarquee = hostTitle \? ui\.useHoverMarquee : useNoHoverMarquee/)
+  assert.match(text, /E\(ui\.MarqueeText, \{ className: 'bw-row-label _title bw-title', ref: hostTitleRef \}, title\)/)
+  assert.match(text, /onPointerEnter: hostTitle \? hostMarquee\.onPointerEnter : marquee\.onPointerEnter/)
+  assert.match(text, /const marquee = useTitleMarquee\(menuOpen\)/)
+  assert.match(text, /if \(event && event\.pointerType === 'touch'\) return/)
+  // A dragged session exposes the official transfer type and advertises
+  // copy as well as move, so the right dock can open it.
+  assert.match(text, /event\.dataTransfer\.setData\('application\/x-dsh-session', session\.id\)/)
+  assert.match(text, /effectAllowed = canReorderSessions \? 'copyMove' : 'copy'/)
 })
 
 test('host half imports cleanly, registers title provenance, and survives a missing service', async () => {
@@ -2107,7 +2156,7 @@ test('leading seat: every shipped occupant renders, with or without inject (v0.2
   assert.match(text, /return React\.useSyncExternalStore\(subscribe, getSelection\)/)
   // Shipped row rule: the leading cell belongs to the list only while the
   // row's own primary state is idle, and never on an archived/blank row.
-  assert.match(text, /const markNode = !status && !node\.archived && !node\.blank && leading\.length > 0/)
+  assert.match(text, /const markNode = !showStatus && !node\.archived && !node\.blank && leading\.length > 0/)
   assert.match(text, /: \(markNode \|\| E\('span', \{ className: 'bw-dot' \}\)\)/)
   // Every foreign occupant renders behind the render-crash boundary.
   assert.match(text, /E\(QuietBoundary, \{ key: 'leading-seat-' \+ index \}/)
@@ -2942,6 +2991,9 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     const workspaceDragEvents = noop, rowStyleOf = noop, styleEntry = noop
     const shortcutLabel = noop, shortcutAria = noop, workspaceHoverBody = undefined
     const ctx = null, activeContextMenu = null, startSession = noop
+    const useContextMenu = undefined, useContextMenuOpener = undefined, useContextMenuTarget = undefined
+    const renderFactorySlot = undefined
+    const officialT = undefined
     ${slice('const SESSION_PREVIEW_STEP =', 'const createViewStore')}
     ${slice('const levelSeqOf =', 'const levelTokenOf =')}
     ${slice('const renderSessionTree =', 'const renderSessionRow =')}
@@ -3018,6 +3070,9 @@ test('v0.48.0: session position places own sessions before or after nested works
     const workspaceDragEvents = noop, rowStyleOf = noop, styleEntry = noop
     const shortcutLabel = noop, shortcutAria = noop, workspaceHoverBody = undefined
     const ctx = null, activeContextMenu = null, startSession = noop
+    const useContextMenu = undefined, useContextMenuOpener = undefined, useContextMenuTarget = undefined
+    const renderFactorySlot = undefined
+    const officialT = undefined
     ${slice('const SESSION_PREVIEW_STEP =', 'const createViewStore')}
     ${slice('const levelSeqOf =', 'const levelTokenOf =')}
     ${slice('const renderSessionTree =', 'const renderSessionRow =')}

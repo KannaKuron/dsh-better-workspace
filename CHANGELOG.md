@@ -3,6 +3,19 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.51.0 — 2026-12-14
+
+**类型**:feat / fix(侧栏行、悬浮卡与工作区选择器对齐 dsh 0.2.2-rc.x / 0.3.0-rc.1)
+
+- **行状态**:按官方 `sessionStatuses` 的顺序与并发规则渲染状态——待交互(warning,带官方 compact 行尾文案)> 运行中 > 子代理运行中 > 完成/失败 > 空闲;pending 可与子代理、完成提醒并列,失败会话走 error 红而不是 done。兜底 relay 同样识别 error。
+- **悬浮卡**:会话卡补齐工作目录(home 缩写为 `~`)与每一条并列状态;工作区卡补齐创建时间;工作区卡按官方规格复制完整路径;菜单展开或行拖拽期间悬浮卡自动禁用。
+- **行菜单与键盘**:会话/工作区行接官方 `getTriggerProps` 与 `contextMenu.button` 工厂按钮,菜单开启状态同时识别 0.3.0-rc.1 的 `contextMenuOpener` 与 0.2.2-rc.x 的 `contextMenuTarget`;行支持 Tab 聚焦与 Enter/Space 打开,blank 行不渲染菜单按钮。
+- **拖拽**:会话 dragstart 写入官方 `application/x-dsh-session`,声明 `copyMove`(不可重排时 `copy`),保留内部排序所需的 `text/plain`;工作区拖拽仍为 `move`。
+- **工作区选择器搜索**:工作区多于一个时提供搜索——标题子序列模糊匹配 + 路径子串匹配,无匹配显示本地化空态;0.3.0-rc.1 用官方 `Menu` 搜索,0.2.2-rc.x 用本地输入框,搜索结果扁平列出。
+- **标题滚动**:0.3.0-rc.1 接入官方 `MarqueeText` / `useHoverMarquee`,菜单打开时保持;旧代继续用本地实现。
+- **测试**:`npm test` **139/139**;新增状态优先级、失败态、目录三级回退、picker 匹配、官方行对齐与官方滚动组件断言。
+- **真机验证**:dsh 0.3.0-rc.1 与 0.2.2-rc.5 两套 Web 隔离实例加载同一份源码——行状态/悬浮卡/首页路径缩写/创建时间/复制/factory 按钮/菜单抑制/Enter 键/`x-dsh-session` 拖拽/搜索过滤与空态均通过,两代均 0 pageerror。
+- **限制**:真机为 macOS Web 隔离实例,未覆盖 Windows 专属拖拽与桌面 Electron 0.3.0-rc.1;搜索为本地标题/路径匹配,未接宿主内容搜索。
 ## v0.50.1 — 2026-12-13
 
 **类型**:fix([issue #46](https://github.com/KannaKuron/dsh-better-workspace/issues/46):嵌套分组内拖动对话被误移到上一级)

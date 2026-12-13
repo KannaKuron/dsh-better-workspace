@@ -557,6 +557,35 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The directory a row opens in, read from the same projections the
+     * shipped tree reads (selectSessionDirectory): the live projection wins,
+     * then the summary's cached projection values, then its cwd.
+     */
+    const sessionDirectoryOf = (list, id) => {
+      if (!list || !id) return undefined
+      const projected = list.projectionsBySession && list.projectionsBySession[id]
+      const live = projected && projected.values ? projected.values.workingDirectory : undefined
+      if (typeof live === 'string' && live !== '') return live
+      const summary = list.byId ? list.byId[id] : undefined
+      const cached = summary && summary.projectionValues ? summary.projectionValues.workingDirectory : undefined
+      if (typeof cached === 'string' && cached !== '') return cached
+      return summary && typeof summary.cwd === 'string' && summary.cwd !== '' ? summary.cwd : undefined
+    }
+
+    // Official abbreviateHomePath: POSIX home and its descendants show as
+    // `~`, Windows-style paths are left alone, and no home means no change.
+    const homePathOf = (path, home) => {
+      if (!path || !home) return path
+      const windowsPath = (value) => /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\')
+      if (windowsPath(path) || windowsPath(home)) return path
+      const root = String(home).replace(/\/+$/, '')
+      if (!root || root === '/') return path
+      const clean = String(path).replace(/\/+$/, '')
+      if (clean === root) return '~'
+      return clean.startsWith(root + '/') ? '~' + clean.slice(root.length) : path
+    }
+
+    /**
      * The "open" session: the one retained under the mainView source —
      * navigation belongs to the view owner (official ui-workspace
      * tree.ts currentRowSessionId). SessionListState has no `current` field.
@@ -621,6 +650,34 @@ window.__ModuleLoader__.load({
       return replaced ? out : list
     }
 
+    // WorkspacePicker search semantics: fuzzy (subsequence) match on the
+    // title, substring match on the path.
+    const pickerFuzzyMatch = (needle, text) => {
+      if (needle === '') return true
+      let at = 0
+      const haystack = String(text || '').toLowerCase()
+      for (let i = 0; i < haystack.length && at < needle.length; i += 1) {
+        if (haystack[i] === needle[at]) at += 1
+      }
+      return at === needle.length
+    }
+    const pickerMatches = (needle, workspace) => {
+      if (!workspace) return false
+      const title = String(workspace.title || workspace.leaf || '')
+      const path = String(workspace.path || workspace.cwd || '')
+      return pickerFuzzyMatch(needle, title) || path.toLowerCase().includes(needle)
+    }
+    /** A host-owned dictionary key read through the official translate. */
+    const shellText = (t, key, params) => {
+      if (typeof t !== 'function') return key
+      const value = params === undefined ? t(key) : t(key, params)
+      return typeof value === 'string' && value !== '' ? value : key
+    }
+    /** Host dictionary copy with a caller-owned fallback for a missing key. */
+    const officialLabel = (t, key, params, fallback) => {
+      const value = shellText(t, key, params)
+      return value === key ? fallback : value
+    }
     /**
      * The SHIPPED sidebar's own business face, read off the slot ledger (rc.1).
      * The shipped shortcut layer routes session search and add-workspace into a
@@ -659,6 +716,9 @@ window.__ModuleLoader__.load({
     const EMPTY_SELECTION = { empty: true }
     const NOOP_SUBSCRIBE = () => () => {}
     const NOOP_SNAPSHOT = () => null
+    // Optional shared-menu hooks: a host generation without one still calls a
+    // hook here, so the hook order never depends on the host surface.
+    const useNoSharedMenu = () => null
     /**
      * Subscribe one bare observable source (HostObservable: getSnapshot +
      * subscribe) without a selector. The capture is memoized so a component
@@ -1002,6 +1062,7 @@ window.__ModuleLoader__.load({
             workspaceId: workspace.workspaceId,
             title: String(workspace.title || ''),
             path: String(workspace.path || ''),
+            createdAt: workspace.createdAt,
             sessionIds: Array.isArray(workspace.sessionIds) ? workspace.sessionIds : [],
             // A title is a label, never a path: keep the whole string.
             leaf: String(workspace.title || '') || fallback,
@@ -2588,7 +2649,40 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen, dropHalf, dropInto, dragEvents, custStyle, iconMode, pulse, newSessionLabel, newSessionAria, hoverBody, dataRowKey, t }) {
+    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, pulse, newSessionLabel, newSessionAria, hoverBody, dataRowKey, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+      const title = workspace.title || workspace.leaf
+      const menuTarget = workspace.workspaceId !== undefined && workspace.path
+        ? { kind: 'workspace', value: { workspaceId: workspace.workspaceId, path: String(workspace.path), displayTitle: String(title || '') } }
+        : undefined
+      const useMenu = typeof useContextMenu === 'function' ? useContextMenu : useNoSharedMenu
+      const useMenuOpener = typeof useContextMenuOpener === 'function' ? useContextMenuOpener : useNoSharedMenu
+      const useMenuTarget = typeof useContextMenuTarget === 'function' ? useContextMenuTarget : useNoSharedMenu
+      const menuHook = useMenu()
+      const openerId = React.useId()
+      const openerOpen = useMenuOpener(value => value === openerId)
+      const targetOpen = useMenuTarget(value => !!(value && value.kind === 'workspace' && value.value && value.value.workspaceId === workspace.workspaceId))
+      const menuOpen = menuOpenProp === true || targetOpen === true || openerOpen === true
+      const rowKeyDown = (event) => {
+        if (event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+        if ((event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') && event.target === event.currentTarget) {
+          event.preventDefault()
+          onToggle()
+        }
+      }
+      const fallbackTrigger = menuTriggerProps(onContextMenu)
+      const trigger = menuHook && typeof menuHook.getTriggerProps === 'function'
+        ? menuHook.getTriggerProps(menuTarget, { tabIndex: 0, onKeyDown: rowKeyDown }, openerId)
+        : { ...(fallbackTrigger || {}), tabIndex: 0, onKeyDown: (event) => { rowKeyDown(event); if (fallbackTrigger && fallbackTrigger.onKeyDown) fallbackTrigger.onKeyDown(event) } }
+      // The shared button factory needs a target; folder rows that carry no
+      // workspaceId keep the right-click path only.
+      const factoryButton = menuTarget && typeof renderFactorySlot === 'function'
+        ? renderFactorySlot('contextMenu.button', {
+          target: menuTarget,
+          label: officialLabel(ot, 'actions.workspace.aria', { name: title }, String(title || '')),
+          size: 'row',
+          opener: openerId,
+        })
+        : null
       const iconEl = iconOf(iconMode, sessionsOpen)
       const iconChild = pulse
         ? E(PulseGlow, { state: pulse }, iconEl || (typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null))
@@ -2602,11 +2696,10 @@ window.__ModuleLoader__.load({
         'data-row-key': dataRowKey,
         style: { '--bw-indent': (depth * 12) + 'px', ...(custStyle || {}), ...(pulse ? { '--bw-pulse-color': PULSE_COLORS[pulse] || PULSE_COLORS.ongoing } : null) },
         onClick: onToggle,
-        onContextMenu: onContextMenu,
         role: 'treeitem',
         'aria-expanded': sessionsOpen,
         ...(dragEvents || {}),
-        ...menuTriggerProps(onContextMenu),
+        ...trigger,
       },
         // Official projectRow duality (Rows.module.css): the chevron hides
         // until hover, swapping in for the folder glyph; the arrow spins
@@ -2616,10 +2709,10 @@ window.__ModuleLoader__.load({
         E('span', { className: cls('bw-row-icon', 'bw-folder-cell', currentInside && !pulse && 'bw-folder-active') }, iconChild),
         E('span', { className: cls('bw-row-label', '_title', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text'), title: workspace.title || workspace.leaf }, workspace.leaf),
         count > 0 ? E('span', { className: 'bw-row-count' }, String(count)) : null,
-        // The in-row ellipsis is retired (mirrors the session-row decision):
-        // the ctx surface is the right-click path; hover keeps only the
-        // new-session affordance.
+        // The shared context-menu factory button is the in-row menu trigger;
+        // the new-session button keeps its hover-only seat beside it.
         E('span', { className: 'bw-row-actions', onClick: (e) => e.stopPropagation() },
+          factoryButton,
           E('button', {
             type: 'button',
             className: 'bw-row-btn',
@@ -2630,24 +2723,58 @@ window.__ModuleLoader__.load({
           }, icon('IconNewChatOutline16')),
         ),
       )
-      // Official workspace hover card (Rows.tsx WorkspaceHoverContent): the
-      // full label plus the abbreviated path. Workspace rows carry no
-      // createdAt here, so the created line is absent.
+      // Official workspace hover card: full label, abbreviated path, created
+      // line, and the path copy affordance.
       if (typeof ui.HoverCard === 'function' && typeof hoverBody === 'function') {
-        row = E(ui.HoverCard, { key: 'hover', anchor: row, content: hoverBody(workspace), openDelayMs: 800, grouped: true })
+        const copyLabel = officialLabel(ot, 'copy', undefined, null)
+        const copiedLabel = officialLabel(ot, 'hover.copied', undefined, null)
+        row = E(ui.HoverCard, {
+          key: 'hover',
+          anchor: row,
+          content: hoverBody(workspace),
+          openDelayMs: 800,
+          grouped: true,
+          disabled: menuOpen,
+          ...(workspace.path && copyLabel && copiedLabel ? { copyText: String(workspace.path), copyLabel, copiedLabel } : {}),
+        })
       }
       return row
     }
 
-    // Official status priority: pending interaction > running > running
-    // subagents > completed reminder; idle rows show no dot at all.
-    const sessionStateOf = (row) => {
-      if (!row) return null
-      if (row.pending === 'approval' || row.pending === 'plan-review' || row.pending === 'question') return 'warning'
-      if (row.running || row.subagents > 0) return 'ongoing'
-      if (row.completed) return 'done'
+    // Official session status model (rows/Rows.tsx sessionStatuses): a
+    // pending interaction, running work, running subagents, and an unread
+    // completion can coexist in that priority order. The first entry is the
+    // row's primary state; each entry carries the compact label that replaces
+    // the time cell while the row is at rest.
+    const sessionStatusLabels = (row, t) => {
+      if (row.pending === 'approval') return { label: shellText(t, 'status.waitingApproval'), trailingLabel: shellText(t, 'status.compact.approval') }
+      if (row.pending === 'plan-review') return { label: shellText(t, 'status.planReview'), trailingLabel: shellText(t, 'status.compact.planReview') }
+      if (row.pending === 'question') return { label: shellText(t, 'status.waitingAnswer'), trailingLabel: shellText(t, 'status.compact.answer') }
       return null
     }
+    const sessionStatusesOf = (row, t) => {
+      if (!row) return []
+      const tr = typeof t === 'function' ? t : (key) => key
+      const statuses = []
+      const pending = sessionStatusLabels(row, tr)
+      if (pending) statuses.push({ state: 'warning', ...pending })
+      // A pending interaction does not hide the work still running behind
+      // it, so its row also carries the subagent and unread entries.
+      if (pending) {
+        if (row.subagents > 0) {
+          statuses.push({ state: 'ongoing', label: shellText(tr, 'status.subagentsRunning.' + (row.subagents === 1 ? 'one' : 'other'), { n: row.subagents }) })
+        }
+        if (row.completed) statuses.push({ state: row.failed ? 'error' : 'done', label: row.failed ? shellText(tr, 'status.failed') : shellText(tr, 'status.unread') })
+        return statuses
+      }
+      if (row.running) return [{ state: 'ongoing', label: shellText(tr, 'status.running') }]
+      if (row.subagents > 0) {
+        return [{ state: 'ongoing', label: shellText(tr, 'status.subagentsRunning.' + (row.subagents === 1 ? 'one' : 'other'), { n: row.subagents }) }]
+      }
+      if (row.completed) return [{ state: row.failed ? 'error' : 'done', label: row.failed ? shellText(tr, 'status.failed') : shellText(tr, 'status.unread') }]
+      return [{ state: 'idle', label: shellText(tr, 'status.idle') }]
+    }
+    const primaryStatusOf = (statuses) => (statuses && statuses[0]) || null
 
     /**
      * Status breathing light (preference-controlled, default ON): status dots
@@ -2658,8 +2785,8 @@ window.__ModuleLoader__.load({
      * Colors mirror the official dots: warning amber > ongoing blue > done
      * green, so the glow always matches the lamp it relays.
      */
-    const PULSE_RANK = { warning: 3, ongoing: 2, done: 1 }
-    const PULSE_COLORS = { warning: '#d29922', ongoing: '#5b8def', done: '#3fb950' }
+    const PULSE_RANK = { warning: 4, error: 3, ongoing: 2, done: 1 }
+    const PULSE_COLORS = { warning: '#d29922', error: '#f85149', ongoing: '#5b8def', done: '#3fb950' }
     const pulseRank = (state) => (state ? (PULSE_RANK[state] || 0) : 0)
 
     function PulseGlow({ state, children }) {
@@ -2673,7 +2800,10 @@ window.__ModuleLoader__.load({
     // breathes blue there) and does NOT bubble outward — the user found the
     // ongoing relay noisy. Only pending-amber and done-green propagate.
     const relayStateOf = (row) => {
-      const s = sessionStateOf(row)
+      // Pulse relay runs outside any renderer seat, so it has no translator:
+      // the label falls back to the official key and only the state matters.
+      const primary = primaryStatusOf(sessionStatusesOf(row))
+      const s = primary && primary.state !== 'idle' ? primary.state : null
       return s === 'ongoing' ? null : s
     }
 
@@ -2693,14 +2823,15 @@ window.__ModuleLoader__.load({
       if (left < range) title.dataset.clipped = ''
       else delete title.dataset.clipped
     }
-    function useTitleMarquee() {
+    function useTitleMarquee(hold) {
       const titleRef = React.useRef(null)
       const frameRef = React.useRef(0)
+      const hoveredRef = React.useRef(false)
       React.useEffect(() => () => {
         if (frameRef.current) cancelAnimationFrame(frameRef.current)
         frameRef.current = 0
       }, [])
-      const onPointerEnter = () => {
+      const travel = () => {
         const title = titleRef.current
         if (!title) return
         const range = title.scrollWidth - title.clientWidth
@@ -2709,17 +2840,18 @@ window.__ModuleLoader__.load({
           marqueePlace(title, range, range)
           return
         }
-        let position = 0
+        if (frameRef.current) return
+        let position = Math.max(0, title.scrollLeft || 0)
         let previous = performance.now()
         const step = (timestamp) => {
           position = Math.min(position + (timestamp - previous) * TITLE_MARQUEE_PX_PER_MS, range)
           previous = timestamp
           marqueePlace(titleRef.current, position, range)
-          if (position < range) frameRef.current = requestAnimationFrame(step)
+          frameRef.current = position < range ? requestAnimationFrame(step) : 0
         }
         frameRef.current = requestAnimationFrame(step)
       }
-      const onPointerLeave = () => {
+      const rest = () => {
         if (frameRef.current) cancelAnimationFrame(frameRef.current)
         frameRef.current = 0
         const title = titleRef.current
@@ -2728,19 +2860,73 @@ window.__ModuleLoader__.load({
         delete title.dataset.scrolled
         delete title.dataset.clipped
       }
+      // Holding travels even without the pointer (an opened row menu);
+      // releasing only returns the text once the pointer has also left.
+      React.useEffect(() => {
+        if (hold) travel()
+        else if (!hoveredRef.current) rest()
+      }, [!!hold])
+      const onPointerEnter = (event) => {
+        if (event && event.pointerType === 'touch') return
+        hoveredRef.current = true
+        travel()
+      }
+      const onPointerLeave = () => {
+        hoveredRef.current = false
+        if (!hold) rest()
+      }
       return { titleRef, onPointerEnter, onPointerLeave }
     }
 
-    function SessionRow({ node, depth, current, onOpen, onContextMenu, now, dropHalf, dragEvents, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t }) {
-      const state = sessionStateOf(node)
-      const status = state === null ? null : {
-        state,
-        title: state === 'warning'
-          ? t('status.' + (node.pending === 'plan-review' ? 'planReview' : node.pending))
-          : state === 'ongoing'
-            ? (node.running ? t('status.running') : t('status.subagents', { n: node.subagents }))
-            : t('status.completed'),
+    // Local title marquee, used when the host does not export its marquee
+    // pair.
+    function useNoHoverMarquee() {
+      return { onPointerEnter: () => {}, onPointerLeave: () => {} }
+    }
+
+    function SessionRow({ node, depth, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+      const title = node.leaf || node.title
+      // Archived rows answer every status entry as unread-free (official
+      // {...node, completed:false}) and drop the idle placeholder.
+      const statuses = sessionStatusesOf(node.archived ? { ...node, completed: false } : node, sessionActions && sessionActions.ot)
+      const visibleStatuses = node.archived ? statuses.filter(entry => entry.state !== 'idle') : statuses
+      const primary = primaryStatusOf(visibleStatuses)
+      const showStatus = !!(primary && primary.state !== 'idle')
+      const state = showStatus ? primary.state : null
+      // Shared-menu wiring: the host may expose an opener id (the row and its
+      // factory button must share ONE open state) or only the active target.
+      // Both hooks are optional host surfaces.
+      const useMenu = typeof useContextMenu === 'function' ? useContextMenu : useNoSharedMenu
+      const useMenuOpener = typeof useContextMenuOpener === 'function' ? useContextMenuOpener : useNoSharedMenu
+      const useMenuTarget = typeof useContextMenuTarget === 'function' ? useContextMenuTarget : useNoSharedMenu
+      const menuHook = useMenu()
+      const openerId = React.useId()
+      const openerOpen = useMenuOpener(value => value === openerId)
+      const targetOpen = useMenuTarget(value => !!(value && value.kind === 'session' && value.value && value.value.sessionId === node.id))
+      const menuOpen = targetOpen === true || openerOpen === true
+      const menuTarget = node.blank ? undefined : { kind: 'session', value: { sessionId: node.id, displayTitle: title } }
+      const rowKeyDown = (event) => {
+        if (event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+        if ((event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') && event.target === event.currentTarget) {
+          event.preventDefault()
+          if (node.archived) {
+            if (sessionActions && typeof sessionActions.explainArchived === 'function') sessionActions.explainArchived()
+            return
+          }
+          onOpen(node.id)
+        }
       }
+      const fallbackTrigger = menuTriggerProps(onContextMenu)
+      const trigger = menuHook && typeof menuHook.getTriggerProps === 'function'
+        ? menuHook.getTriggerProps(menuTarget, { tabIndex: 0, onKeyDown: rowKeyDown }, openerId)
+        : {
+          ...(fallbackTrigger || {}),
+          tabIndex: 0,
+          onKeyDown: (event) => {
+            rowKeyDown(event)
+            if (fallbackTrigger && typeof fallbackTrigger.onKeyDown === 'function') fallbackTrigger.onKeyDown(event)
+          },
+        }
       // The shipped row's leading seat LIST (`sidebar.session.row.leading`, a
       // kind:'list' slot declared by the entry this row shadows — issue #30).
       // The official renderer draws EVERY occupant of that list: the Schedule
@@ -2752,7 +2938,7 @@ window.__ModuleLoader__.load({
       // decorations never share it — and an archived or blank row keeps the
       // cell empty.
       const leading = Array.isArray(leadingSeats) ? leadingSeats : EMPTY_LIST
-      const markNode = !status && !node.archived && !node.blank && leading.length > 0
+      const markNode = !showStatus && !node.archived && !node.blank && leading.length > 0
         ? leading.map((seat, index) => E(QuietBoundary, { key: 'leading-seat-' + index },
           E(ShippedSeatOccupant, {
             seat,
@@ -2778,11 +2964,10 @@ window.__ModuleLoader__.load({
           t: seat.t,
         }))))
         : null
-      // Official mirror surface (dsh 0.1.7 Rows.tsx): pinned rows carry the
-      // pin marker; archived rows render grayed and never open; the hover
-      // strip hosts the "..." trigger and the pin/archive quick buttons.
-      // The strip replaces the time cell on hover exactly like the official
-      // row, and its clicks never reach the row (stopPropagation).
+      // Official row surface: pinned rows carry the pin marker; archived rows
+      // render grayed and never open. The hover strip hosts the shared
+      // context-menu factory button plus the pin/archive quick buttons; it
+      // replaces the time cell on hover and never lets clicks reach the row.
       const ot = sessionActions ? sessionActions.ot : null
       const official = (key, params) => {
         if (typeof ot !== 'function') return null
@@ -2794,15 +2979,31 @@ window.__ModuleLoader__.load({
       // Row-trailing quick actions: the shipped row.action seat renders the
       // OFFICIAL pin/archive buttons; our own fallback buttons render only
       // where the seat has no entries, so the row never shows two sets. The
-      // in-row "..." menu (added v0.34.0) is RETIRED (issue #12): the context
-      // menu already carries every entry, and the menu.item occupants depend
-      // on slot-level inject hooks (useShortcuts on 0.2.1-rc.2) that an
-      // in-row reproduction cannot supply — one missing hook took the whole
-      // sidebar down. Each seat occupant sits in a QuietBoundary so a broken
-      // seat degrades to a missing button, never a blank panel.
+      // shared context menu owns every entry, so the row exposes no private
+      // menu of its own. Each seat occupant sits in a QuietBoundary so a
+      // broken seat degrades to a missing button, never a blank panel.
       const quickSeatUsed = Array.isArray(sessionActions.rowActionSeat) && sessionActions.rowActionSeat.length > 0
-      const strip = !node.blank && sessionActions && sessionActions.quick && (quickSeatUsed || sessionActions.pin || sessionActions.archive)
+      // The shared context-menu button factory: the renderer hands every row
+      // a button whose open state is the row's own opener, so third-party
+      // entries keep their discoverable trigger. No registered kind renders
+      // nothing.
+      const factoryButton = !node.blank && menuTarget && typeof renderFactorySlot === 'function'
+        ? renderFactorySlot('contextMenu.button', {
+          target: menuTarget,
+          label: officialLabel(sessionActions && sessionActions.ot, 'actions.session.aria', { name: title }, String(title || '')),
+          size: 'row',
+          opener: openerId,
+        })
+        : null
+      // Hosts that export the marquee pair own travel and the shared title
+      // element; hosts without it keep the local fallback.
+      const hostTitle = !!ui.MarqueeText && typeof ui.useHoverMarquee === 'function'
+      const useHostMarquee = hostTitle ? ui.useHoverMarquee : useNoHoverMarquee
+      const hostTitleRef = React.useRef(null)
+      const hostMarquee = useHostMarquee(hostTitleRef, { hold: menuOpen })
+      const strip = !node.blank && sessionActions && sessionActions.quick && (factoryButton || quickSeatUsed || sessionActions.pin || sessionActions.archive)
         ? E('span', { className: 'bw-row-actions', onClick: (e) => e.stopPropagation() },
+            factoryButton,
             quickSeatUsed
               ? sessionActions.rowActionSeat.map((seat, index) => E(QuietBoundary, { key: 'row-action-seat-' + index },
                 E(ShippedSeatOccupant, {
@@ -2829,11 +3030,10 @@ window.__ModuleLoader__.load({
             }, icon(node.archived ? 'IconUnarchiveOutlineRegular' : 'IconArchiveOutline20', 14)) : null,
           )
         : null
-      const marquee = useTitleMarquee()
-      const title = node.leaf || node.title
-      // Official HoverCard (Rows.tsx 693-703): the row is its own anchor; the
-      // card yields while the row menu is open. Title copy rides the official
-      // copy/copyLabels; a blank row copies nothing (official rule).
+      const marquee = useTitleMarquee(menuOpen)
+      // Official HoverCard: the row is its own anchor; the card yields while
+      // the row menu is open. Title copy rides the official copy/copyLabels;
+      // a blank row copies nothing.
       const hoverCard = typeof ui.HoverCard === 'function' && sessionActions && typeof sessionActions.hoverBody === 'function'
       let row = E('div', {
         className: cls('bw-row', 'bw-session-row', 'bw-sessionRow', current && 'bw-row-current',
@@ -2862,13 +3062,12 @@ window.__ModuleLoader__.load({
           e.stopPropagation()
           if (sessionActions && typeof sessionActions.rename === 'function') sessionActions.rename(node)
         },
-        onPointerEnter: marquee.onPointerEnter,
-        onPointerLeave: marquee.onPointerLeave,
-        onContextMenu: onContextMenu,
+        onPointerEnter: hostTitle ? hostMarquee.onPointerEnter : marquee.onPointerEnter,
+        onPointerLeave: hostTitle ? hostMarquee.onPointerLeave : marquee.onPointerLeave,
         role: 'treeitem',
         'aria-description': node.archived ? archivedTitle || undefined : undefined,
         ...(dragEvents || {}),
-        ...menuTriggerProps(onContextMenu),
+        ...trigger,
       },
         // Selection slot (v0.44.0, issue #29): a checkmark cell that appears
         // in the leading gap only while a selection is open, so the normal
@@ -2883,21 +3082,27 @@ window.__ModuleLoader__.load({
             onClick: (e) => { e.stopPropagation(); if (typeof onSelectToggle === 'function') onSelectToggle(node.id) },
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
-        E('span', { className: 'bw-row-icon', title: status ? status.title : undefined },
-          status && typeof ui.StateDot === 'function'
+        E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined },
+          showStatus && typeof ui.StateDot === 'function'
             ? (state === 'ongoing' && breathing
               // Running breathes blue ON the session row only (never relays);
               // the settings toggle covers this breathing too. The dot takes
               // its official size (14px spinner / 10px lamp), inside the
               // fixed 16px leading cell.
-              ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: status.state }))
-              : E(ui.StateDot, { state: status.state }))
+              ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
+              : E(ui.StateDot, { state: primary.state }))
             : (markNode || E('span', { className: 'bw-dot' })),
         ),
-        E('span', { className: 'bw-row-label _title bw-title', ref: marquee.titleRef }, title),
+        hostTitle
+          ? E(ui.MarqueeText, { className: 'bw-row-label _title bw-title', ref: hostTitleRef }, title)
+          : E('span', { className: 'bw-row-label _title bw-title', ref: marquee.titleRef }, title),
         // Official blank rows carry no time, no pin, no actions (a standing
-        // "new session" placeholder, not a session).
-        !node.blank ? E('span', { className: 'bw-row-time' }, timeLabel(node.updatedAt, now, t)) : null,
+        // "new session" placeholder, not a session). A compact status label
+        // takes the time cell's place while the row is at rest.
+        !node.blank ? E('span', { className: 'bw-row-time' },
+          primary && primary.trailingLabel
+            ? E('span', { 'aria-hidden': true }, primary.trailingLabel)
+            : timeLabel(node.updatedAt, now, t)) : null,
         trailingNode,
         !node.blank && node.pinned ? E('span', { className: 'bw-pin-indicator', role: 'img', 'aria-label': pinnedTitle || undefined, title: pinnedTitle || undefined }, icon('IconPinFillRegular', 13)) : null,
         strip,
@@ -2909,9 +3114,12 @@ window.__ModuleLoader__.load({
         row = E(ui.HoverCard, Object.assign({
           key: 'hover',
           anchor: row,
-          content: sessionActions.hoverBody(node, status, state),
+          content: sessionActions.hoverBody(node, visibleStatuses, primary),
           openDelayMs: 800,
           grouped: true,
+          // A row that is being dragged must not grow a hover card (official
+          // disabled: menuOpen || drag.active).
+          disabled: menuOpen || dragActive === true,
           // copyText present REQUIRES both labels (primitives HoverCard
           // contract): copy only renders where the official copy survives.
         }, copyText && copyLabel && copiedLabel ? { copyText, copyLabel, copiedLabel } : {}))
@@ -3985,6 +4193,7 @@ window.__ModuleLoader__.load({
      */
     function HeroWorkspacePicker(props) {
       const t = typeof props.t === 'function' ? props.t : (key => key)
+      const ot = typeof props.officialT === 'function' ? props.officialT : null
       const useWorkspaces = props.useWorkspaces
       const useStore = props.useStore
       const useDirectoryFlow = props.useDirectoryFlow
@@ -4028,6 +4237,10 @@ window.__ModuleLoader__.load({
       const [flowOpen, setFlowOpen] = React.useState(false)
       const [picking, setPicking] = React.useState(false)
       const [errorText, setErrorText] = React.useState(null)
+      // The shipped chooser filters by a fuzzy title / substring path query
+      // (WorkspacePicker): a long Workspace inventory is otherwise a manual
+      // scan. Search only exists once there is more than one target.
+      const [query, setQuery] = React.useState('')
       const groups = useGroupState()
 
       // Same resolved first-use name as the sidebar (see withDisplayTitles):
@@ -4047,6 +4260,8 @@ window.__ModuleLoader__.load({
 
       const rows = React.useMemo(() => {
         const out = []
+        const needle = query.trim().toLowerCase()
+        const filtered = needle !== ''
         // ONE view rule for every tree-shaped surface (sidebar memo, new-group
         // chooser, this picker): "workspaces" keeps the name tree whenever a
         // name layer is on — only a purely disk flat view or 'flat' collapses.
@@ -4068,10 +4283,11 @@ window.__ModuleLoader__.load({
         // Tree rows carry the leaf the sidebar shows; flat rows carry the full
         // title (official 'workspace' mode shows whole titles, and a picker
         // must stay unambiguous once the folder context is gone).
-        const labelOf = (workspace) => String((flatMode ? workspace.title : workspace.leaf)
+        const labelOf = (workspace) => String((flatMode || filtered ? workspace.title : workspace.leaf)
           || workspace.title || workspace.leaf || '')
         const workspaceRows = (entry, depth, deep) => {
           const workspace = entry.workspace || entry
+          if (filtered && !pickerMatches(needle, workspace)) return
           out.push(E(PickerRow, {
             key: 'w:' + String(workspace.workspaceId),
             depth,
@@ -4104,7 +4320,7 @@ window.__ModuleLoader__.load({
           for (const node of level.folders) folderRows(node, depth)
           for (const entry of level.workspaces) workspaceRows(entry, depth, true)
         }
-        if (!flatMode) levelRows(tree, 0)
+        if (!flatMode && !filtered) levelRows(tree, 0)
         else {
           // Flat surfaces (official 'workspace' mode, and 'flat' where the
           // sidebar carries no workspace rows at all): one level, full titles —
@@ -4118,7 +4334,7 @@ window.__ModuleLoader__.load({
           for (const entry of all) workspaceRows(entry, 0, false)
         }
         return out
-      }, [tree, groupBy, folded, selectedId, onPick])
+      }, [tree, groupBy, folded, selectedId, onPick, query])
 
       const flowAvailable = flowCount > 0
       const addEntry = flowAvailable
@@ -4151,7 +4367,36 @@ window.__ModuleLoader__.load({
           .then(() => { setPicking(false) })
       }
       const menuReady = typeof ui.Menu === 'function'
-      const menuOpen = props.open === true && (rows.length > 0 || addEntry !== null)
+      const showSearch = menuReady && items.length > 1
+      // When the host Menu owns the search field, pass the query in; hosts
+      // without that slot get the same field above the rows.
+      const nativeSearch = showSearch && hostWalksParentLineage
+      const searchNode = showSearch && !nativeSearch
+        ? E('div', { className: 'bw-picker-search', key: 'bw-picker-search' },
+          E('input', {
+            type: 'search',
+            className: 'bw-picker-search-input',
+            value: query,
+            placeholder: officialLabel(ot, 'picker.search', undefined, t('picker.search')),
+            'aria-label': officialLabel(ot, 'picker.search', undefined, t('picker.search')),
+            autoFocus: true,
+            onChange: (event) => setQuery(event.target.value),
+            onKeyDown: (event) => {
+              // The menu listens on document for arrow keys; typing in the
+              // field must keep its own caret movement.
+              if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Tab') event.stopPropagation()
+            },
+          }))
+        : null
+      // The picker renders its own tree, not a flat item list, so the empty
+      // result notice belongs to the children on both host lines.
+      const searchEmptyNode = showSearch && rows.length === 0
+        ? E('div', { className: 'bw-picker-empty', key: 'bw-picker-empty' }, officialLabel(ot, 'picker.noResults', undefined, t('picker.noResults')))
+        : null
+      const menuChildren = searchNode || searchEmptyNode
+        ? [searchNode, ...rows, searchEmptyNode].filter(Boolean)
+        : rows
+      const menuOpen = props.open === true && (rows.length > 0 || addEntry !== null || showSearch)
       const flowNode = flowRenderable && flowOpen
         ? E(flowComponent, {
           key: 'bw-hero-flow',
@@ -4186,6 +4431,15 @@ window.__ModuleLoader__.load({
           portal: true,
           dense: true,
           side: 'bottom',
+          ...(nativeSearch ? {
+            search: {
+              label: officialLabel(ot, 'picker.search', undefined, t('picker.search')),
+              value: query,
+              onChange: setQuery,
+              skipAutoFocusOnTouch: true,
+            },
+            maxVisibleRows: 6,
+          } : {}),
           // Dual host lines: 0.3.x positions a portal popover from anchorRef;
           // 0.2.2-rc.x still reads the rect predicate. Each host ignores the
           // prop it does not know, so both ride here.
@@ -4193,7 +4447,7 @@ window.__ModuleLoader__.load({
           getAnchorRect: () => (anchorRef && anchorRef.current ? anchorRef.current.getBoundingClientRect() : null),
           onClose: () => { if (typeof onClose === 'function') onClose() },
           onSelect: (id) => { if (id === HERO_ADD_ID) openFlow() },
-        }, rows) : null,
+        }, menuChildren) : null,
         flowNode,
         errorNode,
       )
@@ -4207,8 +4461,9 @@ window.__ModuleLoader__.load({
         useSessions, useSessionStatus, useWorkspaces,
         useSessionAccess, useSessionRetainInfo,
         useTheme, useMediaQuery, useMobile,
-        useContextMenu, useWorkspaceAccess,
+        useContextMenu, useContextMenuOpener, useContextMenuTarget, useWorkspaceAccess,
         useDocumentPortal, useDocumentViewport, useResource,
+        useHostInfo,
         useStore: injectedUseStore, actions: injectedActions,
         localStore: localStoreProp,
         startSession, open, renameSession, forkSession, renameWorkspace, deleteWorkspace,
@@ -4235,6 +4490,10 @@ window.__ModuleLoader__.load({
         ? localStoreFace.useStore
         : injectedUseStore
       const actions = localStoreFace && localStoreFace.actions ? localStoreFace.actions : injectedActions
+      // Official hover cards abbreviate the account home; the hook is a
+      // standard browser prop, and a generation without it keeps full paths.
+      const useHostInfoHook = typeof useHostInfo === 'function' ? useHostInfo : useNoSharedMenu
+      const home = useHostInfoHook(info => (info && info.home) || null)
       // v0.32.2: resolve the stable getter ONCE per render (see
       // browserInjected for why this is a function and not a value prop).
       // Every consumer below keeps reading this local, so a late-arriving
@@ -4878,6 +5137,8 @@ window.__ModuleLoader__.load({
             blank: !!summary.blank,
             running: (st && st.running !== undefined ? st.running : summary.running) === true,
             completed: summary.completed === true || (st && st.completionUnread === true),
+            failed: !!(st && st.completionFailed === true),
+            cwd: sessionDirectoryOf(list, id),
             subagents: subCounts.get(id) || 0,
             updatedAt: summary.updatedAt || 0,
             pending: visiblePendingKind(st && st.pendingInteraction && st.pendingInteraction.kind),
@@ -4941,6 +5202,8 @@ window.__ModuleLoader__.load({
             blank: !!summary.blank,
             running: (st && st.running !== undefined ? st.running : summary.running) === true,
             completed: summary.completed === true || (st && st.completionUnread === true),
+            failed: !!(st && st.completionFailed === true),
+            cwd: sessionDirectoryOf(list, id),
             subagents: subCounts.get(id) || 0,
             updatedAt: summary.updatedAt || 0,
             pending: visiblePendingKind(st && st.pendingInteraction && st.pendingInteraction.kind),
@@ -5251,8 +5514,8 @@ window.__ModuleLoader__.load({
         setCtx({ kind, payload, ...point })
       }
 
-      // Session-action surface (v0.20.0, official mirror): the right-click
-      // menu, the hover "..." trigger, and the pin/archive quick buttons all
+      // Session-action surface: the shared context menu, the row's factory
+      // button, and the pin/archive quick buttons all
       // drive the same calls the official row entries make — pin/unpin and
       // unarchive go straight to the uiWorkspace service; archive raises the
       // stop-and-archive confirmation when the Host refuses a running
@@ -5271,8 +5534,23 @@ window.__ModuleLoader__.load({
       // aligned bw time label.
       const workspaceHoverBody = (workspace) => E('div', { className: 'bw-hover-card' },
         E('div', { className: 'bw-hover-title' }, workspace.title || workspace.leaf),
-        workspace.path ? E('div', { className: 'bw-hover-path' }, workspace.path) : null,
+        workspace.path ? E('div', { className: 'bw-hover-path' }, homePathOf(workspace.path, home)) : null,
+        workspace.createdAt ? E('div', { className: 'bw-hover-time' }, workspaceCreatedLabel(workspace.createdAt)) : null,
       )
+      // Official createdLabel: date.ymd then hover.created around the clock
+      // time. The line only exists when the workspace carries createdAt.
+      const workspaceCreatedLabel = (createdAt) => {
+        const date = new Date(createdAt)
+        if (!(date instanceof Date) || Number.isNaN(date.getTime())) return ''
+        const pad = (value) => String(value).padStart(2, '0')
+        const y = date.getFullYear()
+        const m = pad(date.getMonth() + 1)
+        const d = pad(date.getDate())
+        const hh = pad(date.getHours())
+        const mm = pad(date.getMinutes())
+        const ymd = officialText('date.ymd', { y, m, d }, `${y}-${m}-${d}`)
+        return officialText('hover.created', { time: `${ymd} ${hh}:${mm}` }, `${ymd} ${hh}:${mm}`)
+      }
       const sessionHoverTime = (node) => {
         if (typeof ui.relativeTime !== 'function') return timeLabel(node.updatedAt, now, t)
         const r = ui.relativeTime(node.updatedAt, now)
@@ -5282,8 +5560,9 @@ window.__ModuleLoader__.load({
         const ago = officialText('time.ago', { t: inner }, null)
         return ago || inner
       }
-      const sessionHoverBody = (node, status) => E('div', { className: 'bw-hover-card' },
+      const sessionHoverBody = (node, statuses, primary) => E('div', { className: 'bw-hover-card' },
         E('div', { className: 'bw-hover-title' }, node.leaf || node.title),
+        node.cwd ? E('div', { className: 'bw-hover-path' }, homePathOf(node.cwd, home)) : null,
         !node.blank ? E('div', { className: 'bw-hover-time' }, sessionHoverTime(node)) : null,
         // The shipped session.hover decorations render inside the card,
         // like the official renderSlot('sidebar.session.row.hover').
@@ -5293,8 +5572,12 @@ window.__ModuleLoader__.load({
           standardProps: sessionActions ? sessionActions.standardProps : null,
           t: seat.t,
         }))) : []),
-        status && typeof ui.StateDot === 'function' ? E('div', { className: 'bw-hover-status' },
-          E(ui.StateDot, { state: status.state }), E('span', null, status.title)) : null,
+        // Every reported state gets its own line, including the idle
+        // placeholder — the card is where an idle row explains itself.
+        ...(Array.isArray(statuses) && typeof ui.StateDot === 'function'
+          ? statuses.map((entry, index) => E('div', { className: 'bw-hover-status', key: 'hover-status-' + index },
+            E(ui.StateDot, { state: entry.state }), E('span', null, entry.label)))
+          : []),
         node.archived && officialText('row.archived', undefined, '')
           ? E('div', { className: 'bw-hover-status' }, icon('IconArchiveOutline20', 14), E('span', null, officialText('row.archived', undefined, '')))
           : null,
@@ -5344,7 +5627,7 @@ window.__ModuleLoader__.load({
         rowActionSeat,
         trailingSeat,
         rename: (node) => setDialog({ kind: 'sess-rename', session: node }),
-        hoverBody: (node, status) => sessionHoverBody(node, status),
+        hoverBody: (node, statuses, primary) => sessionHoverBody(node, statuses, primary),
         explainArchived: () => {
           const text = officialText('toast.archivedNotOpenable', undefined, '') || officialText('row.archived', undefined, '')
           if (text) setErrorText(text)
@@ -6232,8 +6515,12 @@ window.__ModuleLoader__.load({
           if (searching) return
           event.stopPropagation()
           try {
-            event.dataTransfer.effectAllowed = 'move'
-            event.dataTransfer.setData('text/plain', session.id)
+            // The shipped shell accepts this MIME for cross-panel session
+            // drops; text/plain is only the internal reorder payload, so a
+            // non-reorderable view offers copy alone.
+            event.dataTransfer.effectAllowed = canReorderSessions ? 'copyMove' : 'copy'
+            event.dataTransfer.setData('application/x-dsh-session', session.id)
+            if (canReorderSessions) event.dataTransfer.setData('text/plain', session.id)
           } catch { }
           const batchIds = isSelected(workspaceId, session.id) ? liveSelectionIdsOf() : []
           setDrag({
@@ -6566,9 +6853,14 @@ window.__ModuleLoader__.load({
           onContextMenu: (e) => openCtx('session', session, e),
           dropHalf: workspaceId && !session.archived ? sessDropHalf(session.id) : null,
           dragEvents: workspaceId && !session.archived ? sessionDragEvents(session, workspaceId) : undefined,
+          dragActive: drag !== null,
           custStyle: rowStyleOf('session:' + session.id),
           sessionActions,
           leadingSeats,
+          useContextMenu,
+          useContextMenuOpener,
+          useContextMenuTarget,
+          renderFactorySlot,
           breathing: statusPulse,
           // Batch selection wiring (v0.44.0, issue #29): a selection is scoped
           // to ONE workspace, so only rows of that workspace answer to it.
@@ -6676,6 +6968,10 @@ window.__ModuleLoader__.load({
               && activeContextMenu.value && activeContextMenu.value.workspaceId === workspace.workspaceId)
           ),
           hoverBody: workspaceHoverBody,
+          useContextMenu,
+          useContextMenuOpener,
+          useContextMenuTarget,
+          renderFactorySlot,
           dropHalf: wsDropHalf(workspace.workspaceId),
           dropInto: wsRootDropActive(workspace.workspaceId) || wsGroupIntoActive(workspace.workspaceId),
           dragEvents: workspaceDragEvents(workspace),
@@ -6687,6 +6983,7 @@ window.__ModuleLoader__.load({
           newSessionAria: shortcutAria('session.new'),
           pulse,
           t,
+          ot: officialT,
         })]
         // Disk-nested child workspaces render under the SAME expansion
         // toggle as this row — the nesting is a filesystem fact; the sessions
@@ -8278,6 +8575,28 @@ window.__ModuleLoader__.load({
           .catch(() => { /* keep current selection */ })
       }
 
+      // Host facts for the hover cards (home abbreviation). Same shape the
+      // shipped browser injects: the connection's $host snapshot plus a reset
+      // listener; absent remote keeps a stable empty snapshot.
+      const remote = ctx.get('remote')
+      // The host may publish the open-menu state as either the active target
+      // or the opener token; wrap whichever exists lazily.
+      const contextMenuStoreSource = (field) => ({
+        getSnapshot: () => {
+          const store = contextMenus && contextMenus[field]
+          return store && typeof store.getSnapshot === 'function' ? store.getSnapshot() : null
+        },
+        subscribe: (listener) => {
+          const store = contextMenus && contextMenus[field]
+          return store && typeof store.subscribe === 'function' ? store.subscribe(listener) : () => {}
+        },
+      })
+      const contextMenuOpenerSource = contextMenuStoreSource('opener')
+      const contextMenuTargetSource = contextMenuStoreSource('active')
+      const hostInfoSource = {
+        getSnapshot: () => (remote && remote.$host) || {},
+        subscribe: (listener) => (typeof ctx.on === 'function' ? ctx.on('connection/reset', listener) : () => {}),
+      }
       const browserInjected = () => ({
         // Official 'workspace' dictionary translate (menu copy follows upstream);
         // null when the bind failed — the menu then uses the aligned bw copy.
@@ -8390,6 +8709,9 @@ window.__ModuleLoader__.load({
         },
         hooks: {
           directoryFlow: flowSource(slots, 'sidebar.workspaces.directoryFlow'),
+          hostInfo: hostInfoSource,
+          contextMenuOpener: contextMenuOpenerSource,
+          contextMenuTarget: contextMenuTargetSource,
         },
       })
 
@@ -8532,6 +8854,7 @@ window.__ModuleLoader__.load({
       if (typeof ui.Menu === 'function') {
         const heroInjected = () => ({
           createWorkspace: (input) => workspaces.create(input),
+          officialT,
           /**
            * The shipped occupant's ledger entry for the hero flow hole: the
            * renderer picks the lowest-priority live entry, and so does this

@@ -16,6 +16,8 @@ window.__ModuleLoader__.load({
     const zh = {
       'title': '工作区',
       'search.placeholder': '搜索工作区或会话',
+      'picker.search': '搜索工作区',
+      'picker.noResults': '没有匹配的工作区',
       'add': '添加工作区',
       'rail.search': '搜索',
       'rail.add': '添加工作区',
@@ -210,6 +212,8 @@ window.__ModuleLoader__.load({
     const en = {
       'title': 'Workspaces',
       'search.placeholder': 'Search workspaces or sessions',
+      'picker.search': 'Search workspaces',
+      'picker.noResults': 'No matching workspaces',
       'add': 'Add workspace',
       'rail.search': 'Search',
       'rail.add': 'Add workspace',
@@ -412,6 +416,8 @@ window.__ModuleLoader__.load({
       'ar': {
         'title': 'مساحات العمل',
         'search.placeholder': 'ابحث في مساحات العمل أو الجلسات',
+      'picker.search': 'ابحث في مساحات العمل',
+      'picker.noResults': 'لا توجد مساحات عمل مطابقة',
         'add': 'إضافة مساحة عمل',
         'rail.search': 'بحث',
         'rail.add': 'إضافة مساحة عمل',
@@ -606,6 +612,8 @@ window.__ModuleLoader__.load({
       'de': {
         'title': 'Arbeitsbereiche',
         'search.placeholder': 'Arbeitsbereiche oder Sitzungen suchen',
+      'picker.search': 'Arbeitsbereiche durchsuchen',
+      'picker.noResults': 'Keine passenden Arbeitsbereiche',
         'add': 'Arbeitsbereich hinzufügen',
         'rail.search': 'Suchen',
         'rail.add': 'Arbeitsbereich hinzufügen',
@@ -800,6 +808,8 @@ window.__ModuleLoader__.load({
       'fr': {
         'title': 'Espaces de travail',
         'search.placeholder': 'Rechercher un espace de travail ou une session',
+      'picker.search': 'Rechercher des espaces de travail',
+      'picker.noResults': 'Aucun espace de travail correspondant',
         'add': 'Ajouter un espace de travail',
         'rail.search': 'Rechercher',
         'rail.add': 'Ajouter un espace de travail',
@@ -994,6 +1004,8 @@ window.__ModuleLoader__.load({
       'hi': {
         'title': 'कार्यस्थान',
         'search.placeholder': 'कार्यस्थान या सत्र खोजें',
+      'picker.search': 'कार्यस्थान खोजें',
+      'picker.noResults': 'कोई मेल खाता कार्यस्थान नहीं',
         'add': 'कार्यस्थान जोड़ें',
         'rail.search': 'खोजें',
         'rail.add': 'कार्यस्थान जोड़ें',
@@ -1188,6 +1200,8 @@ window.__ModuleLoader__.load({
       'id': {
         'title': 'Ruang kerja',
         'search.placeholder': 'Cari ruang kerja atau sesi',
+      'picker.search': 'Cari ruang kerja',
+      'picker.noResults': 'Tidak ada ruang kerja yang cocok',
         'add': 'Tambah ruang kerja',
         'rail.search': 'Cari',
         'rail.add': 'Tambah ruang kerja',
@@ -1382,6 +1396,8 @@ window.__ModuleLoader__.load({
       'it': {
         'title': 'Aree di lavoro',
         'search.placeholder': 'Cerca aree di lavoro o sessioni',
+      'picker.search': 'Cerca spazi di lavoro',
+      'picker.noResults': 'Nessuno spazio di lavoro corrispondente',
         'add': 'Aggiungi area di lavoro',
         'rail.search': 'Cerca',
         'rail.add': 'Aggiungi area di lavoro',
@@ -1576,6 +1592,8 @@ window.__ModuleLoader__.load({
       'ja': {
         'title': 'ワークスペース',
         'search.placeholder': 'ワークスペースまたはセッションを検索',
+      'picker.search': 'ワークスペースを検索',
+      'picker.noResults': '一致するワークスペースがありません',
         'add': 'ワークスペースを追加',
         'rail.search': '検索',
         'rail.add': 'ワークスペースを追加',
@@ -1770,6 +1788,8 @@ window.__ModuleLoader__.load({
       'ko': {
         'title': '워크스페이스',
         'search.placeholder': '워크스페이스 또는 세션 검색',
+      'picker.search': '작업 공간 검색',
+      'picker.noResults': '일치하는 작업 공간이 없습니다',
         'add': '워크스페이스 추가',
         'rail.search': '검색',
         'rail.add': '워크스페이스 추가',
@@ -1964,6 +1984,8 @@ window.__ModuleLoader__.load({
       'nl': {
         'title': 'Werkruimten',
         'search.placeholder': 'Werkruimten of sessies zoeken',
+      'picker.search': 'Werkruimten zoeken',
+      'picker.noResults': 'Geen overeenkomende werkruimten',
         'add': 'Werkruimte toevoegen',
         'rail.search': 'Zoeken',
         'rail.add': 'Werkruimte toevoegen',
@@ -2158,6 +2180,8 @@ window.__ModuleLoader__.load({
       'pl': {
         'title': 'Obszary robocze',
         'search.placeholder': 'Szukaj obszarów roboczych lub sesji',
+      'picker.search': 'Szukaj obszarów roboczych',
+      'picker.noResults': 'Brak pasujących obszarów roboczych',
         'add': 'Dodaj obszar roboczy',
         'rail.search': 'Szukaj',
         'rail.add': 'Dodaj obszar roboczy',
@@ -2352,6 +2376,8 @@ window.__ModuleLoader__.load({
       'pt': {
         'title': 'Espaços de trabalho',
         'search.placeholder': 'Pesquisar espaços de trabalho ou sessões',
+      'picker.search': 'Pesquisar espaços de trabalho',
+      'picker.noResults': 'Nenhum espaço de trabalho correspondente',
         'add': 'Adicionar espaço de trabalho',
         'rail.search': 'Pesquisar',
         'rail.add': 'Adicionar espaço de trabalho',
@@ -2546,6 +2572,8 @@ window.__ModuleLoader__.load({
       'ru': {
         'title': 'Рабочие области',
         'search.placeholder': 'Поиск рабочих областей и сессий',
+      'picker.search': 'Поиск рабочих пространств',
+      'picker.noResults': 'Нет подходящих рабочих пространств',
         'add': 'Добавить рабочую область',
         'rail.search': 'Поиск',
         'rail.add': 'Добавить рабочую область',
@@ -2740,6 +2768,8 @@ window.__ModuleLoader__.load({
       'sv': {
         'title': 'Arbetsytor',
         'search.placeholder': 'Sök arbetsytor eller sessioner',
+      'picker.search': 'Sök arbetsytor',
+      'picker.noResults': 'Inga matchande arbetsytor',
         'add': 'Lägg till arbetsyta',
         'rail.search': 'Sök',
         'rail.add': 'Lägg till arbetsyta',
@@ -2934,6 +2964,8 @@ window.__ModuleLoader__.load({
       'th': {
         'title': 'พื้นที่ทำงาน',
         'search.placeholder': 'ค้นหาพื้นที่ทำงานหรือเซสชัน',
+      'picker.search': 'ค้นหาพื้นที่ทำงาน',
+      'picker.noResults': 'ไม่มีพื้นที่ทำงานที่ตรงกัน',
         'add': 'เพิ่มพื้นที่ทำงาน',
         'rail.search': 'ค้นหา',
         'rail.add': 'เพิ่มพื้นที่ทำงาน',
@@ -3128,6 +3160,8 @@ window.__ModuleLoader__.load({
       'tr': {
         'title': 'Çalışma alanları',
         'search.placeholder': 'Çalışma alanı veya oturum ara',
+      'picker.search': 'Çalışma alanlarını ara',
+      'picker.noResults': 'Eşleşen çalışma alanı yok',
         'add': 'Çalışma alanı ekle',
         'rail.search': 'Ara',
         'rail.add': 'Çalışma alanı ekle',
@@ -3322,6 +3356,8 @@ window.__ModuleLoader__.load({
       'vi': {
         'title': 'Không gian làm việc',
         'search.placeholder': 'Tìm không gian làm việc hoặc phiên',
+      'picker.search': 'Tìm không gian làm việc',
+      'picker.noResults': 'Không có không gian làm việc phù hợp',
         'add': 'Thêm không gian làm việc',
         'rail.search': 'Tìm kiếm',
         'rail.add': 'Thêm không gian làm việc',
@@ -3516,6 +3552,8 @@ window.__ModuleLoader__.load({
       'zh-HK': {
         'title': '工作區',
         'search.placeholder': '搵工作區或者對話',
+      'picker.search': '搵工作區',
+      'picker.noResults': '搵唔到符合嘅工作區',
         'add': '新增工作區',
         'rail.search': '搵',
         'rail.add': '新增工作區',
@@ -3710,6 +3748,8 @@ window.__ModuleLoader__.load({
       'zh-MO': {
         'title': '工作區',
         'search.placeholder': '搵工作區或者對話',
+      'picker.search': '搵工作區',
+      'picker.noResults': '搵唔到符合嘅工作區',
         'add': '新增工作區',
         'rail.search': '搵',
         'rail.add': '新增工作區',
@@ -3904,6 +3944,8 @@ window.__ModuleLoader__.load({
       'zh-TW': {
         'title': '工作區',
         'search.placeholder': '搜尋工作區或工作階段',
+      'picker.search': '搜尋工作區',
+      'picker.noResults': '沒有符合的工作區',
         'add': '新增工作區',
         'rail.search': '搜尋',
         'rail.add': '新增工作區',

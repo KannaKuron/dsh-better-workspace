@@ -35,11 +35,33 @@ const loadHelpers = () => {
     + cut('const folderLabelOf =', 'function buildTree')
     + cut('function buildSessionTree', 'const DISK_SEP =')
     + cut('const groupOrderCompare =', '// rc.1: the shared context menu')
-    + '\nreturn { buildSessionTree, reorderIds, sessionGroupsOf, sessionGroupIdOf, groupRecordOf, groupKindOf, groupScopeOf, groupParentOf, groupIsDescendantOf, siblingGroupIdsOf }'
+    + '\nreturn { buildSessionTree, reorderIds, sessionGroupsOf, sessionGroupIdOf, sessionDragGroupIdOf, groupRecordOf, groupKindOf, groupScopeOf, groupParentOf, groupIsDescendantOf, siblingGroupIdsOf }'
   return new Function(src)()
 }
 
 const groupNames = (node) => node.groups.map((g) => g.name)
+
+test('v0.50.1: a drop target reads its group from the group document, not the flat row (issue #46)', () => {
+  const h = loadHelpers()
+  const state = {
+    sessionGroups: {
+      outer: { workspaceId: 'w1', parentId: null, name: 'outer', order: 0 },
+      inner: { workspaceId: 'w1', parentId: 'outer', name: 'inner', order: 0 },
+    },
+    sessionMembers: {
+      inside: { workspaceId: 'w1', groupId: 'inner' },
+      loose: { workspaceId: 'w1', groupId: 'outer' },
+    },
+  }
+  // A nested member keeps its OWN group when it is the drop target; reading
+  // target.groupId (undefined on the flat host row) moved it to the root.
+  assert.equal(h.sessionDragGroupIdOf(state, true, 'inside'), 'inner')
+  assert.equal(h.sessionDragGroupIdOf(state, true, 'loose'), 'outer')
+  assert.equal(h.sessionDragGroupIdOf(state, true, 'ungrouped'), undefined)
+  // With the group layer off every rendered row is flat: a drop is a pure
+  // reorder and must not assign membership.
+  assert.equal(h.sessionDragGroupIdOf(state, false, 'inside'), undefined)
+})
 
 test('v0.47.0: buildSessionTree renders explicit groups in persisted order', () => {
   const h = loadHelpers()

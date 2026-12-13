@@ -3,6 +3,17 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.50.1 — 2026-12-13
+
+**类型**:fix([issue #46](https://github.com/KannaKuron/dsh-better-workspace/issues/46):嵌套分组内拖动对话被误移到上一级)
+
+- **根因**:拖放目标行来自平铺的宿主会话顺序(`sessionsOf`),这一行**不带 `groupId`**;而 `commitSessionDrop` 用 `const targetGroup = target.groupId || null` 取目标分组,值恒为 `null`。拖动源的 `groupId` 来自渲染树(有值),于是同组拖动被误判成跨组,先执行 `assignSession groupId: null` 把会话提到根,再按插入线排序——这正是 issue 里「蓝色插入线位置不被遵守、对话被移到上一级」的原因。
+- **修复**:新增 `sessionDragGroupIdOf(state, sessionSlash, sessionId)`——分组层开启时从分组文档(`sessionMembers`)读成员关系,分组层关闭时返回 `undefined`。`commitSessionDrop` 的 `targetGroup` 与 `sourceGroup` 都改走它:两者相等是纯重排(保留嵌套层级与插入线),不等才写 `assignSession`;分组层关闭时仍然只重排、不写成员关系。
+- **测试**:新增 v0.50.1 回归用例「a drop target reads its group from the group document, not the flat row」,覆盖嵌套组、外层组、未分组与分组层关闭四种输入;smoke 断言 target / source 都走分组文档,并禁止 `const targetGroup = target.groupId` 回流。`npm test` **134/134**。
+- **真机验证**:dsh 0.2.2-rc.5 与 0.3.0-rc.1 两套隔离 profile(发布版 CLI + 独立 `DSH_HOME`)加载同一份 tarball:侧栏均渲染 1 个工作区容器行 + 1 个会话行,插件详情页显示 v0.50.1,设置卡「树与列表 / 会话交互 / 外观」三个 tab 正常;`POST /api/better-workspace/groups/snapshot` 两代均 200(revision 2),全程 0 pageerror。
+- **限制**:本机 macOS 无法验证桌面 Electron 0.3.0-rc.1;本轮真机为 Web CLI 隔离实例。
+- **链接**:[issue #46](https://github.com/KannaKuron/dsh-better-workspace/issues/46)
+
 ## v0.50.0 — 2026-12-13
 
 **类型**:feat / fix(适配 dsh 0.3.0-rc.1,同时保留 dsh 0.2.2-rc.5 兼容;两代宿主运行时探测,一套代码路径)

@@ -1609,6 +1609,15 @@ window.__ModuleLoader__.load({
       const member = state && state.sessionMembers ? state.sessionMembers[sessionId] : undefined
       return member && state.sessionGroups && state.sessionGroups[member.groupId] ? member.groupId : undefined
     }
+    // The drag source carries its group from the rendered row, but a drop
+    // target is looked up in the FLAT host order — that row has no groupId.
+    // Reading membership here (rather than target.groupId) is what keeps a
+    // drop inside a nested group from being mistaken for a cross-group move
+    // into the root (issue #46). With the group layer off the rendered rows
+    // are flat, so the drop is a pure reorder and must not assign membership.
+    const sessionDragGroupIdOf = (state, sessionSlash, sessionId) => (
+      sessionSlash === false ? undefined : sessionGroupIdOf(state, sessionId)
+    )
     const workspaceGroupIdOf = (state, workspaceId, scopeKey) => {
       const member = state && state.workspaceMembers ? state.workspaceMembers[workspaceId] : undefined
       if (!member) return undefined
@@ -6164,15 +6173,21 @@ window.__ModuleLoader__.load({
         if (!canReorderSessions || !source || source.sessionId === targetSessionId) return
         const target = sessionRowOf(workspaceId, targetSessionId)
         if (!target) return
-        const targetGroup = target.groupId || null
+        // Membership comes from the group document, not from the flat row:
+        // sessionsOf() is host order and deliberately carries no groupId, so
+        // reading target.groupId here sent every nested-group drop to the
+        // root (issue #46: the blue insertion line was ignored and the row
+        // jumped one level up).
+        const targetGroup = sessionDragGroupIdOf(groups, sessionSlash, targetSessionId) || null
+        const sourceGroup = sessionDragGroupIdOf(groups, sessionSlash, source.sessionId) || null
         // Pure reorder inside a group stays a reorder; a cross-group drop is
         // a membership change. Pinned rows only reorder among pinned rows.
-        if (source.groupId === targetGroup) {
+        if (sourceGroup === targetGroup) {
           const sourceRow = sessionRowOf(workspaceId, source.sessionId)
           if (sourceRow && !!sourceRow.pinned !== !!target.pinned) return
         }
         const anchor = half === 'after' ? nextSessionIdAfter(workspaceId, targetSessionId) : targetSessionId
-        const ops = source.groupId !== targetGroup
+        const ops = sourceGroup !== targetGroup
           ? [{ type: 'assignSession', sessionId: source.sessionId, workspaceId, groupId: targetGroup }]
           : []
         commitGroupOps(ops)

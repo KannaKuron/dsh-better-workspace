@@ -898,6 +898,15 @@ test('session reorder: host action preferred, browser-local order as the fallbac
     dropBody.indexOf("typeof insertSessionBefore === 'function'") < dropBody.indexOf('actions.setSessionOrder'),
     'the host channel is tried first in the drop commit',
   )
+  // issue #46: the target row comes from the flat host order and has no
+  // groupId; membership must be read from the group document (and only while
+  // the group layer is on). Reading target.groupId moved nested drops to root.
+  assert.match(dropBody, /sessionDragGroupIdOf\(groups, sessionSlash, targetSessionId\)/,
+    'the drop target group comes from the group document')
+  assert.match(dropBody, /sessionDragGroupIdOf\(groups, sessionSlash, source\.sessionId\)/,
+    'the drop source group uses the same authority')
+  assert.ok(!/const targetGroup\s*=\s*target\.groupId/.test(dropBody),
+    'the flat target row is not treated as group membership')
 })
 
 /**
@@ -1928,9 +1937,10 @@ test('v0.47.0: leaving a group writes membership, never titles (issue #33)', () 
   // The drag source remembers which group the row lives in.
   assert.match(text, /groupId: session\.groupId \|\| null/)
   // A cross-group drop is a membership write; a same-group drop is a reorder.
-  assert.match(text, /const targetGroup = target\.groupId \|\| null/)
-  assert.match(text, /if \(source\.groupId === targetGroup\) \{/)
-  assert.match(text, /const ops = source\.groupId !== targetGroup\n          \? \[\{ type: 'assignSession', sessionId: source\.sessionId, workspaceId, groupId: targetGroup \}\]\n          : \[\]/,
+  assert.match(text, /const targetGroup = sessionDragGroupIdOf\(groups, sessionSlash, targetSessionId\) \|\| null/)
+  assert.match(text, /const sourceGroup = sessionDragGroupIdOf\(groups, sessionSlash, source\.sessionId\) \|\| null/)
+  assert.match(text, /if \(sourceGroup === targetGroup\) \{/)
+  assert.match(text, /const ops = sourceGroup !== targetGroup\n          \? \[\{ type: 'assignSession', sessionId: source\.sessionId, workspaceId, groupId: targetGroup \}\]\n          : \[\]/,
     'cross-group drops assign a group id')
   assert.match(text, /insertSessionBefore\(workspaceId, source\.sessionId, anchor\)/, 'the row still lands at the drop anchor')
   // The workspace row is the root of the session tree: the drop that always

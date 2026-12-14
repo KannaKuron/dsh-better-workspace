@@ -3,6 +3,15 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.51.2 — 2026-12-14
+
+**类型**:fix([issue #47](https://github.com/KannaKuron/dsh-better-workspace/issues/47):会话标题左侧空状态格与缩进错位)
+
+- 顶层空闲会话不再预留 16px 状态格,标题直接落在工作区文件夹列;只有状态灯或 sidebar.session.row.leading 装饰出现时才占格。
+- 会话分组行与组内会话统一按 12px 一级缩进:组标题下移一级,组内会话保留标题格,和组标题对齐,不再比组标题更靠左。
+- 会话树由 renderSessionTree(workspace, depth) 与分组递归的 groupDepth = depth + 1 共用同一缩进基准;nested 行只在组内补标题格。
+- **测试**:npm test **140/140**;issue #47 截图场景补静态布局对照。
+
 ## v0.51.1 — 2026-12-14
 
 **类型**:fix(设置页分组选项文案)

@@ -491,6 +491,18 @@ test('locale dictionaries cover every static t() key in both languages', () => {
   }
 })
 
+test('workspace group options name explicit groups, not titles', () => {
+  const text = read('src/client.locales.js')
+  const zhBlock = text.slice(text.indexOf('const zh = {'), text.indexOf('const en = {'))
+  const enBlock = text.slice(text.indexOf('const en = {'), text.indexOf('const LOCALES = {'))
+  assert.match(zhBlock, /'viewOptions\.wsByDiskSlash': "磁盘 \+ 分组"/)
+  assert.match(zhBlock, /'viewOptions\.wsBySlash': "仅分组"/)
+  assert.match(enBlock, /'viewOptions\.wsByDiskSlash': "Disk \+ groups"/)
+  assert.match(enBlock, /'viewOptions\.wsBySlash': "Groups only"/)
+  assert.doesNotMatch(zhBlock, /磁盘 \+ 名称|仅名称/)
+  assert.doesNotMatch(enBlock, /Disk \+ names|Names only/)
+})
+
 // Same guard as dsh-ide-git's smoke suite. Every third-language block is
 // preceded by a /* locale: <tag> */ marker, so the blocks can be sliced out of
 // the file without parsing it. Equality matters because a key missing from a

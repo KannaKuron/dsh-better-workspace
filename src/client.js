@@ -157,15 +157,15 @@ window.__ModuleLoader__.load({
       return out
     }
     /**
-     * v0.47.1: label compatibility for titles migrated from the old "/" tree.
+     * Label compatibility for titles migrated from the old "/" tree.
      * The migration turns a title prefix into explicit groups but deliberately
-     * leaves `workspace.title` untouched, so a member used to show the whole
-     * legacy path ("工作/平行帮/Web") inside its own group path
+     * leaves the stored title untouched, so a workspace or session member can
+     * show the whole legacy path ("工作/平行帮/Web") inside its own group path
      * (工作 > 平行帮). Display the LAST segment ONLY when the live group path
-     * still equals that title prefix; the title itself, the row's placement
+     * still equals that title prefix; the stored title, the row's placement
      * and every group record stay unchanged. A title that no longer matches
-     * (renamed group, moved row, or a "/" the user typed after v0.47.0)
-     * renders whole, exactly as v0.47.0 does.
+     * (renamed group, moved row, or a "/" the user typed after the migration)
+     * renders whole.
      */
     const legacyGroupLeafOf = (title, groupNames) => {
       const raw = String(title || '')
@@ -862,7 +862,14 @@ window.__ModuleLoader__.load({
       const records = sessionGroupsOf(groups, workspaceId)
       const nodes = new Map()
       for (const group of records) {
-        nodes.set(group.id, { path: group.id, id: group.id, name: group.name, groups: [], sessions: [] })
+        nodes.set(group.id, {
+          path: group.id,
+          id: group.id,
+          name: group.name,
+          parentId: group.parentId || null,
+          groups: [],
+          sessions: [],
+        })
       }
       // sessionGroupsOf() is already sorted by (order, name); appending in that
       // sequence keeps every sibling level ordered without a second sort.
@@ -876,7 +883,19 @@ window.__ModuleLoader__.load({
         const groupId = sessionGroupIdOf(groups, row.id)
         const node = groupId ? nodes.get(groupId) : null
         const target = node || root
-        target.sessions.push({ ...row, leaf: row.title, groupId: groupId || undefined })
+        // A title migrated from the old "/" tree keeps its prefix in the
+        // record; the row shows only the segment below its live group path
+        // while that path still matches the prefix. Renaming or moving the
+        // group makes legacyGroupLeafOf fall back to the whole title.
+        const groupNames = []
+        let cursor = node
+        let guard = 0
+        while (cursor && guard < 64) {
+          groupNames.unshift(String(cursor.name || ''))
+          cursor = cursor.parentId ? nodes.get(cursor.parentId) : null
+          guard += 1
+        }
+        target.sessions.push({ ...row, leaf: legacyGroupLeafOf(row.title, groupNames), groupId: groupId || undefined })
       }
       return root
     }
@@ -5567,7 +5586,9 @@ window.__ModuleLoader__.load({
         return ago || inner
       }
       const sessionHoverBody = (node, statuses, primary) => E('div', { className: 'bw-hover-card' },
-        E('div', { className: 'bw-hover-title' }, node.leaf || node.title),
+        // The row shows the legacy leaf; the card keeps the full stored
+        // title so the hidden prefix stays discoverable.
+        E('div', { className: 'bw-hover-title' }, node.title || node.leaf),
         node.cwd ? E('div', { className: 'bw-hover-path' }, homePathOf(node.cwd, home)) : null,
         !node.blank ? E('div', { className: 'bw-hover-time' }, sessionHoverTime(node)) : null,
         // The shipped session.hover decorations render inside the card,

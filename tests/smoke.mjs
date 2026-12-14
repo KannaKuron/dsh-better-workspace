@@ -401,6 +401,7 @@ test('official row parity: status lines, hover path, factory button, marquee hol
   // status line; the workspace card also shows createdAt.
   assert.match(text, /workspace\.path \? E\('div', \{ className: 'bw-hover-path' \}, homePathOf\(workspace\.path, home\)\) : null/)
   assert.match(text, /node\.cwd \? E\('div', \{ className: 'bw-hover-path' \}, homePathOf\(node\.cwd, home\)\) : null/)
+  assert.match(text, /E\('div', \{ className: 'bw-hover-title' \}, node\.title \|\| node\.leaf\)/)
   // The workspace card copies the full path with the host's own labels.
   assert.match(text, /copyText: String\(workspace\.path\), copyLabel, copiedLabel/)
   // The official ellipsis factory button is the host's contribution; it

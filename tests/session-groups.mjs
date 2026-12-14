@@ -127,6 +127,46 @@ test('v0.47.0: group nesting is parentId-based and ordered per level', () => {
   assert.deepEqual(groupNames(again.groups.find((g) => g.id === 'outer')), ['inner-b', 'inner-a'])
 })
 
+test('v0.51.3: a migrated legacy prefix is stripped from the grouped session leaf', () => {
+  const h = loadHelpers()
+  const state = {
+    sessionGroups: {
+      sg_work: { workspaceId: 'w1', parentId: null, name: '工作', order: 0 },
+      sg_plugins: { workspaceId: 'w1', parentId: 'sg_work', name: '插件', order: 0 },
+    },
+    sessionMembers: {
+      deep: { workspaceId: 'w1', groupId: 'sg_plugins' },
+      shallow: { workspaceId: 'w1', groupId: 'sg_work' },
+    },
+  }
+  const rows = [
+    { id: 'deep', title: '工作/插件/看视频插件' },
+    { id: 'shallow', title: '工作/写脚本' },
+    { id: 'root', title: '普通/标题' },
+  ]
+  const tree = h.buildSessionTree(rows, true, {}, 'w1', {}, state)
+  const work = tree.groups[0]
+  const plugins = work.groups[0]
+  assert.equal(plugins.sessions[0].leaf, '看视频插件', 'nested group path leaves only the last segment')
+  assert.equal(plugins.sessions[0].title, '工作/插件/看视频插件', 'the stored title stays intact')
+  assert.equal(work.sessions[0].leaf, '写脚本')
+  assert.equal(tree.sessions[0].leaf, '普通/标题', 'an ungrouped title is never shortened')
+  // A renamed group no longer describes the prefix, so the whole title
+  // returns — matching the README migration contract.
+  const renamed = {
+    ...state,
+    sessionGroups: {
+      ...state.sessionGroups,
+      sg_plugins: { ...state.sessionGroups.sg_plugins, name: '插件改' },
+    },
+  }
+  const after = h.buildSessionTree(rows, true, {}, 'w1', {}, renamed)
+  assert.equal(after.groups[0].groups[0].sessions[0].leaf, '工作/插件/看视频插件')
+  // The explicit no-group view is flat and keeps whole titles by design.
+  const flat = h.buildSessionTree(rows, false, {}, 'w1', {}, state)
+  assert.equal(flat.sessions[0].leaf, '工作/插件/看视频插件')
+})
+
 test('v0.47.0: an explicitly declared empty group renders with no members', () => {
   const h = loadHelpers()
   const state = {

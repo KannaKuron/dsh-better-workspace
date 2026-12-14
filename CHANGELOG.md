@@ -3,6 +3,14 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.51.3 — 2026-12-14
+
+**类型**:fix([issue #48](https://github.com/KannaKuron/dsh-better-workspace/issues/48):迁移后的旧标题前缀在组内会话行重复)
+
+- **根因**:旧标题迁移只把 `legacyGroupLeafOf` 接到工作区分支;`buildSessionTree` 仍直接写 `leaf: row.title`,所以显式分组里的会话标题保留 `组名/会话名` 前缀,组名出现两遍。
+- **修复**:会话树节点保留 `parentId`,分组会话按实时 `parentId` 链收集组名后调用同一个 `legacyGroupLeafOf`;根层会话、组名被改、行被移出组时仍显示完整标题,无分组视图保持整标题。
+- **悬浮卡**:会话卡标题改用完整 `title`,行上只显示 leaf,隐藏前缀仍可在悬停提示与重命名对话框查看。
+- **测试**:新增嵌套组/根层/组改名/无分组视图四组断言,并锁住会话卡完整标题;`npm test` **141/141**。
 ## v0.51.2 — 2026-12-14
 
 **类型**:fix([issue #47](https://github.com/KannaKuron/dsh-better-workspace/issues/47):会话标题左侧空状态格与缩进错位)

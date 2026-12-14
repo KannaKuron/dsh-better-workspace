@@ -2169,7 +2169,11 @@ test('leading seat: every shipped occupant renders, with or without inject (v0.2
   // Shipped row rule: the leading cell belongs to the list only while the
   // row's own primary state is idle, and never on an archived/blank row.
   assert.match(text, /const markNode = !showStatus && !node\.archived && !node\.blank && leading\.length > 0/)
-  assert.match(text, /: \(markNode \|\| E\('span', \{ className: 'bw-dot' \}\)\)/)
+  // The cell itself is conditional: an idle row has no empty status slot,
+  // and only a real dot/leading seat shifts the title to the right.
+  assert.match(text, /const leadingMarker = showStatus && typeof ui\.StateDot === 'function'/)
+  assert.match(text, /const hasLeading = !!leadingMarker \|\| selecting \|\| leadingSpacer/)
+  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: 'bw-row-icon'/)
   // Every foreign occupant renders behind the render-crash boundary.
   assert.match(text, /E\(QuietBoundary, \{ key: 'leading-seat-' \+ index \}/)
 })

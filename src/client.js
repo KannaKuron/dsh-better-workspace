@@ -2884,7 +2884,7 @@ window.__ModuleLoader__.load({
       return { onPointerEnter: () => {}, onPointerLeave: () => {} }
     }
 
-    function SessionRow({ node, depth, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    function SessionRow({ node, depth, nested, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = node.leaf || node.title
       // Archived rows answer every status entry as unread-free (official
       // {...node, completed:false}) and drop the idle placeholder.
@@ -2933,10 +2933,9 @@ window.__ModuleLoader__.load({
       // mark (ui-schedule, order 10) plus third-party decorators such as
       // mark-unread and dsh-session-menu, whose entries may carry no `inject`
       // face at all. Reading only the first occupant silently dropped everyone
-      // behind it. The shipped rule still holds: the cell belongs to the list
-      // only while the row's own primary state is idle — a status dot and the
-      // decorations never share it — and an archived or blank row keeps the
-      // cell empty.
+      // behind it. The leading cell is a list of decorations, separate from
+      // the status marker; it renders only while the row's own primary state
+      // is idle. Archived and blank rows carry no leading list.
       const leading = Array.isArray(leadingSeats) ? leadingSeats : EMPTY_LIST
       const markNode = !showStatus && !node.archived && !node.blank && leading.length > 0
         ? leading.map((seat, index) => E(QuietBoundary, { key: 'leading-seat-' + index },
@@ -2947,6 +2946,18 @@ window.__ModuleLoader__.load({
             t: seat.t,
           })))
         : null
+      // The leading cell exists only when it carries a marker. An idle
+      // top-level row starts its title in the folder column instead of
+      // reserving an empty status slot. Grouped sessions keep a cell so their
+      // titles line up under the group header; a status dot or a leading seat
+      // still shifts any row only while it is present.
+      const leadingMarker = showStatus && typeof ui.StateDot === 'function'
+        ? (state === 'ongoing' && breathing
+          ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
+          : E(ui.StateDot, { state: primary.state }))
+        : markNode
+      const leadingSpacer = nested && !leadingMarker && !selecting
+      const hasLeading = !!leadingMarker || selecting || leadingSpacer
       // Official alpha.2 row-trailing strip: a list seat nested INSIDE the
       // row, between the time cell and the pin marker, hidden while the hover
       // actions show. Officially populated by the experimental worktree/PR
@@ -3039,6 +3050,7 @@ window.__ModuleLoader__.load({
         className: cls('bw-row', 'bw-session-row', 'bw-sessionRow', current && 'bw-row-current',
           node.archived && 'bw-row-archived',
           selecting && 'bw-selecting', selected && 'bw-row-selected',
+          hasLeading && 'bw-has-leading',
           dropHalf === 'before' && 'bw-drop-before', dropHalf === 'after' && 'bw-drop-after'),
         'data-row-key': dataRowKey,
         style: { '--bw-indent': (depth * 12) + 'px', ...(custStyle || {}) },
@@ -3082,17 +3094,11 @@ window.__ModuleLoader__.load({
             onClick: (e) => { e.stopPropagation(); if (typeof onSelectToggle === 'function') onSelectToggle(node.id) },
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
-        E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined },
-          showStatus && typeof ui.StateDot === 'function'
-            ? (state === 'ongoing' && breathing
-              // Running breathes blue ON the session row only (never relays);
-              // the settings toggle covers this breathing too. The dot takes
-              // its official size (14px spinner / 10px lamp), inside the
-              // fixed 16px leading cell.
-              ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
-              : E(ui.StateDot, { state: primary.state }))
-            : (markNode || E('span', { className: 'bw-dot' })),
-        ),
+        leadingMarker
+          ? E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined }, leadingMarker)
+          : leadingSpacer
+            ? E('span', { className: 'bw-row-icon', 'aria-hidden': true })
+            : null,
         hostTitle
           ? E(ui.MarqueeText, { className: 'bw-row-label _title bw-title', ref: hostTitleRef }, title)
           : E('span', { className: 'bw-row-label _title bw-title', ref: marquee.titleRef }, title),
@@ -6777,7 +6783,7 @@ window.__ModuleLoader__.load({
             key: 'lim-' + id,
             type: 'button',
             className: 'bw-row bw-overflow-row',
-            style: { paddingLeft: 8 + (depth + 1) * 12 },
+            style: { paddingLeft: 8 + depth * 12 },
             'aria-expanded': showLess,
             onClick: () => setLimitLifted((current) => {
               if (showLess) {
@@ -6804,17 +6810,18 @@ window.__ModuleLoader__.load({
         if (groups.length === 0 && sessions.length === 0) return null
         return { path: node.path, name: node.name, groups, sessions }
       }
-      const renderSessionNode = (node, workspaceId, depth) => {
+      const renderSessionNode = (node, workspaceId, depth, nested = false) => {
         const view = searching ? searchSessionNode(node) : node
         if (!view) return []
         const out = []
         for (const group of view.groups) {
           const key = workspaceId + '|' + group.path
           const open = searching || sessionGroupOpen(key)
+          const groupDepth = depth + 1
           out.push(E(SessionGroupRow, {
             key: 'sg-' + key,
             name: group.name,
-            depth,
+            depth: groupDepth,
             expanded: open,
             pulse: (statusPulse && !open) ? nodePulseOf(group) : null,
             count: countSessionTree(group),
@@ -6826,9 +6833,9 @@ window.__ModuleLoader__.load({
             custStyle: rowStyleOf('group:' + group.id),
             t,
           }))
-          if (open) out.push(...renderSessionNode(group, workspaceId, depth + 1))
+          if (open) out.push(...renderSessionNode(group, workspaceId, groupDepth, true))
         }
-        for (const s of view.sessions) out.push(renderSessionRow(s, depth, workspaceId))
+        for (const s of view.sessions) out.push(renderSessionRow(s, depth, workspaceId, undefined, nested))
         return out
       }
 
@@ -6841,12 +6848,13 @@ window.__ModuleLoader__.load({
        * this split, picking a row in the flat list would open the batch bar
        * while the row itself showed no mark.
        */
-      const renderSessionRow = (session, depth, workspaceId, selectScopeId) => {
+      const renderSessionRow = (session, depth, workspaceId, selectScopeId, nested = false) => {
         const scope = selectScopeId === undefined ? workspaceId : selectScopeId
         return E(SessionRow, {
           key: 'session:' + session.id,
           node: session,
           depth,
+          nested,
           current: currentId === session.id,
           now,
           onOpen: (id) => open(id),
@@ -6993,7 +7001,9 @@ window.__ModuleLoader__.load({
         const nestedRows = workspace.sub && !searching && sessionsOpenOf(workspace.workspaceId)
           ? renderLevelRows(workspace.sub, depth + 1)
           : []
-        const sessionRows = renderSessionTree(workspace, depth + 1)
+        // Sessions sit in their workspace's folder column; session groups add
+        // one level and their sessions keep a title cell under the header.
+        const sessionRows = renderSessionTree(workspace, depth)
         if (sessionPosition === 'after') {
           rows.push(...nestedRows)
           rows.push(...sessionRows)

@@ -157,7 +157,8 @@ window.__ModuleLoader__.load({
       // padding covers the widest rim (2px at the top of the slider). margin
       // cancels it, so text still starts and truncates where it did.
       '.bw-row-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px;margin:-3px}',
-      '.bw-session-row .bw-row-label{padding:0;margin:0 6px 0 4px}',
+      '.bw-session-row .bw-row-label{padding:0;margin:0 6px 0 0}',
+      '.bw-session-row.bw-has-leading .bw-row-label{margin-left:0}',
       /* Marquee: Chromium keeps painting the ellipsis at the right edge of a
          scrolling ellipsis element (engine behavior; official rows share it).
          Switch to clip while scrolling — the fade masks carry both edges and
@@ -180,7 +181,6 @@ window.__ModuleLoader__.load({
       '.bw-pin-indicator{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:var(--dsw-alias-label-caption,#adb2b8);margin:0 0 0 6px}',
       '.bw-overflow-row{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;cursor:pointer;padding:4px 6px;font-family:inherit}',
       '.bw-overflow-row:hover{color:var(--dsw-alias-label-secondary,#b8b8b8)}',
-      '.bw-dot{flex:none;width:6px;height:6px;border-radius:50%;background:transparent}',
       '.bw-session-row{font-size:14px;line-height:20px;color:var(--dsw-alias-label-primary,#e6e6e6);height:var(--bw-session-h,32px)}',
       '.bw-sgroup-row{font-size:14px;line-height:20px;color:var(--dsw-alias-label-tertiary,#9a9a9a);height:var(--bw-session-h,32px)}',
       '.bw-sgroup-row:hover{color:var(--dsw-alias-label-secondary,#b8b8b8)}',

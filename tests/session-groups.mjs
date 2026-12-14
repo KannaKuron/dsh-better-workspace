@@ -311,11 +311,16 @@ test('v0.44.0: a batch pick answers in the flat view too (selection scope is not
   // The drag scope and the selection scope are two different questions: the
   // flat list renders rows with NO workspaceId (they are not reorder sources),
   // yet a pick there must still show its checkbox and answer the click.
-  assert.match(text, /const renderSessionRow = \(session, depth, workspaceId, selectScopeId\) => \{/)
+  assert.match(text, /const renderSessionRow = \(session, depth, workspaceId, selectScopeId, nested = false\) => \{/)
   assert.match(text, /const scope = selectScopeId === undefined \? workspaceId : selectScopeId/)
   assert.match(text, /selecting: scope != null && selection !== null && selection\.workspaceId === scope,/)
   assert.match(text, /selected: scope != null && isSelected\(scope, session\.id\),/)
   assert.match(text, /onSelectToggle: scope == null \? undefined : \(id\) => toggleSelected\(scope, id\),/)
+  // issue #47: top-level idle rows keep no leading cell; grouped rows keep
+  // one so their titles align under the group header instead of jumping left.
+  assert.match(text, /const leadingSpacer = nested && !leadingMarker && !selecting/)
+  assert.match(text, /const hasLeading = !!leadingMarker \|\| selecting \|\| leadingSpacer/)
+  assert.match(text, /renderSessionNode\(group, workspaceId, groupDepth, true\)/)
   // The flat view resolves the owning workspace once and hands it over; the
   // drag scope stays undefined so those rows never become reorder sources.
   assert.match(text, /const ownerIndex = new Map\(\)/)

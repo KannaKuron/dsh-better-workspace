@@ -41,7 +41,7 @@ const loadHelpers = () => {
     + cut('const groupOrderCompare =', '// rc.1: the shared context menu')
     + cut('const sessionStatusLabels =', 'const PULSE_RANK =')
     + cut('const relayStateOf =', '// Official title marquee')
-    + '\nreturn { buildSessionTree, reorderIds, sessionGroupsOf, sessionGroupIdOf, sessionDragGroupIdOf, groupRecordOf, groupKindOf, groupScopeOf, groupParentOf, groupIsDescendantOf, siblingGroupIdsOf, sessionDirectoryOf, homePathOf, pickerMatches, sessionStatusesOf, primaryStatusOf, relayStateOf }'
+    + '\nreturn { buildSessionTree, hideFilteredSessionGroups, reorderIds, sessionGroupsOf, sessionGroupIdOf, sessionDragGroupIdOf, groupRecordOf, groupKindOf, groupScopeOf, groupParentOf, groupIsDescendantOf, siblingGroupIdsOf, sessionDirectoryOf, homePathOf, pickerMatches, sessionStatusesOf, primaryStatusOf, relayStateOf }'
   return new Function(src)()
 }
 
@@ -179,6 +179,92 @@ test('v0.47.0: an explicitly declared empty group renders with no members', () =
   const tree = h.buildSessionTree([{ id: 'one', title: 'alpha/one' }], true, {}, 'w1', {}, state)
   assert.deepEqual(groupNames(tree), ['zeta', 'alpha'])
   assert.equal(tree.groups[0].sessions.length, 0)
+})
+
+test('a group whose members are all filtered out is hidden; a declared empty group stays', () => {
+  const h = loadHelpers()
+  const state = {
+    sessionGroups: {
+      archived: { workspaceId: 'w1', parentId: null, name: 'archived', order: 0 },
+      empty: { workspaceId: 'w1', parentId: null, name: 'empty', order: 1 },
+    },
+    sessionMembers: { hiddenSession: { workspaceId: 'w1', groupId: 'archived' } },
+  }
+  const visible = []
+  const fullTree = h.buildSessionTree(visible, true, {}, 'w1', {}, state)
+  const tree = h.buildSessionTree(visible, true, {}, 'w1', {}, state)
+  const filtered = h.hideFilteredSessionGroups(tree, fullTree, state, 'w1', ['hiddenSession'])
+  assert.deepEqual(groupNames(filtered), ['empty'])
+  // Showing archived sessions again makes the group's member visible and the
+  // same group comes straight back.
+  const restoredTree = h.buildSessionTree([{ id: 'hiddenSession', title: 'archived one' }], true, {}, 'w1', {}, state)
+  assert.deepEqual(groupNames(restoredTree), ['archived', 'empty'])
+  const restored = h.hideFilteredSessionGroups(restoredTree, restoredTree, state, 'w1', ['hiddenSession'])
+  assert.deepEqual(groupNames(restored), ['archived', 'empty'])
+  // With the group layer off the flat list is never touched.
+  const flat = h.buildSessionTree(visible, false, {}, 'w1', {}, state)
+  assert.equal(h.hideFilteredSessionGroups(flat, flat, state, 'w1', ['hiddenSession']), flat)
+})
+
+test('a hidden nested group hides its member-only ancestors but keeps visible sibling groups', () => {
+  const h = loadHelpers()
+  const state = {
+    sessionGroups: {
+      outer: { workspaceId: 'w1', parentId: null, name: 'outer', order: 0 },
+      gone: { workspaceId: 'w1', parentId: 'outer', name: 'gone', order: 0 },
+      live: { workspaceId: 'w1', parentId: 'outer', name: 'live', order: 1 },
+      lone: { workspaceId: 'w1', parentId: null, name: 'lone', order: 1 },
+    },
+    sessionMembers: {
+      hiddenSession: { workspaceId: 'w1', groupId: 'gone' },
+      visibleSession: { workspaceId: 'w1', groupId: 'live' },
+      loneSession: { workspaceId: 'w1', groupId: 'lone' },
+    },
+  }
+  const rows = [{ id: 'visibleSession', title: 'visible' }]
+  const fullTree = h.buildSessionTree(rows, true, {}, 'w1', {}, state)
+  const filtered = h.hideFilteredSessionGroups(fullTree, fullTree, state, 'w1', ['hiddenSession', 'visibleSession', 'loneSession'])
+  assert.deepEqual(groupNames(filtered), ['outer'])
+  assert.deepEqual(groupNames(filtered.groups[0]), ['live'])
+  assert.deepEqual(filtered.groups[0].groups[0].sessions.map((s) => s.id), ['visibleSession'])
+
+  const noVisible = h.buildSessionTree([], true, {}, 'w1', {}, state)
+  assert.deepEqual(groupNames(h.hideFilteredSessionGroups(noVisible, noVisible, state, 'w1', ['hiddenSession', 'visibleSession', 'loneSession'])), [])
+})
+
+test('a declared empty nested group keeps its filtered parent visible', () => {
+  const h = loadHelpers()
+  const state = {
+    sessionGroups: {
+      outer: { workspaceId: 'w1', parentId: null, name: 'outer', order: 0 },
+      gone: { workspaceId: 'w1', parentId: 'outer', name: 'gone', order: 0 },
+      empty: { workspaceId: 'w1', parentId: 'outer', name: 'empty', order: 1 },
+    },
+    sessionMembers: { hiddenSession: { workspaceId: 'w1', groupId: 'gone' } },
+  }
+  const tree = h.buildSessionTree([], true, {}, 'w1', {}, state)
+  const filtered = h.hideFilteredSessionGroups(tree, tree, state, 'w1', ['hiddenSession'])
+  assert.deepEqual(groupNames(filtered), ['outer'])
+  assert.deepEqual(groupNames(filtered.groups[0]), ['empty'])
+})
+
+test('a group whose rows are only behind the progressive limit is not hidden', () => {
+  const h = loadHelpers()
+  const state = {
+    sessionGroups: { later: { workspaceId: 'w1', parentId: null, name: 'later', order: 0 } },
+    sessionMembers: { later1: { workspaceId: 'w1', groupId: 'later' } },
+  }
+  const fullTree = h.buildSessionTree([{ id: 'later1', title: 'one' }], true, {}, 'w1', {}, state)
+  const limitedTree = h.buildSessionTree([], true, {}, 'w1', {}, state)
+  const filtered = h.hideFilteredSessionGroups(limitedTree, fullTree, state, 'w1', ['later1'])
+  assert.deepEqual(groupNames(filtered), ['later'])
+})
+
+test('the rendered session tree folds filtered groups at its full pre-limit tree', () => {
+  const text = clientText()
+  assert.match(text, /const fullTree = buildSessionTree\(full, sessionSlash, sessFolders, id, sessionGroupOrderMap\)/)
+  assert.match(text, /const limitedTree = buildSessionTree\(limited\.rows, sessionSlash, sessFolders, id, sessionGroupOrderMap\)/)
+  assert.match(text, /renderSessionNode\(hideFilteredSessionGroups\(limitedTree, fullTree, getGroupState\(\), id, workspace\.sessionIds\), id, depth\)/)
 })
 
 test('v0.44.0: group-by-names off keeps every row flat (order is irrelevant)', () => {

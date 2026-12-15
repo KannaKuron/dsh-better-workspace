@@ -1558,6 +1558,8 @@ test('workspace overflow progressively shows five rows, then offers one local re
     const visibleSessionsOf = workspace => workspace.rows;
     const sessionSlash = false, sessFolders = {};
     const buildSessionTree = sessions => ({ sessions, groups: [] });
+    const getGroupState = () => ({});
+    const hideFilteredSessionGroups = tree => tree;
     const sessionGroupOrderMap = {}, sessionGroupOpen = () => true;
     const renderSessionRow = session => session.title;
     const hasDeclared = () => false;
@@ -2994,6 +2996,8 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     const visibleSessionsOf = entry => entry.sessions
     const countSessionTree = node => node.sessions.length
     const buildSessionTree = sessions => ({ sessions, groups: [] })
+    const getGroupState = () => ({})
+    const hideFilteredSessionGroups = tree => tree
     const sessionGroupOrderMap = {}, sessionGroupOpen = () => true
     const renderSessionRow = node => node.title
     const hasDeclared = () => false, sessionSlash = false, sessFolders = {}
@@ -3074,6 +3078,8 @@ test('v0.48.0: session position places own sessions before or after nested works
     const visibleSessionsOf = entry => entry.sessions
     const countSessionTree = node => node.sessions.length
     const buildSessionTree = sessions => ({ sessions, groups: [] })
+    const getGroupState = () => ({})
+    const hideFilteredSessionGroups = tree => tree
     const sessionGroupOrderMap = {}, sessionGroupOpen = () => true
     const renderSessionRow = node => node.title
     const hasDeclared = () => false, sessionSlash = false, sessFolders = {}

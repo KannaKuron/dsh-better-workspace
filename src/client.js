@@ -916,6 +916,56 @@ window.__ModuleLoader__.load({
 
     const countSessionTree = (node) => node.sessions.length + node.groups.reduce((sum, group) => sum + countSessionTree(group), 0)
 
+    /**
+     * Remove session groups that would look empty only because the active view
+     * filter hides every member in their subtree. A group that was created
+     * without members stays visible — an empty group is a valid drop target.
+     * `fullTree` is built from the filtered rows before the progressive limit,
+     * so a group whose only rows sit behind "Show more" is not removed.
+     */
+    const hideFilteredSessionGroups = (tree, fullTree, groupState, workspaceId, allSessionIds) => {
+      const state = groupState || {}
+      const groups = state.sessionGroups || {}
+      const hasMember = new Set()
+      for (const sessionId of allSessionIds || []) {
+        const groupId = sessionGroupIdOf(state, sessionId)
+        const record = groupId ? groups[groupId] : null
+        if (!record || record.workspaceId !== workspaceId) continue
+        let cursor = groupId
+        const seen = new Set()
+        while (cursor && !seen.has(cursor)) {
+          const current = groups[cursor]
+          if (!current || current.workspaceId !== workspaceId) break
+          seen.add(cursor)
+          hasMember.add(cursor)
+          cursor = current.parentId || null
+        }
+      }
+      const hidden = new Set()
+      const visit = (node) => {
+        let count = (node.sessions || []).length
+        for (const group of node.groups || []) count += visit(group)
+        if (count === 0 && node.id && hasMember.has(node.id)
+          && (node.groups || []).every((group) => hidden.has(group.id))) hidden.add(node.id)
+        return count
+      }
+      visit(fullTree)
+      if (hidden.size === 0) return tree
+      const prune = (node) => {
+        if (!node.groups || node.groups.length === 0) return node
+        let changed = false
+        const kept = []
+        for (const group of node.groups) {
+          if (hidden.has(group.id)) { changed = true; continue }
+          const next = prune(group)
+          if (next !== group) changed = true
+          kept.push(next)
+        }
+        return changed ? { ...node, groups: kept } : node
+      }
+      return prune(tree)
+    }
+
     const collectSessionRows = (node) => {
       const out = node.sessions.slice()
       for (const group of node.groups) out.push(...collectSessionRows(group))
@@ -6798,7 +6848,9 @@ window.__ModuleLoader__.load({
         const limited = limitSessionsForRender(full, sessionLimit, searching || extra === Infinity, currentId, extra, countActive)
         const showLess = !searching && extra > 0 && limited.hidden === 0
           && limitSessionsForRender(full, sessionLimit, false, currentId, 0, countActive).hidden > 0
-        const out = renderSessionNode(buildSessionTree(limited.rows, sessionSlash, sessFolders, id, sessionGroupOrderMap), id, depth)
+        const fullTree = buildSessionTree(full, sessionSlash, sessFolders, id, sessionGroupOrderMap)
+        const limitedTree = buildSessionTree(limited.rows, sessionSlash, sessFolders, id, sessionGroupOrderMap)
+        const out = renderSessionNode(hideFilteredSessionGroups(limitedTree, fullTree, getGroupState(), id, workspace.sessionIds), id, depth)
         if (limited.hidden > 0 || showLess) {
           out.push(E('button', {
             key: 'lim-' + id,

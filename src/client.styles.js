@@ -119,16 +119,19 @@ window.__ModuleLoader__.load({
       '.bw-gn-icon{flex:none;display:grid;place-items:center;width:16px;height:16px;color:var(--dsw-alias-label-secondary,#b8b8b8)}',
       '.bw-gn-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--dsw-alias-label-primary,#e6e6e6)}',
       '.bw-gn-input{width:100%;box-sizing:border-box}',
-      // Row hover/selection follow the background plugin's interface scheme
-      // (body[data-ds-dark-theme], flipped by dsh-any-background): dark
-      // surfaces tint BLACK — every label token is rewritten toward bright ink
-      // on dark wallpapers, so any label-derived mix still reads as white.
-      // Light surfaces keep the white mix.
+      // Row hover is a neutral wash. The current session uses the host's
+      // business accent instead: a neutral dark tint disappears into the dark
+      // sidebar. Ancestors receive the same tint; only the session row carries
+      // the leading inset bar.
       '.bw-row:hover,.bw-row.menu-open{background:color-mix(in srgb,#000 12%,transparent)}',
       'body:not([data-ds-dark-theme]) .bw-row:hover,body:not([data-ds-dark-theme]) .bw-row.menu-open{background:color-mix(in srgb,#fff 12%,transparent)}',
       '',
-      '.bw-row-current{background:color-mix(in srgb,#000 18%,transparent)}',
-      'body:not([data-ds-dark-theme]) .bw-row-current{background:color-mix(in srgb,#fff 20%,transparent)}',
+      '.bw-row-current{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#7aaaff) 14%,transparent)}',
+      'body:not([data-ds-dark-theme]) .bw-row-current{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 10%,transparent)}',
+      '.bw-row.bw-row-current:hover,.bw-row.bw-row-current.menu-open{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#7aaaff) 16%,transparent)}',
+      'body:not([data-ds-dark-theme]) .bw-row.bw-row-current:hover,body:not([data-ds-dark-theme]) .bw-row.bw-row-current.menu-open{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 14%,transparent)}',
+      '.bw-session-row.bw-row-current{box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary,#7aaaff)}',
+      'body:not([data-ds-dark-theme]) .bw-session-row.bw-row-current{box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary,#4176e6)}',
       '',
       '.bw-row-icon{flex:none;width:16px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary,#9a9a9a)}',
       '.bw-chevron{flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-caption,#adb2b8)}',

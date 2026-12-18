@@ -3,6 +3,17 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.51.5 — 2026-12-18
+
+**类型**:fix([issue #50](https://github.com/KannaKuron/dsh-better-workspace/issues/50):深色主题下当前会话高亮难以辨认)
+
+- **根因**:当前会话行使用 18% 黑色底纹,叠在近黑的深色侧栏底上只有约 1.05:1 对比,和普通行几乎看不出区别。
+- **修复**:改用宿主语义强调色 `--dsw-alias-state-business-primary` 的 14% 暗色 / 10% 浅色 tint,仅为当前会话行加 2px 左侧 inset 竖条;悬停和菜单打开时分别提高到 16% / 14%,不被原有中性 hover 底纹覆盖。祖先工作区行只共享 tint,不画竖条;当前会话行补上 `aria-current="true"`。颜色保留 0.2.2-rc.5 与 0.3.0-rc.1 的明暗 fallback。
+- **测试**:新增两种主题 idle / hover / menu-open 的强调色、对比度与唯一左条断言(指示条 ≥3:1、主次文字和 13 个自动色槽 ≥4.5:1);`npm test` **147/147**。
+- **真机验证**:DSH 0.2.2-rc.5 与 0.3.0-rc.1 两套隔离 Web 实例各用 3 条非 blank 会话实测:浅色 10%、暗色 14%、暗色 hover 16% 的当前行 tint 与 2px 左条计算值均符合设计,0 pageerror。
+- **限制**:真机为 macOS Web 隔离实例,未验证桌面 Electron。
+- **链接**:[issue #50](https://github.com/KannaKuron/dsh-better-workspace/issues/50)
+
 ## v0.51.4 — 2026-12-15
 
 **类型**:fix([issue #49](https://github.com/KannaKuron/dsh-better-workspace/issues/49):全部成员被筛选隐藏的会话分组仍显示为空组)

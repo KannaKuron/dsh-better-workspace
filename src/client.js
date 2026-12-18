@@ -2772,8 +2772,8 @@ window.__ModuleLoader__.load({
       },
         // Official projectRow duality (Rows.module.css): the chevron hides
         // until hover, swapping in for the folder glyph; the arrow spins
-        // open with the row; a subtree holding the current session tints
-        // the folder glyph blue (folderActive), not the whole row.
+        // open with the row. A subtree holding the current session gets a
+        // business-accent tint and folder glyph; its bar is session-only.
         E('span', { className: cls('bw-chevron', sessionsOpen && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
         E('span', { className: cls('bw-row-icon', 'bw-folder-cell', currentInside && !pulse && 'bw-folder-active') }, iconChild),
         E('span', { className: cls('bw-row-label', '_title', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text'), title: workspace.title || workspace.leaf }, workspace.leaf),
@@ -3123,6 +3123,7 @@ window.__ModuleLoader__.load({
           dropHalf === 'before' && 'bw-drop-before', dropHalf === 'after' && 'bw-drop-after'),
         'data-row-key': dataRowKey,
         style: { '--bw-indent': (depth * 12) + 'px', ...(custStyle || {}) },
+        'aria-current': current ? 'true' : undefined,
         // While a selection is open the row's whole body toggles membership
         // instead of opening the session: picking rows must never navigate
         // away from the tree the user is assembling (v0.44.0, issue #29).

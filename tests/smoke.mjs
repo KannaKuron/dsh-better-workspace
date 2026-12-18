@@ -2276,6 +2276,85 @@ const contrastRatio = (a, b) => {
   return (hi + 0.05) / (lo + 0.05)
 }
 
+const hexRgb = (hex) => {
+  const value = parseInt(hex.slice(1), 16)
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255]
+}
+const mixHexOver = (foreground, percent, background) => {
+  const front = hexRgb(foreground)
+  const back = hexRgb(background)
+  return '#' + back.map((channel, index) => Math.round(channel * (1 - percent / 100) + front[index] * (percent / 100)).toString(16).padStart(2, '0')).join('')
+}
+
+test('issue #50: the current session has an accent tint and leading bar in both themes', () => {
+  const styles = read('src/client.styles.js')
+  const client = read('src/client.js')
+
+  // Split the quoted one-line rules so combined selectors (hover/menu-open)
+  // and theme-scoped overrides can be inspected by their exact selector.
+  const rules = new Map()
+  for (const line of styles.split('\n')) {
+    const match = line.match(/^\s*'([^']+)',?$/)
+    if (!match || !match[1].includes('{')) continue
+    const css = match[1]
+    const open = css.indexOf('{')
+    const body = css.slice(open + 1, -1)
+    for (const selector of css.slice(0, open).split(',')) rules.set(selector.trim(), (rules.get(selector.trim()) || '') + body)
+  }
+  const bodyOf = (selector) => {
+    assert.ok(rules.has(selector), 'missing CSS rule: ' + selector)
+    return rules.get(selector)
+  }
+
+  // Resolved --dsw-alias-state-business-primary and the sidebar fill from
+  // both supported host generations. The dark fallback is deepseek-400 and
+  // the light fallback is deepseek-500, so an unresolved token keeps the
+  // same contrast instead of falling back to a low-contrast neutral.
+  const themes = {
+    dark: { base: '#1b1b1c', accent: '#7aaaff', idle: 14, hover: 16, label: '#f9fafb', secondary: '#cfd3d6' },
+    light: { base: '#f9fafb', accent: '#4176e6', idle: 10, hover: 14, label: '#0f1115', secondary: '#61666b' },
+  }
+  const { AUTO_COLOR_SLOTS } = loadAutoStyle()
+  const barSelectors = []
+  for (const [theme, spec] of Object.entries(themes)) {
+    const prefix = theme === 'light' ? 'body:not([data-ds-dark-theme]) ' : ''
+    const backgroundOf = (selector) => {
+      const body = bodyOf(selector)
+      const match = body.match(/^background:color-mix\(in srgb,var\(--dsw-alias-state-business-primary,(#[0-9a-f]{6})\) (\d+)%,transparent\)$/)
+      assert.ok(match, selector + ' must use the business-accent mix')
+      return { accent: match[1], alpha: Number(match[2]) }
+    }
+    const idle = backgroundOf(prefix + '.bw-row-current')
+    const hover = backgroundOf(prefix + '.bw-row.bw-row-current:hover')
+    const open = backgroundOf(prefix + '.bw-row.bw-row-current.menu-open')
+    assert.deepEqual(idle, { accent: spec.accent, alpha: spec.idle }, theme + ': current-row tint')
+    assert.deepEqual(hover, { accent: spec.accent, alpha: spec.hover }, theme + ': hovered current-row tint')
+    assert.deepEqual(open, hover, theme + ': the open menu keeps the current-row treatment')
+    assert.ok(hover.alpha > idle.alpha, theme + ': hover stays stronger than the resting current row')
+    const barSelector = prefix + '.bw-session-row.bw-row-current'
+    const bar = bodyOf(barSelector)
+    barSelectors.push(barSelector)
+    assert.equal(bar, 'box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary,' + spec.accent + ')')
+
+    for (const [state, alpha] of [['idle', idle.alpha], ['hover', hover.alpha]]) {
+      const surface = mixHexOver(spec.accent, alpha, spec.base)
+      assert.ok(contrastRatio(spec.accent, surface) >= 3,
+        theme + ' ' + state + ': accent bar is below 3:1 on its own row surface: ' + contrastRatio(spec.accent, surface).toFixed(2))
+      assert.ok(contrastRatio(spec.label, surface) >= 4.5, theme + ' ' + state + ': primary label fell below normal-text AA')
+      assert.ok(contrastRatio(spec.secondary, surface) >= 4.5, theme + ' ' + state + ': secondary label fell below normal-text AA')
+      assert.ok(contrastRatio(surface, spec.base) >= (theme === 'dark' ? 1.25 : 1.1),
+        theme + ' ' + state + ': tint is indistinguishable from the sidebar fill')
+      for (const slot of AUTO_COLOR_SLOTS) {
+        assert.ok(contrastRatio(slot[theme], surface) >= 4.5,
+          theme + ' ' + state + ': ' + slot.name + ' ' + slot[theme] + ' fell below normal-text AA on ' + surface + ': ' + contrastRatio(slot[theme], surface).toFixed(2))
+      }
+    }
+  }
+  const barRules = [...rules].filter(([, body]) => body.includes('box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary')).map(([selector]) => selector).sort()
+  assert.deepEqual(barRules, barSelectors.sort(), 'only the current session row carries the accent bar; ancestors share the tint')
+  assert.match(client, /'aria-current': current \? 'true' : undefined,/)
+})
+
 test('auto style: two theme palettes, each ≥4.5 (normal-text AA) on its own background (v0.25.0)', () => {
   const { AUTO_COLOR_SLOTS, AUTO_COLOR_TOKENS, resolveAutoColor, resolveColorValue, isAutoColorToken, AUTO_ICON_POOL } = loadAutoStyle()
   // "内置定死十几个颜色": a dozen-plus, capped so a shuffled bag still reads as variety.

@@ -2996,7 +2996,16 @@ window.__ModuleLoader__.load({
       return { onPointerEnter: () => {}, onPointerLeave: () => {} }
     }
 
-    function SessionRow({ node, depth, nested, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    function leadingSeatLayout(reserveLeading, leadingMarker, selecting) {
+      const spacer = reserveLeading && !leadingMarker && !selecting
+      return {
+        spacer,
+        hasLeading: !!leadingMarker || selecting || spacer,
+        hideIfEmpty: !reserveLeading && !!leadingMarker,
+      }
+    }
+
+    function SessionRow({ node, depth, reserveLeading, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = node.leaf || node.title
       // Archived rows answer every status entry as unread-free (official
       // {...node, completed:false}) and drop the idle placeholder.
@@ -3058,20 +3067,16 @@ window.__ModuleLoader__.load({
             t: seat.t,
           })))
         : null
-      // The leading cell exists only while it paints a marker. An idle
-      // top-level row starts its title in the folder column instead of
-      // reserving an empty status slot. Grouped sessions always keep a cell so
-      // their titles line up under the group header, even when a registered
-      // seat renders null (the shipped schedule mark does when no task is
-      // active). Only top-level wrappers carry the `.bw-leading-seat` collapse
-      // class; collapsing a grouped wrapper would remove its indent cell.
+      // An idle row in the workspace tree keeps a 16px leading cell so its
+      // title aligns with the workspace or session-group header, even when a
+      // registered seat renders null. Ungrouped top-level and flat-list rows
+      // reserve a cell only for a visible marker; their empty wrappers collapse.
       const leadingMarker = showStatus && typeof ui.StateDot === 'function'
         ? (state === 'ongoing' && breathing
           ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
           : E(ui.StateDot, { state: primary.state }))
         : markNode
-      const leadingSpacer = nested && !leadingMarker && !selecting
-      const hasLeading = !!leadingMarker || selecting || leadingSpacer
+      const { spacer: leadingSpacer, hasLeading, hideIfEmpty: hideEmptyLeading } = leadingSeatLayout(reserveLeading, leadingMarker, selecting)
       // Official alpha.2 row-trailing strip: a list seat nested INSIDE the
       // row, between the time cell and the pin marker, hidden while the hover
       // actions show. Officially populated by the experimental worktree/PR
@@ -3210,7 +3215,7 @@ window.__ModuleLoader__.load({
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
         leadingMarker
-          ? E('span', { className: cls('bw-row-icon', !nested && 'bw-leading-seat'), title: primary ? primary.label : undefined }, leadingMarker)
+          ? E('span', { className: cls('bw-row-icon', hideEmptyLeading && 'bw-leading-seat'), title: primary ? primary.label : undefined }, leadingMarker)
           : leadingSpacer
             ? E('span', { className: 'bw-row-icon', 'aria-hidden': true })
             : null,
@@ -6987,7 +6992,7 @@ window.__ModuleLoader__.load({
         if (groups.length === 0 && sessions.length === 0) return null
         return { path: node.path, name: node.name, groups, sessions }
       }
-      const renderSessionNode = (node, workspaceId, depth, nested = false) => {
+      const renderSessionNode = (node, workspaceId, depth) => {
         const view = searching ? searchSessionNode(node) : node
         if (!view) return []
         const out = []
@@ -7010,9 +7015,9 @@ window.__ModuleLoader__.load({
             custStyle: rowStyleOf('group:' + group.id),
             t,
           }))
-          if (open) out.push(...renderSessionNode(group, workspaceId, groupDepth, true))
+          if (open) out.push(...renderSessionNode(group, workspaceId, groupDepth))
         }
-        for (const s of view.sessions) out.push(renderSessionRow(s, depth, workspaceId, undefined, nested))
+        for (const s of view.sessions) out.push(renderSessionRow(s, depth, workspaceId))
         return out
       }
 
@@ -7025,13 +7030,13 @@ window.__ModuleLoader__.load({
        * this split, picking a row in the flat list would open the batch bar
        * while the row itself showed no mark.
        */
-      const renderSessionRow = (session, depth, workspaceId, selectScopeId, nested = false) => {
+      const renderSessionRow = (session, depth, workspaceId, selectScopeId) => {
         const scope = selectScopeId === undefined ? workspaceId : selectScopeId
         return E(SessionRow, {
           key: 'session:' + session.id,
           node: session,
           depth,
-          nested,
+          reserveLeading: workspaceId !== undefined,
           current: currentId === session.id,
           now,
           onOpen: (id) => open(id),

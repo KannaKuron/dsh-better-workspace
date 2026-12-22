@@ -3,6 +3,17 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.51.8 — 2026-12-22
+
+**类型**:fix([issue #53](https://github.com/KannaKuron/dsh-better-workspace/issues/53):v0.51.7 仍折叠工作区直属空闲会话的标题缩进格,补齐 [issue #47](https://github.com/KannaKuron/dsh-better-workspace/issues/47) 的对齐诉求)
+
+- **根因**:v0.51.7 以 `nested`(仅在会话分组内递归时为 true)决定是否保留空行首格。工作区直属会话在 `renderSessionTree` 里以 `depth=0`、`nested=false` 渲染;官方 `SessionScheduleMark` 常驻注册,空闲会话渲染 `null` 后 `leadingMarker` 仍是真值数组,这些行被标上 `bw-leading-seat` 并由 `:empty{display:none}` 连同 16px 格和 6px gap 一起折叠,标题退到侧栏左缘。嵌套工作区下的直属会话同理;上一版只修到了 `SessionGroupRow` 的子行。
+- **修复**:`SessionRow` 改接收 `reserveLeading`,由 `renderSessionRow` 传 `workspaceId !== undefined`;新增 `leadingSeatLayout(reserveLeading, leadingMarker, selecting)` 统一决定 `spacer`、`hasLeading` 与 `hideIfEmpty`。工作区直属、嵌套工作区直属与会话分组内的空闲会话都保留 16px 行首格,注册 seat 渲染 `null` 时也不折叠;未归属顶层行与单列表没有 `workspaceId`,只在有可见 marker 时占位,空 wrapper 仍由 `:empty` 折叠。是否留格不再依赖 `depth` 或 `nested`。
+- **测试**:`npm test` **151/151**。把只检查 `nested` 的断言改为执行 `leadingSeatLayout` 的空 seat / 真 marker / selecting 分支并校验 `reserveLeading` 在工作区树调用方的接线,覆盖顶层工作区直属 `depth=0`、嵌套工作区与会话分组。
+- **真机验证**:DSH 0.3.0-rc.4 macOS 隔离 Web,同一夹具含两个工作区、各自的 blank 与空闲直属会话、一个带空闲成员的会话分组。已发布 v0.51.7 基线:工作区行 labelX 41px,组行 51px(组内空闲 56px),直属空闲与 blank 均为 22px、空 `.bw-leading-seat` 为 `display:none`;修复后直属空闲与 blank 均为 44px,首格 `.bw-row-icon` 位于 x=22px、16px 宽、`display:flex`,工作区行 41px、组行 51px、组内空闲 56px 不变。0 pageerror / 0 console error。
+- **限制**:本轮真机对照只在 macOS 隔离 Web 完成,未在 Windows Electron 直接复验。
+- **链接**:[issue #53](https://github.com/KannaKuron/dsh-better-workspace/issues/53)、[issue #47](https://github.com/KannaKuron/dsh-better-workspace/issues/47)
+
 ## v0.51.7 — 2026-12-22
 
 **类型**:fix([issue #53](https://github.com/KannaKuron/dsh-better-workspace/issues/53):v0.51.6 误折叠会话分组内空闲会话的行首缩进格)

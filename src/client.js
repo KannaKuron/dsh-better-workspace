@@ -1184,6 +1184,49 @@ window.__ModuleLoader__.load({
       return buildLevel(topLevel, '')
     }
 
+    /**
+     * Last-updated view option for the workspace tree: each level ranks its
+     * folders and bare workspaces by the newest visible session anywhere in
+     * that subtree. A workspace's activity includes its disk-nested children;
+     * a folder's is its subtree maximum. Ordering is presentational only:
+     * ties keep the manual registry order and the host order is never written.
+     */
+    function orderWorkspaceTreeByRecency(tree, activityOfWorkspace) {
+      const activityOf = typeof activityOfWorkspace === 'function' ? activityOfWorkspace : () => 0
+      const visit = (level) => {
+        if (!level) return 0
+        for (const folder of level.folders || []) visit(folder)
+        for (const entry of level.workspaces || []) if (entry.sub) visit(entry.sub)
+        const sequence = Array.isArray(level.seq)
+          ? level.seq
+          : (level.folders || []).map((node) => ({ kind: 'folder', node }))
+            .concat((level.workspaces || []).map((entry) => ({ kind: 'ws', entry })))
+        const scored = sequence.map((item, index) => {
+          const score = item.kind === 'ws'
+            ? Math.max(Number(activityOf(item.entry.workspaceId)) || 0,
+              item.entry.sub ? (item.entry.sub.activityAt || 0) : 0)
+            : ((item.node && item.node.activityAt) || 0)
+          return { item, index, score }
+        })
+        scored.sort((a, b) => (b.score - a.score) || (a.index - b.index))
+        level.seq = scored.map((row) => row.item)
+        level.folders = level.seq.filter((row) => row.kind === 'folder').map((row) => row.node)
+        level.workspaces = level.seq.filter((row) => row.kind === 'ws').map((row) => row.entry)
+        level.activityAt = scored.length > 0 ? scored[0].score : 0
+        return level.activityAt
+      }
+      if (tree) visit(tree)
+      return tree
+    }
+
+    /** Flat official 'workspace' mode: the same activity rule without subtree folding. */
+    function orderWorkspaceListByRecency(list, activityOfWorkspace) {
+      const activityOf = typeof activityOfWorkspace === 'function' ? activityOfWorkspace : () => 0
+      return (list || []).map((workspace, index) => ({
+        workspace, index, score: Number(activityOf(workspace.workspaceId)) || 0,
+      })).sort((a, b) => (b.score - a.score) || (a.index - b.index)).map((row) => row.workspace)
+    }
+
     const countWorkspaces = (node) => (node.kind === 'ws'
       ? 1
       : node.workspaces.reduce((sum, w) => sum + 1 + (w.sub ? countWorkspaces(w.sub) : 0), 0)
@@ -3015,11 +3058,13 @@ window.__ModuleLoader__.load({
             t: seat.t,
           })))
         : null
-      // The leading cell exists only when it carries a marker. An idle
+      // The leading cell exists only while it paints a marker. An idle
       // top-level row starts its title in the folder column instead of
       // reserving an empty status slot. Grouped sessions keep a cell so their
-      // titles line up under the group header; a status dot or a leading seat
-      // still shifts any row only while it is present.
+      // titles line up under the group header. A registered seat may render
+      // null for this session (the shipped schedule mark does when no task is
+      // active); its empty wrapper is collapsed in CSS so registration alone
+      // never shifts the title.
       const leadingMarker = showStatus && typeof ui.StateDot === 'function'
         ? (state === 'ongoing' && breathing
           ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
@@ -3165,7 +3210,7 @@ window.__ModuleLoader__.load({
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
         leadingMarker
-          ? E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined }, leadingMarker)
+          ? E('span', { className: 'bw-row-icon bw-leading-seat', title: primary ? primary.label : undefined }, leadingMarker)
           : leadingSpacer
             ? E('span', { className: 'bw-row-icon', 'aria-hidden': true })
             : null,
@@ -5226,6 +5271,42 @@ window.__ModuleLoader__.load({
         pinnedPartitionInPlace(ungrouped)
       }
 
+      // Activity weight for the 'updated' workspace ordering. It is the
+      // newest visible session in each workspace; the tree walk folds disk
+      // descendants and explicit groups into their container score. The
+      // manual view never reads this map, and nothing here writes host order.
+      const workspaceActivityAt = React.useMemo(() => {
+        const latestById = new Map()
+        if (orderBy !== 'updated' || !list || !list.byId) return latestById
+        for (const workspace of items || []) {
+          const filter = effectiveArchivedFilterOf(workspace)
+          let latest = 0
+          for (const id of workspace.sessionIds || []) {
+            const summary = list.byId[id]
+            if (!sessionVisible(summary, currentId, archivedSet, filter)) continue
+            // The same age filter as visibleSessionsOf: a session hidden by
+            // the listing cutoff must not report activity for its container.
+            const st = statusOf(id)
+            const visible = filterSessionsByAge([{
+              id,
+              blank: !!summary.blank,
+              running: (st && st.running !== undefined ? st.running : summary.running) === true,
+              completed: summary.completed === true || (st && st.completionUnread === true),
+              failed: !!(st && st.completionFailed === true),
+              subagents: subCounts.get(id) || 0,
+              updatedAt: Number(summary.updatedAt) || 0,
+              pending: visiblePendingKind(st && st.pendingInteraction && st.pendingInteraction.kind),
+              pinned: pinnedSet.has(id) && !archivedSet.has(id),
+            }], sessionAgeDays, currentId, normalizedQuery !== '')
+            if (visible.length === 0) continue
+            const updatedAt = visible[0].updatedAt
+            if (updatedAt > latest) latest = updatedAt
+          }
+          latestById.set(workspace.workspaceId, latest)
+        }
+        return latestById
+      }, [orderBy, items, list, currentId, archivedSet, archivedFilter, workspaceArchivedFilters, sessionAgeDays, normalizedQuery, pinnedSet, subCounts, statusMap])
+
       // v0.47.0: every explicit group renders its OWN row. Chain compression
       // belonged to the title-projection era, where intermediate folders were
       // synthetic; on explicit groups it hid the parent (and with it rename /
@@ -5241,19 +5322,23 @@ window.__ModuleLoader__.load({
         const treeMode = groupBy === 'workspace' && workspaceGroupMode !== 'disk'
           ? 'slash'
           : workspaceGroupMode
-        return buildTree(items, treeMode, wsFolders, folderOrderMap, groups)
-      }, [items, groupBy, workspaceGroupMode, wsFolders, folderOrderMap, groups])
+        const built = buildTree(items, treeMode, wsFolders, folderOrderMap, groups)
+        return orderBy === 'updated' ? orderWorkspaceTreeByRecency(built, (id) => workspaceActivityAt.get(id)) : built
+      }, [items, groupBy, workspaceGroupMode, wsFolders, folderOrderMap, groups, orderBy, workspaceActivityAt])
       // Tree for the new-group dialog. Since v0.47.0 every group owns its
       // row, so this is the rendered hierarchy — kept as its own memo because
       // the dialog also needs the container nodes the sidebar folds away.
       // Same groupBy-aware mode as the rendered tree.
-      const rawTree = React.useMemo(() => buildTree(
-        items,
-        groupBy === 'workspace' && workspaceGroupMode !== 'disk' ? 'slash' : workspaceGroupMode,
-        wsFolders,
-        folderOrderMap,
-        groups,
-      ), [items, groupBy, workspaceGroupMode, wsFolders, folderOrderMap, groups])
+      const rawTree = React.useMemo(() => {
+        const built = buildTree(
+          items,
+          groupBy === 'workspace' && workspaceGroupMode !== 'disk' ? 'slash' : workspaceGroupMode,
+          wsFolders,
+          folderOrderMap,
+          groups,
+        )
+        return orderBy === 'updated' ? orderWorkspaceTreeByRecency(built, (id) => workspaceActivityAt.get(id)) : built
+      }, [items, groupBy, workspaceGroupMode, wsFolders, folderOrderMap, groups, orderBy, workspaceActivityAt])
       // Disk-layer ancestry for drag semantics (same derivation as buildTree).
       const diskParentMap = React.useMemo(() => diskParentMapOf(items), [items])
 
@@ -6060,6 +6145,15 @@ window.__ModuleLoader__.load({
       // without it. When the service lacks the action, reorder falls back to the
       // browser-local flat order (sessionOrder).
       const canReorderSessions = true
+      // "最近更新" already orders every level from its own activity. Dropping
+      // inside the same container would only rewrite the hidden manual order;
+      // its anchor would promise a position the sort overrides. Changing the
+      // container (another group, another parent) stays available.
+      const recencyReorderBlocked = (sourceContainer, targetContainer) => orderBy === 'updated' && (sourceContainer || null) === (targetContainer || null)
+      // A refused hover may have replaced an earlier target's highlight. Drop
+      // clears the whole hover so onDrop never mistakes a blocked edge for an
+      // implicit "into" drop from a stale or absent over target.
+      const clearDragOver = () => setDrag((current) => (current && current.over ? { ...current, over: null } : current))
 
       /* --------------------- workspace drag & drop -------------------- */
 
@@ -6180,6 +6274,7 @@ window.__ModuleLoader__.load({
           if (!dragMatches('workspace')) return
           if (drag.source && drag.source.workspaceId === workspace.workspaceId) return
           if (isOwnDescendantScope(diskParentMap.get(workspace.workspaceId), drag.source.workspaceId)) return
+          if (recencyReorderBlocked(drag.source.groupId, workspace.groupId)) { clearDragOver(); return }
           const half = rowHalf(event)
           if (half === null) return
           event.preventDefault()
@@ -6226,6 +6321,7 @@ window.__ModuleLoader__.load({
           }
           if (!dragMatches('workspace')) return
           if (isOwnDescendantScope(diskParentMap.get(workspace.workspaceId), drag.source.workspaceId)) return
+          if (recencyReorderBlocked(drag.source.groupId, workspace.groupId)) return
           event.preventDefault()
           event.stopPropagation()
           dragDroppedRef.current = true
@@ -6352,6 +6448,9 @@ window.__ModuleLoader__.load({
           } else {
             return
           }
+          if (zone !== 'into' && zone !== null && (isFolder
+            ? recencyReorderBlocked(groupParent(drag.source.id), groupParent(idPath))
+            : recencyReorderBlocked(drag.source.groupId, groupParent(idPath)))) { clearDragOver(); return }
           if (zone === null) {
             if (drag.over && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after')) {
               event.preventDefault()
@@ -6370,21 +6469,25 @@ window.__ModuleLoader__.load({
         },
         onDrop: (event) => {
           if (dragMatches('folder')) {
+            const over = drag.over && drag.over.kind === 'folder' && drag.over.target === idPath ? drag.over : null
+            if (orderBy === 'updated' && !over) return
+            const zone = over ? over.zone : 'into'
+            if (zone !== 'into' && recencyReorderBlocked(groupParent(drag.source.id), groupParent(idPath))) return
             event.preventDefault()
             event.stopPropagation()
             dragDroppedRef.current = true
-            const zone = drag.over && drag.over.kind === 'folder' && drag.over.target === idPath ? drag.over.zone : 'into'
             if (zone === 'before' || zone === 'after') commitFolderReorder(drag.source, idPath, zone)
             else commitFolderMoveInto(drag.source, idPath)
             return
           }
           if (!dragMatches('workspace')) return
           if (isOwnDescendantScope(diskScopeOf(idPath), drag.source.workspaceId)) return
+          const overZone = drag.over && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after') ? drag.over.zone : null
+          const zone = overZone || rowZone(event) || 'into'
+          if (zone !== 'into' && recencyReorderBlocked(drag.source.groupId, groupParent(idPath))) return
           event.preventDefault()
           event.stopPropagation()
           dragDroppedRef.current = true
-          const overZone = drag.over && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after') ? drag.over.zone : null
-          const zone = overZone || rowZone(event) || 'into'
           if (zone === 'before' || zone === 'after') commitWorkspaceLift(drag.source, idPath, zone)
           else commitWorkspaceMoveInto(idPath)
         },
@@ -7228,7 +7331,10 @@ window.__ModuleLoader__.load({
           // recurse here because raw items carry no .sub level.
           // flatWorkspaceEntry, never the raw item: see its note — the raw
           // one has no `leaf` and the row would render nameless.
-          for (const workspace of items || []) {
+          const flatWorkspaces = orderBy === 'updated'
+            ? orderWorkspaceListByRecency(items, (id) => workspaceActivityAt.get(id))
+            : (items || [])
+          for (const workspace of flatWorkspaces) {
             bodyRows.push(...renderWorkspaceEntry({ workspace: flatWorkspaceEntry(workspace) }, 0, wsPulseOf(workspace)))
           }
         } else {
@@ -8047,7 +8153,10 @@ window.__ModuleLoader__.load({
       // on screen — a batch of ghosts must never be offered for moving.
       const batchCount = liveSelectionIdsOf().length
 
-      return E('div', { className: cls('bw-root', couldLeaveGroup && 'bw-root-drop-out'), ...rootDropEvents },
+      // dsh-ssh and other list integrations seat themselves beside the local
+      // workspaces through this host marker (the same one the stock browser's
+      // list seat carries); without it they fall back to the sidebar scroll area.
+      return E('div', { className: cls('bw-root', couldLeaveGroup && 'bw-root-drop-out'), ...rootDropEvents, 'data-sidebar-list-area': '' },
         StyleNode(),
         // Copy-session-id notice (the dsh 0.2.1-alpha.5 menu mirror): the
         // official primitives Toast when this host ships it (body portal,

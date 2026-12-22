@@ -3,6 +3,18 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.51.6 — 2026-12-22
+
+**类型**:fix([issue #51](https://github.com/KannaKuron/dsh-better-workspace/issues/51):与 dsh-ssh 同装时侧栏通知挤压顶部导航;[issue #52](https://github.com/KannaKuron/dsh-better-workspace/issues/52):「最近更新」扩展到工作区与分组;#47 遗留的空 leading seat 会话错位)
+
+- **新会话错位**:v0.51.2 的按需行首格用 `leadingSeats.length > 0` 判断是否占位,但官方 `sidebar.session.row.leading` 的 `SessionScheduleMark` 常驻注册、无活动任务时返回 null。非 blank 的空闲行因此仍留下空的 `.bw-row-icon` 包装(16px + 6px gap),标题比 blank 的「新会话」右移 22px;有状态灯时看不出来,点开回到空闲后出现。会话行的 leading seat 包装改用 `.bw-row-icon.bw-leading-seat`,新增 `:empty { display:none }`;有状态点或实际 seat 内容时仍占位,nested 分组缩进格不受影响。
+- **#51**:`sidebar.workspaces` 根节点没有官方 `data-sidebar-list-area`,dsh-ssh 0.4.32 找不到官方 list area 后把 remote-projects host 作为 fallback 追加到 `[data-sidebar-scrollport]` 的 grid 第三项,宽度被压到 39px;「未配置 SSH 设备 / 去配置」竖排成 12×51 并叠到侧栏顶部「插件」导航上。`.bw-root` 现在暴露官方 `data-sidebar-list-area` 挂载标记;dsh-ssh 会找到 `.bw-tree` 并把通知座位挂在工作区列表末尾。修后通知 36×17 单行贴在列表下方,顶部导航「插件 / 自动化任务 / SSH / 更多」恢复正常,0 pageerror。
+- **#52**:「最近更新」现在同时排序工作区容器与显式分组(不再只排会话)。每个工作区取通过当前可见性筛选(归档筛选、单工作区覆盖、年龄窗口、搜索)的会话的最大 `updatedAt`,显式分组取其子树最大值,工作区含磁盘子层;同一层 group 与直属 workspace 按分数稳定混排(同分保持手动序,无分数后置),递归到每层。只在 `orderBy === 'updated'` 的展示层生效,不改写 registry 或 `reorderGroups` 持久序;「手动排序」完全保持原样。此模式下同容器重排拖拽被抑制(边界悬停清空,不把无悬停 fallback 成「放进组」),跨组 / 跨层成员移动仍可用。`AGENTS.md` / `README.md` / `README_EN.md` 同步排序与拖拽规则。
+- **测试**:`npm test` **150/150**(新增 leading seat 空占位、`data-sidebar-list-area`、递归排序 / 稳定性 / 磁盘子层 / 拖拽守卫断言)。
+- **真机验证**:DSH 0.3.0-rc.4 隔离 Web:官方的会话行 leading seat 无活动时 idle 行 labelX 22px 与 blank 同列,error 状态行保持 44px;「最近更新」下 gamma 工作区、排序组二、排序组一按活动时间递归重排,刷新保持,切回手动复原;手动拖拽仍写回,updated 同容器拖拽无 mutation、跨组 into 成功;dsh-ssh 0.4.32 同装时通知落位与侧栏恢复正常(前后 DOM 测量)。
+- **限制**:本轮真机为 DSH 0.3.0-rc.4 的 macOS 隔离 Web(含 dsh-ssh 0.4.32),未验证桌面 Electron 与 0.2.2-rc.x 旧代。
+- **链接**:[issue #51](https://github.com/KannaKuron/dsh-better-workspace/issues/51) · [issue #52](https://github.com/KannaKuron/dsh-better-workspace/issues/52) · [issue #47](https://github.com/KannaKuron/dsh-better-workspace/issues/47)
+
 ## v0.51.5 — 2026-12-18
 
 **类型**:fix([issue #50](https://github.com/KannaKuron/dsh-better-workspace/issues/50):深色主题下当前会话高亮难以辨认)

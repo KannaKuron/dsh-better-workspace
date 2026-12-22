@@ -2383,6 +2383,27 @@ test('issue #50: the current session has an accent tint and leading bar in both 
   assert.match(client, /'aria-current': current \? 'true' : undefined,/)
 })
 
+test('current session highlight: toggleable effect, 4 configurable styles, and content-aligned capsule', () => {
+  const client = clientText()
+  const styles = read('src/client.styles.js')
+  // Defaults ON with 'accent' so v0.51.5 behavior stays unchanged until opted out.
+  assert.match(client, /const currentHighlight = prefs\.currentHighlight !== false/)
+  assert.match(client, /const currentHighlight = prefsMap\.currentHighlight !== false/)
+  assert.match(client, /\['accent', 'pill', 'tint', 'outline'\]\.map/)
+  assert.match(client, /setting\(t\('settings\.currentHighlight'\),/)
+  assert.match(client, /setting\(t\('settings\.currentHighlightStyle'\),/)
+  assert.match(client, /'data-bw-current-highlight': currentHighlightAttr/)
+  // All non-default modes are styled in client.styles.js without mutating default rules.
+  for (const mode of ['minimal', 'pill', 'tint', 'outline']) {
+    assert.ok(styles.includes(`data-bw-current-highlight="${mode}"`), 'missing highlight mode CSS: ' + mode)
+  }
+  // Content-edge highlight trim leaves tree indent and empty leading spacer outside the capsule.
+  assert.match(styles, /\.bw-tree \.bw-session-row\.bw-row-current\{margin-inline-start:var\(--bw-indent,0px\);padding-inline-start:8px\}/)
+  assert.match(styles, /\.bw-tree \.bw-session-row\.bw-row-current:not\(\.bw-selecting\):has\(> \.bw-row-icon:not\(\.bw-leading-seat\):empty\)\{margin-inline-start:calc\(var\(--bw-indent,0px\) \+ 22px\)\}/)
+  // Settings row wraps cleanly so multi-option segmented controls never overlap labels.
+  assert.match(styles, /\.bw-setting-row\{[^}]*flex-wrap:wrap/)
+})
+
 test('auto style: two theme palettes, each ≥4.5 (normal-text AA) on its own background (v0.25.0)', () => {
   const { AUTO_COLOR_SLOTS, AUTO_COLOR_TOKENS, resolveAutoColor, resolveColorValue, isAutoColorToken, AUTO_ICON_POOL } = loadAutoStyle()
   // "内置定死十几个颜色": a dozen-plus, capped so a shuffled bag still reads as variety.

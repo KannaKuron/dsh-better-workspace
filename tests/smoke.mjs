@@ -2176,7 +2176,7 @@ test('leading seat: every shipped occupant renders, with or without inject (v0.2
   // and only a real dot or a seat that paints content shifts the title.
   assert.match(text, /const leadingMarker = showStatus && typeof ui\.StateDot === 'function'/)
   assert.match(text, /const hasLeading = !!leadingMarker \|\| selecting \|\| leadingSpacer/)
-  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: 'bw-row-icon bw-leading-seat'/)
+  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', !nested && 'bw-leading-seat'\)/)
   // Every foreign occupant renders behind the render-crash boundary.
   assert.match(text, /E\(QuietBoundary, \{ key: 'leading-seat-' \+ index \}/)
 })
@@ -2188,10 +2188,25 @@ test('leading seat: an occupant that renders null does not shift the title', () 
   // (ui-schedule registers globally and returns null without an active task).
   // The wrapper must collapse on :empty so the flex gap disappears with it.
   assert.match(styles, /'\.bw-row-icon\.bw-leading-seat:empty\{display:none\}'/)
-  assert.match(text, /className: 'bw-row-icon bw-leading-seat'/)
+  assert.match(text, /className: cls\('bw-row-icon', !nested && 'bw-leading-seat'\)/)
   // Only a nested spacer (under a session-group header) may reserve an empty
   // cell; top-level rows never reserve one just because a seat is registered.
   assert.match(text, /const leadingSpacer = nested && !leadingMarker && !selecting/)
+})
+
+test('leading seat: nested group rows keep their indent when a registered seat paints null (v0.51.7, issue #53)', () => {
+  const text = clientText()
+  // The shipped ui-schedule seat is registered on every sidebar session row
+  // and returns null when the session has no active task. markNode is still a
+  // non-empty ARRAY, so a grouped idle row takes the leadingMarker branch and
+  // never reaches leadingSpacer.
+  assert.match(text, /const markNode = !showStatus && !node\.archived && !node\.blank && leading\.length > 0/)
+  // Only the top-level wrapper may carry the CSS :empty collapse marker. The
+  // grouped wrapper must stay in layout: it is the title's indent cell under
+  // the SessionGroupRow, whose own row uses the same --bw-indent.
+  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', !nested && 'bw-leading-seat'\)/)
+  assert.doesNotMatch(text, /className: 'bw-row-icon bw-leading-seat'/)
+  assert.match(text, /if \(open\) out\.push\(\.\.\.renderSessionNode\(group, workspaceId, groupDepth, true\)\)/)
 })
 
 test('rc.2 shortcuts: the shadowed browser\'s request channel is consumed here (v0.23.0)', () => {

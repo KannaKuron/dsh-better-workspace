@@ -3,6 +3,17 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.51.7 — 2026-12-22
+
+**类型**:fix([issue #53](https://github.com/KannaKuron/dsh-better-workspace/issues/53):v0.51.6 误折叠会话分组内空闲会话的行首缩进格)
+
+- **根因**:官方 `sidebar.session.row.leading` 的 `SessionScheduleMark` 对每个会话常驻注册。无活动定时任务的非 blank 空闲会话渲染 `null`,但 `markNode` 仍是非空数组,`leadingMarker` 为 truthy,`nested` 会话因此不会进入 `leadingSpacer` 分支,而是输出空的 `.bw-row-icon.bw-leading-seat`;v0.51.6 的 `:empty{display:none}` 把这个 16px 格连同 6px gap 一起折叠,标题左移到与分组 chevron 相同的 x=34px。
+- **修复**:`SessionRow` 只对非 `nested` 的 `leadingMarker` 包装加 `bw-leading-seat` 折叠标记。分组内的包装始终留在布局内,即使注册的 seat 渲染 null 也保留 16px 缩进格;顶层空 seat 仍会被折叠,blank 与顶层非 blank 空闲会话标题保持同列。
+- **测试**:`npm test` **151/151**(新增 issue #53 源码回归断言:leadingMarker 分支按 `nested` 区分折叠类,旧无条件类名消失,并锁定会话组子节点以 `nested=true` 渲染)。
+- **真机验证**:DSH 0.3.0-rc.4 隔离 Web,真实 `groups.json` 组夹具配 blank / 顶层空闲 / 组内空闲三条会话。npm 已发布 v0.51.6 基线中组内空闲行 labelX 34px、空 leading span `display:none`;修复后 labelX 56px、16px `bw-row-icon` 占位恢复。顶层 blank 与顶层空闲 labelX 均 22px,0 pageerror / 0 console error。
+- **限制**:本轮真机为 DSH 0.3.0-rc.4 的 macOS 隔离 Web,未验证桌面 Electron 与 0.2.2-rc.x 旧代。
+- **链接**:[issue #53](https://github.com/KannaKuron/dsh-better-workspace/issues/53)
+
 ## v0.51.6 — 2026-12-22
 
 **类型**:fix([issue #51](https://github.com/KannaKuron/dsh-better-workspace/issues/51):与 dsh-ssh 同装时侧栏通知挤压顶部导航;[issue #52](https://github.com/KannaKuron/dsh-better-workspace/issues/52):「最近更新」扩展到工作区与分组;#47 遗留的空 leading seat 会话错位)

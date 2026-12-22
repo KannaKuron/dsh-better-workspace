@@ -134,8 +134,9 @@ window.__ModuleLoader__.load({
       'body:not([data-ds-dark-theme]) .bw-session-row.bw-row-current{box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary,#4176e6)}',
       '',
       '.bw-row-icon{flex:none;width:16px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary,#9a9a9a)}',
-      // A registered leading seat may render null for a session. Collapse the
-      // empty wrapper so neither its 16px cell nor the flex gap shifts the title.
+      // A top-level registered leading seat may render null for a session.
+      // Collapse that empty wrapper so neither its 16px cell nor the flex gap
+      // shifts the title. Grouped rows deliberately do not receive this class.
       '.bw-row-icon.bw-leading-seat:empty{display:none}',
       '.bw-chevron{flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-caption,#adb2b8)}',
       '.bw-chevron-open .bw-arrow{transform:rotate(90deg)}',

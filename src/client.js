@@ -3060,11 +3060,11 @@ window.__ModuleLoader__.load({
         : null
       // The leading cell exists only while it paints a marker. An idle
       // top-level row starts its title in the folder column instead of
-      // reserving an empty status slot. Grouped sessions keep a cell so their
-      // titles line up under the group header. A registered seat may render
-      // null for this session (the shipped schedule mark does when no task is
-      // active); its empty wrapper is collapsed in CSS so registration alone
-      // never shifts the title.
+      // reserving an empty status slot. Grouped sessions always keep a cell so
+      // their titles line up under the group header, even when a registered
+      // seat renders null (the shipped schedule mark does when no task is
+      // active). Only top-level wrappers carry the `.bw-leading-seat` collapse
+      // class; collapsing a grouped wrapper would remove its indent cell.
       const leadingMarker = showStatus && typeof ui.StateDot === 'function'
         ? (state === 'ongoing' && breathing
           ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
@@ -3210,7 +3210,7 @@ window.__ModuleLoader__.load({
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
         leadingMarker
-          ? E('span', { className: 'bw-row-icon bw-leading-seat', title: primary ? primary.label : undefined }, leadingMarker)
+          ? E('span', { className: cls('bw-row-icon', !nested && 'bw-leading-seat'), title: primary ? primary.label : undefined }, leadingMarker)
           : leadingSpacer
             ? E('span', { className: 'bw-row-icon', 'aria-hidden': true })
             : null,

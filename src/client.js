@@ -2996,7 +2996,7 @@ window.__ModuleLoader__.load({
       return { onPointerEnter: () => {}, onPointerLeave: () => {} }
     }
 
-    function SessionRow({ node, depth, nested, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    function SessionRow({ node, depth, nested, indentLeading, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = node.leaf || node.title
       // Archived rows answer every status entry as unread-free (official
       // {...node, completed:false}) and drop the idle placeholder.
@@ -3058,19 +3058,21 @@ window.__ModuleLoader__.load({
             t: seat.t,
           })))
         : null
-      // The leading cell exists only while it paints a marker. An idle
-      // top-level row starts its title in the folder column instead of
-      // reserving an empty status slot. Grouped sessions always keep a cell so
-      // their titles line up under the group header, even when a registered
-      // seat renders null (the shipped schedule mark does when no task is
-      // active). Only top-level wrappers carry the `.bw-leading-seat` collapse
-      // class; collapsing a grouped wrapper would remove its indent cell.
+      // The leading cell exists only while it paints a marker by default. An
+      // idle top-level row starts its title in the folder column instead of
+      // reserving an empty status slot. Grouped sessions (`nested`) — and
+      // workspace-direct sessions when the user turns on `indentSessions`
+      // (`indentLeading`) — always keep the 16px leading cell so their titles
+      // line up under the parent header, even when a registered seat renders
+      // null (the shipped schedule mark does when no task is active). Only rows
+      // without `keepLeading` carry the `.bw-leading-seat` collapse class.
       const leadingMarker = showStatus && typeof ui.StateDot === 'function'
         ? (state === 'ongoing' && breathing
           ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
           : E(ui.StateDot, { state: primary.state }))
         : markNode
-      const leadingSpacer = nested && !leadingMarker && !selecting
+      const keepLeading = !!(nested || indentLeading)
+      const leadingSpacer = keepLeading && !leadingMarker && !selecting
       const hasLeading = !!leadingMarker || selecting || leadingSpacer
       // Official alpha.2 row-trailing strip: a list seat nested INSIDE the
       // row, between the time cell and the pin marker, hidden while the hover
@@ -3210,7 +3212,7 @@ window.__ModuleLoader__.load({
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
         leadingMarker
-          ? E('span', { className: cls('bw-row-icon', !nested && 'bw-leading-seat'), title: primary ? primary.label : undefined }, leadingMarker)
+          ? E('span', { className: cls('bw-row-icon', !keepLeading && 'bw-leading-seat'), title: primary ? primary.label : undefined }, leadingMarker)
           : leadingSpacer
             ? E('span', { className: 'bw-row-icon', 'aria-hidden': true })
             : null,
@@ -4028,6 +4030,9 @@ window.__ModuleLoader__.load({
       const density = densityRaw === 'compact' || densityRaw === 'roomy' ? densityRaw : 'comfortable'
       // Session count badge: the shipped sidebar retired it; default OFF.
       const showCount = prefs.showCount === true
+      // Optional 16px leading spacer on workspace-direct sessions (matching the
+      // shipped Rows.tsx slot) so titles align under the workspace name; OFF by default.
+      const indentSessions = prefs.indentSessions === true
       // Grouping strategy (v0.21.0, issue #7): rides the view store top-level
       // key next to groupBy/orderBy and stays browser-local, like every other
       // view option. The legacy workspaceTitleSlash boolean is consulted only
@@ -4160,6 +4165,16 @@ window.__ModuleLoader__.load({
             onClick: () => { setPref('showCount', !showCount) },
           }, E('span', { className: 'bw-switch-thumb' })),
           t('settings.showCount.hint')),
+        setting(t('settings.indentSessions'),
+          E('button', {
+            type: 'button',
+            role: 'switch',
+            'aria-checked': indentSessions,
+            'aria-label': t('settings.indentSessions'),
+            className: cls('bw-switch', indentSessions && 'bw-switch-on'),
+            onClick: () => { setPref('indentSessions', !indentSessions) },
+          }, E('span', { className: 'bw-switch-thumb' })),
+          t('settings.indentSessions.hint')),
         setting(t('settings.autoStyle'),
           E('button', {
             type: 'button',
@@ -4725,6 +4740,7 @@ window.__ModuleLoader__.load({
       const densityRaw = String(prefsMap.density || 'comfortable')
       const density = densityRaw === 'compact' || densityRaw === 'roomy' ? densityRaw : 'comfortable'
       const showCount = prefsMap.showCount === true
+      const indentSessions = prefsMap.indentSessions === true
       // Dual-write wrappers: every preference mutation lands in the local
       // store (immediate echo + fallback) AND, for the four Config fields, the
       // current profile's ConfigForm. Computed from the CURRENT rendered values.
@@ -6960,7 +6976,7 @@ window.__ModuleLoader__.load({
             key: 'lim-' + id,
             type: 'button',
             className: 'bw-row bw-overflow-row',
-            style: { paddingLeft: 8 + depth * 12 },
+            style: { paddingLeft: 8 + depth * 12 + (indentSessions ? 22 : 0) },
             'aria-expanded': showLess,
             onClick: () => setLimitLifted((current) => {
               if (showLess) {
@@ -7032,6 +7048,7 @@ window.__ModuleLoader__.load({
           node: session,
           depth,
           nested,
+          indentLeading: indentSessions && workspaceId !== undefined,
           current: currentId === session.id,
           now,
           onOpen: (id) => open(id),

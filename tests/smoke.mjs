@@ -1551,6 +1551,7 @@ test('workspace overflow progressively shows five rows, then offers one local re
   const hasActiveQuota = source.includes('countActive, extra = 0')
   const render = new Function('state', 'workspace', 'options', `
     const { countActive, searching, sessionLimit } = options;
+    const indentSessions = options.indentSessions === true;
     const currentId = undefined, normalizedQuery = 'history';
     const limitLifted = state.lifted;
     const setLimitLifted = apply => { state.lifted = apply(state.lifted) };
@@ -2176,7 +2177,7 @@ test('leading seat: every shipped occupant renders, with or without inject (v0.2
   // and only a real dot or a seat that paints content shifts the title.
   assert.match(text, /const leadingMarker = showStatus && typeof ui\.StateDot === 'function'/)
   assert.match(text, /const hasLeading = !!leadingMarker \|\| selecting \|\| leadingSpacer/)
-  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', !nested && 'bw-leading-seat'\)/)
+  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', !keepLeading && 'bw-leading-seat'\)/)
   // Every foreign occupant renders behind the render-crash boundary.
   assert.match(text, /E\(QuietBoundary, \{ key: 'leading-seat-' \+ index \}/)
 })
@@ -2188,10 +2189,13 @@ test('leading seat: an occupant that renders null does not shift the title', () 
   // (ui-schedule registers globally and returns null without an active task).
   // The wrapper must collapse on :empty so the flex gap disappears with it.
   assert.match(styles, /'\.bw-row-icon\.bw-leading-seat:empty\{display:none\}'/)
-  assert.match(text, /className: cls\('bw-row-icon', !nested && 'bw-leading-seat'\)/)
-  // Only a nested spacer (under a session-group header) may reserve an empty
-  // cell; top-level rows never reserve one just because a seat is registered.
-  assert.match(text, /const leadingSpacer = nested && !leadingMarker && !selecting/)
+  assert.match(text, /const keepLeading = !!\(nested \|\| indentLeading\)/)
+  assert.match(text, /className: cls\('bw-row-icon', !keepLeading && 'bw-leading-seat'\)/)
+  // Only rows with keepLeading (nested under a session-group header, or
+  // workspace-direct rows when the opt-in indentSessions preference is on)
+  // reserve an empty cell; default top-level rows never reserve one just
+  // because a seat is registered.
+  assert.match(text, /const leadingSpacer = keepLeading && !leadingMarker && !selecting/)
 })
 
 test('leading seat: nested group rows keep their indent when a registered seat paints null (v0.51.7, issue #53)', () => {
@@ -2201,12 +2205,27 @@ test('leading seat: nested group rows keep their indent when a registered seat p
   // non-empty ARRAY, so a grouped idle row takes the leadingMarker branch and
   // never reaches leadingSpacer.
   assert.match(text, /const markNode = !showStatus && !node\.archived && !node\.blank && leading\.length > 0/)
-  // Only the top-level wrapper may carry the CSS :empty collapse marker. The
-  // grouped wrapper must stay in layout: it is the title's indent cell under
+  // Only rows without keepLeading may carry the CSS :empty collapse marker.
+  // The grouped wrapper must stay in layout: it is the title's indent cell under
   // the SessionGroupRow, whose own row uses the same --bw-indent.
-  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', !nested && 'bw-leading-seat'\)/)
+  assert.match(text, /const keepLeading = !!\(nested \|\| indentLeading\)/)
+  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', !keepLeading && 'bw-leading-seat'\)/)
   assert.doesNotMatch(text, /className: 'bw-row-icon bw-leading-seat'/)
   assert.match(text, /if \(open\) out\.push\(\.\.\.renderSessionNode\(group, workspaceId, groupDepth, true\)\)/)
+})
+
+test('opt-in workspace session indentation: keeps the 16px leading cell under workspaces only', () => {
+  const text = clientText()
+  // Defaults OFF so existing top-level compact alignment stays unchanged.
+  assert.match(text, /const indentSessions = prefs\.indentSessions === true/)
+  assert.match(text, /const indentSessions = prefsMap\.indentSessions === true/)
+  // Exposed as a switch in the settings card.
+  assert.match(text, /setting\(t\('settings\.indentSessions'\),/)
+  assert.match(text, /setPref\('indentSessions', !indentSessions\)/)
+  // Applied only to workspace-owned rows (flat and Ungrouped pass no workspaceId).
+  assert.match(text, /indentLeading: indentSessions && workspaceId !== undefined,/)
+  // Overflow toggle aligns with the indented session titles.
+  assert.match(text, /paddingLeft: 8 \+ depth \* 12 \+ \(indentSessions \? 22 : 0\)/)
 })
 
 test('rc.2 shortcuts: the shadowed browser\'s request channel is consumed here (v0.23.0)', () => {
@@ -3214,7 +3233,7 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     const renderSessionRow = node => node.title
     const hasDeclared = () => false, sessionSlash = false, sessFolders = {}
     const sessionLimit = 5, countActive = false, currentId = undefined, normalizedQuery = 'no match'
-    const sessionPosition = 'before'
+    const sessionPosition = 'before', indentSessions = false
     const limitLifted = state.lifted
     const setLimitLifted = update => { state.lifted = update(state.lifted) }
     const sessionsOpenOf = id => state.open[id] !== false

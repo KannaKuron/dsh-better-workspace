@@ -1956,8 +1956,8 @@ test('v0.47.0: new-group dialog picks a parent id and writes one group record', 
     'the dialog follows the live view mode')
   assert.match(text, /if \(treeView\) return \{ hint: t\('group\.new\.pickWorkspace'\), nodes: sessNodesOf\(rawTree\) \}/,
     'tree view: session layer walks the tree')
-  assert.match(text, /const rawTree = React\.useMemo\(\(\) => buildTree\(\n        items,\n        groupBy === 'workspace' && workspaceGroupMode !== 'disk' \? 'slash' : workspaceGroupMode,\n        wsFolders,\n        folderOrderMap,\n        groups,\n      \)/,
-    'the dialog walks the uncompressed tree with the persisted groups')
+  assert.match(text, /const rawTree = React\.useMemo\(\(\) => \{\n        const built = buildTree\(\n          items,\n          groupBy === 'workspace' && workspaceGroupMode !== 'disk' \? 'slash' : workspaceGroupMode,\n          wsFolders,\n          folderOrderMap,\n          groups,\n        \)\n        return orderBy === 'updated' \? orderWorkspaceTreeByRecency\(built, \(id\) => workspaceActivityAt\.get\(id\)\) : built/,
+    'the dialog walks the uncompressed tree with the persisted groups and the shared last-updated order')
   assert.match(text, /const folderLabelOf = \(node\) => String\(node\.name \|\| \(Array\.isArray\(node\.segs\)/, 'labels survive a node shape that carries segs but no name')
   assert.match(text, /const sessNodesOf = \(node\) => \{/, 'the recursive walk exists')
   assert.match(text, /for \(const f of node\.folders \|\| \[\]\) out\.push\(\.\.\.sessNodesOf\(f\)\)/,
@@ -2173,12 +2173,25 @@ test('leading seat: every shipped occupant renders, with or without inject (v0.2
   // row's own primary state is idle, and never on an archived/blank row.
   assert.match(text, /const markNode = !showStatus && !node\.archived && !node\.blank && leading\.length > 0/)
   // The cell itself is conditional: an idle row has no empty status slot,
-  // and only a real dot/leading seat shifts the title to the right.
+  // and only a real dot or a seat that paints content shifts the title.
   assert.match(text, /const leadingMarker = showStatus && typeof ui\.StateDot === 'function'/)
   assert.match(text, /const hasLeading = !!leadingMarker \|\| selecting \|\| leadingSpacer/)
-  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: 'bw-row-icon'/)
+  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: 'bw-row-icon bw-leading-seat'/)
   // Every foreign occupant renders behind the render-crash boundary.
   assert.match(text, /E\(QuietBoundary, \{ key: 'leading-seat-' \+ index \}/)
+})
+
+test('leading seat: an occupant that renders null does not shift the title', () => {
+  const text = clientText()
+  const styles = read('src/client.styles.js')
+  // A seat can be in the ledger while rendering nothing for this session
+  // (ui-schedule registers globally and returns null without an active task).
+  // The wrapper must collapse on :empty so the flex gap disappears with it.
+  assert.match(styles, /'\.bw-row-icon\.bw-leading-seat:empty\{display:none\}'/)
+  assert.match(text, /className: 'bw-row-icon bw-leading-seat'/)
+  // Only a nested spacer (under a session-group header) may reserve an empty
+  // cell; top-level rows never reserve one just because a seat is registered.
+  assert.match(text, /const leadingSpacer = nested && !leadingMarker && !selecting/)
 })
 
 test('rc.2 shortcuts: the shadowed browser\'s request channel is consumed here (v0.23.0)', () => {
@@ -2883,6 +2896,111 @@ test('flat last-updated order is global, preserving blank and pinned sections', 
   assert.deepEqual(withoutPins.map(s => s.id), [
     'blank', 'loose-newest', 'b-recent', 'b-pin', 'a-pin', 'a-old',
   ])
+})
+test('issue #52: last-updated orders workspace containers and groups to the active subtree', () => {
+  const text = clientText()
+  const helpers = new Function(text.slice(
+    text.indexOf('const basename ='),
+    text.indexOf('const splitPlainSegs ='),
+  ) + text.slice(
+    text.indexOf('const splitPlainSegs ='),
+    text.indexOf('const normPath ='),
+  ) + text.slice(
+    text.indexOf('const DISK_SEP ='),
+    text.indexOf('const countWorkspaces ='),
+  ) + text.slice(
+    text.indexOf('const groupOrderCompare ='),
+    text.indexOf('// rc.1: the shared context menu'),
+  ) + '\nreturn { buildTree, orderWorkspaceTreeByRecency, orderWorkspaceListByRecency }')()
+  const { buildTree, orderWorkspaceTreeByRecency, orderWorkspaceListByRecency } = helpers
+
+  const items = [
+    { workspaceId: 'a', title: 'A', path: '/repo/a' },
+    { workspaceId: 'b', title: 'B', path: '/repo/b' },
+    { workspaceId: 'c', title: 'C', path: '/repo/c' },
+    { workspaceId: 'd', title: 'D', path: '/repo/d' },
+  ]
+  const groups = {
+    version: 1,
+    revision: 1,
+    sessionGroups: {},
+    sessionMembers: {},
+    workspaceGroups: {
+      g1: { scopeKey: '', parentId: null, name: 'G1', order: 0 },
+      g1a: { scopeKey: '', parentId: 'g1', name: 'G1A', order: 0 },
+      g1b: { scopeKey: '', parentId: 'g1', name: 'G1B', order: 1 },
+      g2: { scopeKey: '', parentId: null, name: 'G2', order: 1 },
+    },
+    workspaceMembers: {
+      a: { scopeKey: '', groupId: 'g1a' },
+      b: { scopeKey: '', groupId: 'g1b' },
+      c: { scopeKey: '', groupId: 'g2' },
+    },
+    migration: {},
+  }
+  const activity = { a: 15, b: 70, c: 50, d: 70 }
+  const labelOfSeq = (tree) => tree.seq.map((row) => (row.kind === 'ws'
+    ? row.entry.workspaceId.toUpperCase() : row.node.name))
+  const manual = buildTree(items, 'slash', null, null, groups)
+  assert.deepEqual(labelOfSeq(manual), ['G1', 'G2', 'D'], 'manual keeps the registry and group order')
+  assert.deepEqual(manual.folders[0].folders.map((f) => f.name), ['G1A', 'G1B'])
+
+  assert.equal(orderWorkspaceTreeByRecency(manual, (id) => activity[id]), manual)
+  assert.deepEqual(labelOfSeq(manual), ['G1', 'D', 'G2'], 'groups and bare workspaces are ranked together')
+  assert.deepEqual(manual.folders[0].folders.map((f) => f.name), ['G1B', 'G1A'],
+    'a nested group ranks by the newest session in its own subtree')
+  assert.equal(manual.folders[0].activityAt, 70)
+  assert.equal(manual.folders[1].activityAt, 50)
+  assert.equal(manual.activityAt, 70)
+
+  const tied = buildTree(items, 'slash', null, null, groups)
+  orderWorkspaceTreeByRecency(tied, (id) => activity[id])
+  assert.deepEqual(labelOfSeq(tied), ['G1', 'D', 'G2'], 'ties keep the pre-sort order (G1 before D)')
+  const zero = buildTree(items, 'slash', null, null, groups)
+  orderWorkspaceTreeByRecency(zero, () => 0)
+  assert.deepEqual(labelOfSeq(zero), ['G1', 'G2', 'D'], 'no activity writes nothing over the manual order')
+  assert.deepEqual(orderWorkspaceListByRecency(items, (id) => activity[id]).map((w) => w.workspaceId),
+    ['b', 'd', 'c', 'a'], 'the official flat workspace view gets the same stable recency sort')
+
+  const diskItems = [
+    { workspaceId: 'c', title: 'C', path: '/repo/c' },
+    { workspaceId: 'd', title: 'D', path: '/repo/d' },
+    { workspaceId: 'a', title: 'A', path: '/repo/a' },
+    { workspaceId: 'b', title: 'B', path: '/repo/a/b' },
+  ]
+  const disk = buildTree(diskItems, 'disk')
+  assert.deepEqual(disk.workspaces.map((w) => w.workspaceId), ['c', 'd', 'a'])
+  orderWorkspaceTreeByRecency(disk, (id) => ({ a: 10, b: 90, c: 50, d: 40 }[id]))
+  assert.deepEqual(disk.workspaces.map((w) => w.workspaceId), ['a', 'c', 'd'],
+    'a disk child activity lifts its owning parent workspace')
+  assert.equal(disk.activityAt, 90)
+  assert.equal(disk.workspaces[0].sub.activityAt, 90)
+
+  assert.match(text, /if \(orderBy !== 'updated' \|\| !list \|\| !list\.byId\) return latestById/)
+  assert.match(text, /if \(!sessionVisible\(summary, currentId, archivedSet, filter\)\) continue\n            \/\/ The same age filter as visibleSessionsOf/)
+  assert.equal((text.match(/orderWorkspaceTreeByRecency\(built, \(id\) => workspaceActivityAt\.get\(id\)\)/g) || []).length, 2,
+    'both the rendered tree and the new-group dialog tree use the shared recency order')
+  assert.match(text, /const flatWorkspaces = orderBy === 'updated'\n            \? orderWorkspaceListByRecency\(items, \(id\) => workspaceActivityAt\.get\(id\)\)\n            : \(items \|\| \[\]\)/)
+  // A recency sort owns the order within a container: a same-container drop
+  // would only write the hidden manual order. Such anchors are refused;
+  // cross-group/parent membership drops stay available like sessDropHalf.
+  assert.match(text, /const recencyReorderBlocked = \(sourceContainer, targetContainer\) => orderBy === 'updated' && \(sourceContainer \|\| null\) === \(targetContainer \|\| null\)/)
+  assert.equal((text.match(/recencyReorderBlocked\(/g) || []).length, 6)
+  assert.equal((text.match(/clearDragOver\(\)/g) || []).length, 2,
+    'a refused hover clears any previous highlight instead of leaving a stale target')
+  assert.match(text, /if \(recencyReorderBlocked\(drag\.source\.groupId, workspace\.groupId\)\) \{ clearDragOver\(\); return \}/)
+  assert.match(text, /if \(zone !== 'into' && recencyReorderBlocked\(groupParent\(drag\.source\.id\), groupParent\(idPath\)\)\) return/)
+  assert.match(text, /if \(zone !== 'into' && recencyReorderBlocked\(drag\.source\.groupId, groupParent\(idPath\)\)\) return/)
+  assert.match(text, /if \(orderBy === 'updated' && !over\) return\n            const zone = over \? over\.zone : 'into'/,
+    'a blocked folder edge must not fall back to an implicit into drop just because over was cleared')
+})
+
+test('issue #51: the sidebar root exposes the official sidebar list mount point', () => {
+  const text = clientText()
+  assert.match(text, /cls\('bw-root', couldLeaveGroup && 'bw-root-drop-out'\), \.\.\.rootDropEvents, 'data-sidebar-list-area': '' \}/,
+    'dsh-ssh seats its remote-project list inside the workspace tree through this marker, not the scrollport')
+  assert.equal((text.match(/'data-sidebar-list-area'/g) || []).length, 1,
+    'one mount marker on the single sidebar root')
 })
 
 /**

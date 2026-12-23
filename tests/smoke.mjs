@@ -2172,41 +2172,61 @@ test('leading seat: every shipped occupant renders, with or without inject (v0.2
   // Shipped row rule: the leading cell belongs to the list only while the
   // row's own primary state is idle, and never on an archived/blank row.
   assert.match(text, /const markNode = !showStatus && !node\.archived && !node\.blank && leading\.length > 0/)
-  // The cell itself is conditional: an idle row has no empty status slot,
-  // and only a real dot or a seat that paints content shifts the title.
+  // Workspace-tree rows reserve a cell while idle; outside that tree, only a
+  // real dot or a seat that paints content shifts the title.
   assert.match(text, /const leadingMarker = showStatus && typeof ui\.StateDot === 'function'/)
-  assert.match(text, /const hasLeading = !!leadingMarker \|\| selecting \|\| leadingSpacer/)
-  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', !nested && 'bw-leading-seat'\)/)
+  assert.match(text, /const \{ spacer: leadingSpacer, hasLeading, hideIfEmpty: hideEmptyLeading \} = leadingSeatLayout\(reserveLeading, leadingMarker, selecting\)/)
+  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', hideEmptyLeading && 'bw-leading-seat'\)/)
   // Every foreign occupant renders behind the render-crash boundary.
   assert.match(text, /E\(QuietBoundary, \{ key: 'leading-seat-' \+ index \}/)
 })
 
-test('leading seat: an occupant that renders null does not shift the title', () => {
+const loadLeadingSeatLayout = () => {
+  const text = read('src/client.js')
+  const start = text.indexOf('    function leadingSeatLayout(')
+  const end = text.indexOf('    function SessionRow(', start)
+  assert.ok(start !== -1 && end > start, 'leadingSeatLayout slice')
+  return new Function(text.slice(start, end) + '\nreturn leadingSeatLayout')()
+}
+
+test('leading seat: an empty occupant collapses only outside a workspace', () => {
   const text = clientText()
   const styles = read('src/client.styles.js')
+  const layout = loadLeadingSeatLayout()
   // A seat can be in the ledger while rendering nothing for this session
   // (ui-schedule registers globally and returns null without an active task).
-  // The wrapper must collapse on :empty so the flex gap disappears with it.
+  // Such a wrapper may collapse on :empty only when the row has no workspace
+  // indent cell to preserve.
   assert.match(styles, /'\.bw-row-icon\.bw-leading-seat:empty\{display:none\}'/)
-  assert.match(text, /className: cls\('bw-row-icon', !nested && 'bw-leading-seat'\)/)
-  // Only a nested spacer (under a session-group header) may reserve an empty
-  // cell; top-level rows never reserve one just because a seat is registered.
-  assert.match(text, /const leadingSpacer = nested && !leadingMarker && !selecting/)
+  assert.match(text, /className: cls\('bw-row-icon', hideEmptyLeading && 'bw-leading-seat'\)/)
+  assert.deepEqual(layout(false, [null], false), { spacer: false, hasLeading: true, hideIfEmpty: true })
+  assert.deepEqual(layout(false, null, false), { spacer: false, hasLeading: false, hideIfEmpty: false })
+  assert.deepEqual(layout(true, null, false), { spacer: true, hasLeading: true, hideIfEmpty: false })
+  assert.deepEqual(layout(true, [null], false), { spacer: false, hasLeading: true, hideIfEmpty: false })
+  assert.deepEqual(layout(true, [null], true), { spacer: false, hasLeading: true, hideIfEmpty: false })
 })
 
-test('leading seat: nested group rows keep their indent when a registered seat paints null (v0.51.7, issue #53)', () => {
+test('leading seat: workspace-tree rows keep their title cell, including depth-zero children', () => {
   const text = clientText()
-  // The shipped ui-schedule seat is registered on every sidebar session row
-  // and returns null when the session has no active task. markNode is still a
-  // non-empty ARRAY, so a grouped idle row takes the leadingMarker branch and
-  // never reaches leadingSpacer.
+  const layout = loadLeadingSeatLayout()
   assert.match(text, /const markNode = !showStatus && !node\.archived && !node\.blank && leading\.length > 0/)
-  // Only the top-level wrapper may carry the CSS :empty collapse marker. The
-  // grouped wrapper must stay in layout: it is the title's indent cell under
-  // the SessionGroupRow, whose own row uses the same --bw-indent.
-  assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', !nested && 'bw-leading-seat'\)/)
+  // A row in the workspace tree may be at depth zero (top-level workspace
+  // child) or any deeper level (nested workspace or session group). Tree
+  // membership, not depth or SessionGroupRow recursion, decides whether the
+  // idle title cell stays in layout; ungrouped and flat-list rows do not.
+  assert.match(text, /function SessionRow\(\{ node, depth, reserveLeading, current, onOpen,/)
+  assert.equal(layout(true, [null], false).hasLeading, true)
+  assert.equal(layout(true, [null], false).hideIfEmpty, false)
+  assert.match(text, /reserveLeading: workspaceId !== undefined,/)
+  assert.match(text, /const renderSessionRow = \(session, depth, workspaceId, selectScopeId\) => \{/)
+  assert.match(text, /const renderSessionNode = \(node, workspaceId, depth\) => \{/)
+  assert.match(text, /if \(open\) out\.push\(\.\.\.renderSessionNode\(group, workspaceId, groupDepth\)\)/)
+  assert.match(text, /for \(const s of view\.sessions\) out\.push\(renderSessionRow\(s, depth, workspaceId\)\)/)
+  assert.match(text, /const out = renderSessionNode\(hideFilteredSessionGroups\(limitedTree, fullTree, getGroupState\(\), id, workspace\.sessionIds\), id, depth\)/)
+  assert.match(text, /return ordered\.map\(\(s\) => renderSessionRow\(\{ \.\.\.s, leaf: s\.title \}, 0, undefined, ownerIndex\.get\(s\.id\)\)\)/)
+  assert.match(text, /for \(const s of visible\) rows\.push\(renderSessionRow\(s, 0\)\)/)
   assert.doesNotMatch(text, /className: 'bw-row-icon bw-leading-seat'/)
-  assert.match(text, /if \(open\) out\.push\(\.\.\.renderSessionNode\(group, workspaceId, groupDepth, true\)\)/)
+  assert.doesNotMatch(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', !nested/)
 })
 
 test('rc.2 shortcuts: the shadowed browser\'s request channel is consumed here (v0.23.0)', () => {

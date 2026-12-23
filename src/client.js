@@ -4033,6 +4033,12 @@ window.__ModuleLoader__.load({
       const density = densityRaw === 'compact' || densityRaw === 'roomy' ? densityRaw : 'comfortable'
       // Session count badge: the shipped sidebar retired it; default OFF.
       const showCount = prefs.showCount === true
+      // Current-session highlight effect (default ON with 'accent' matching v0.51.5;
+      // OFF switches to minimal neutral fill; ON supports accent/pill/tint/outline).
+      const currentHighlight = prefs.currentHighlight !== false
+      const highlightStyleRaw = String(prefs.currentHighlightStyle || 'accent')
+      const currentHighlightStyle = highlightStyleRaw === 'pill' || highlightStyleRaw === 'tint' || highlightStyleRaw === 'outline'
+        ? highlightStyleRaw : 'accent'
       // Grouping strategy (v0.21.0, issue #7): rides the view store top-level
       // key next to groupBy/orderBy and stays browser-local, like every other
       // view option. The legacy workspaceTitleSlash boolean is consulted only
@@ -4165,6 +4171,26 @@ window.__ModuleLoader__.load({
             onClick: () => { setPref('showCount', !showCount) },
           }, E('span', { className: 'bw-switch-thumb' })),
           t('settings.showCount.hint')),
+        setting(t('settings.currentHighlight'),
+          E('button', {
+            type: 'button',
+            role: 'switch',
+            'aria-checked': currentHighlight,
+            'aria-label': t('settings.currentHighlight'),
+            className: cls('bw-switch', currentHighlight && 'bw-switch-on'),
+            onClick: () => { setPref('currentHighlight', !currentHighlight) },
+          }, E('span', { className: 'bw-switch-thumb' })),
+          t('settings.currentHighlight.hint')),
+        currentHighlight ? setting(t('settings.currentHighlightStyle'),
+          E('div', { className: 'bw-seg' },
+            ['accent', 'pill', 'tint', 'outline'].map((mode) =>
+              E('button', {
+                type: 'button',
+                key: mode,
+                className: cls('bw-seg-btn', currentHighlightStyle === mode && 'bw-seg-btn-active'),
+                onClick: () => { setPref('currentHighlightStyle', mode) },
+              }, t('settings.currentHighlightStyle.' + mode)))),
+          t('settings.currentHighlightStyle.hint')) : null,
         setting(t('settings.autoStyle'),
           E('button', {
             type: 'button',
@@ -4730,6 +4756,11 @@ window.__ModuleLoader__.load({
       const densityRaw = String(prefsMap.density || 'comfortable')
       const density = densityRaw === 'compact' || densityRaw === 'roomy' ? densityRaw : 'comfortable'
       const showCount = prefsMap.showCount === true
+      const currentHighlight = prefsMap.currentHighlight !== false
+      const highlightStyleRaw = String(prefsMap.currentHighlightStyle || 'accent')
+      const currentHighlightAttr = !currentHighlight
+        ? 'minimal'
+        : (highlightStyleRaw === 'pill' || highlightStyleRaw === 'tint' || highlightStyleRaw === 'outline' ? highlightStyleRaw : '')
       // Dual-write wrappers: every preference mutation lands in the local
       // store (immediate echo + fallback) AND, for the four Config fields, the
       // current profile's ConfigForm. Computed from the CURRENT rendered values.
@@ -8275,7 +8306,7 @@ window.__ModuleLoader__.load({
           // instead of gliding — official resetKey semantics.
           resetKey: JSON.stringify([density, showCount, searching, archivedOnly, normalizedQuery]),
           innerRef: treeRef,
-          attrs: { 'data-bw-density': density, ...(showCount ? { 'data-bw-count': '' } : {}) },
+          attrs: { 'data-bw-density': density, ...(showCount ? { 'data-bw-count': '' } : {}), ...(currentHighlightAttr ? { 'data-bw-current-highlight': currentHighlightAttr } : {}) },
         }, bodyRows),
         dialogElement,
         (ctx !== null && typeof ui.Menu === 'function') ? E(ui.Menu, {

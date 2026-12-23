@@ -4033,8 +4033,8 @@ window.__ModuleLoader__.load({
       const density = densityRaw === 'compact' || densityRaw === 'roomy' ? densityRaw : 'comfortable'
       // Session count badge: the shipped sidebar retired it; default OFF.
       const showCount = prefs.showCount === true
-      // Current-session highlight effect (default ON with 'accent' matching v0.51.5;
-      // OFF switches to minimal neutral fill; ON supports accent/pill/tint/outline).
+      // Current-session highlight: ON keeps the accent family and supports
+      // accent/pill/tint/outline; OFF switches to the minimal neutral fill.
       const currentHighlight = prefs.currentHighlight !== false
       const highlightStyleRaw = String(prefs.currentHighlightStyle || 'accent')
       const currentHighlightStyle = highlightStyleRaw === 'pill' || highlightStyleRaw === 'tint' || highlightStyleRaw === 'outline'

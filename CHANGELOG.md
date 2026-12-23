@@ -3,6 +3,18 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.52.0 — 2026-12-23
+
+**类型**:feat([PR #55](https://github.com/KannaKuron/dsh-better-workspace/pull/55):当前会话高亮可开关、四档样式可选并与会话标题对齐，感谢 @leochien0102 的贡献)
+
+- **可配置的高亮**:设置 → 插件 → 更好的工作区 → 外观新增「当前会话高亮特效」开关（默认开）与高亮样式四档：默认（语义强调底纹 + 2px 左条）、圆角竖条（3px 胶囊竖条，居中去掉圆角边缘的括号形阴影）、纯底纹（仅强调底纹）、细描边（强调底纹 + 1px 贴合圆角的内描边）。关闭特效切到最简中性底纹，无左条、不再给祖先工作区行染色。高亮颜色继续用宿主语义强调色并跟随浅色 / 深色主题；`currentHighlight` 与 `currentHighlightStyle` 是浏览器本地视图偏好，不写入宿主 Config。
+- **高亮贴齐内容边界**:当前会话胶囊的左侧缩进与 22px 行首区移到背景外，标题文字与相邻非当前会话同列；状态灯、定时任务或占位槽保留在胶囊左侧槽内，空闲 / 运行态切换时胶囊起点不跳动。会话行只保留高度过渡，去掉 padding 过渡；右侧边缘仍与非当前行对齐。
+- **窄窗设置行**:`.bw-setting-row` 可换行、标签有最小宽度、分段控件限制为容器宽度，长语种或窄侧栏下四档样式不再盖住设置标签。
+- **词典与测试**:21 门语言词典补齐高亮开关 / 四档文案；新增冒烟断言覆盖开关、四档、胶囊边界规则与设置行换行，`npm test` **152/152**。
+- **真机验证**:DSH 0.3.0-rc.4 隔离 Web（macOS）与隔离 macOS Electron 用真实设置控件独立复验：浅色 / 深色 / 360–1480px 窄宽，四档样式切换、关闭后四档控件隐藏并转为 minimal、刷新后选择保留、重新开启恢复所选项，标题与状态槽几何对齐。Web 另以挂起模型请求确认真实 ongoing 运行环位于胶囊外；Electron 以真实 UI 安装并启用最新包，全流程 0 pageerror / console.error。
+- **限制**:本轮真机为 DSH 0.3.0-rc.4 的 macOS 隔离 Web 与 macOS Electron，未复验 Windows Electron 或 0.2.2-rc.x 代。
+- **链接**:[PR #55](https://github.com/KannaKuron/dsh-better-workspace/pull/55) · [v0.52.0](https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.52.0)
+
 ## v0.51.8 — 2026-12-22
 
 **类型**:fix([issue #53](https://github.com/KannaKuron/dsh-better-workspace/issues/53):v0.51.7 仍折叠工作区直属空闲会话的标题缩进格,补齐 [issue #47](https://github.com/KannaKuron/dsh-better-workspace/issues/47) 的对齐诉求)

@@ -132,13 +132,13 @@ window.__ModuleLoader__.load({
       'body:not([data-ds-dark-theme]) .bw-row.bw-row-current:hover,body:not([data-ds-dark-theme]) .bw-row.bw-row-current.menu-open{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 14%,transparent)}',
       '.bw-session-row.bw-row-current{box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary,#7aaaff)}',
       'body:not([data-ds-dark-theme]) .bw-session-row.bw-row-current{box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary,#4176e6)}',
-      // Trim current-session highlight to start at the content edge (leaving tree
-      // indent and empty leading spacer outside the capsule; keeps 0px title shift
-      // and avoids 150ms padding transition twitch on selection change).
+      // Trim current-session highlight to start at the title edge (leaving tree
+      // indent and the 16px leading status/spacer cell outside the capsule; keeps
+      // 0px title and dot shift and avoids 150ms padding transition twitch).
       '.bw-tree .bw-session-row{transition:height .15s ease-out}',
       '.bw-tree .bw-session-row.bw-row-current{margin-inline-start:var(--bw-indent,0px);padding-inline-start:8px}',
-      '.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon:not(.bw-leading-seat):empty){margin-inline-start:calc(var(--bw-indent,0px) + 22px)}',
-      '.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting) > .bw-row-icon:not(.bw-leading-seat):empty{display:none}',
+      '.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon:not(.bw-leading-seat)),.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon.bw-leading-seat:not(:empty)){margin-inline-start:calc(var(--bw-indent,0px) + 22px)}',
+      '.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting) > .bw-row-icon:not(.bw-leading-seat),.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting) > .bw-row-icon.bw-leading-seat:not(:empty){position:absolute;inset-inline-start:-14px;top:0;bottom:0;margin-block:auto}',
       // Optional current-session highlight modes (data-bw-current-highlight on .bw-tree).
       // minimal: neutral shipped-style fill on the session row only (no bar, no ancestor tint).
       '.bw-tree[data-bw-current-highlight="minimal"] .bw-row-current{background:transparent}',

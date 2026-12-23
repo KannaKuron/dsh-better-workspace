@@ -2397,9 +2397,10 @@ test('current session highlight: toggleable effect, 4 configurable styles, and c
   for (const mode of ['minimal', 'pill', 'tint', 'outline']) {
     assert.ok(styles.includes(`data-bw-current-highlight="${mode}"`), 'missing highlight mode CSS: ' + mode)
   }
-  // Content-edge highlight trim leaves tree indent and empty leading spacer outside the capsule.
+  // Title-edge highlight trim leaves tree indent and leading status/spacer cell outside the capsule.
   assert.match(styles, /\.bw-tree \.bw-session-row\.bw-row-current\{margin-inline-start:var\(--bw-indent,0px\);padding-inline-start:8px\}/)
-  assert.match(styles, /\.bw-tree \.bw-session-row\.bw-row-current:not\(\.bw-selecting\):has\(> \.bw-row-icon:not\(\.bw-leading-seat\):empty\)\{margin-inline-start:calc\(var\(--bw-indent,0px\) \+ 22px\)\}/)
+  assert.match(styles, /\.bw-tree \.bw-session-row\.bw-row-current:not\(\.bw-selecting\):has\(> \.bw-row-icon:not\(\.bw-leading-seat\)\)/)
+  assert.match(styles, /position:absolute;inset-inline-start:-14px;top:0;bottom:0;margin-block:auto/)
   // Settings row wraps cleanly so multi-option segmented controls never overlap labels.
   assert.match(styles, /\.bw-setting-row\{[^}]*flex-wrap:wrap/)
 })

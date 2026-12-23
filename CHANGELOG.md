@@ -3,6 +3,21 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+# Changelog — dsh-better-workspace
+
+## v0.53.0 — 2026-12-24
+
+**类型**:feat（适配 DSH 0.4.0-alpha.1 的多目录工作区与环境模型；保留 0.2.2-rc.x / 0.3.0-rc.1 运行时兼容面）
+
+- **适配审计**:按官方 `v0.4.0-alpha.1` 及 `v0.3.0-rc.2`~`rc.4` upgrade guide 核对 Cordis 服务键、事件选项、agent / auxiliary models / executor / session 持久化与 prompt preset 变更。本插件不注册模型、agent、工具、executor、定时任务或官方 preset 行，不调用 `ctx.on` 第三参布尔、不读 `parentAgentOptionsForDelegation` 或 `agentCarrier`；标题 / 翻译模型配置迁入 `auxiliary-model-*` 不改变宿主 group store 或本插件 behavior；官方 preset 的 `progress-updates`、delegation 行搬迁与 chat 工具表变更由宿主负责。需要调整的是客户端服务发现与工作区 / hero 影子面。
+- **多目录默认环境**:`workspaceRows` 保留 `defaultEnvironmentId`；通过官方 `workspaces.environments` 响应式快照源解析该环境，按序显示全部 `kind:'dir'` 目录并去重，首项主目录。旧宿主没有环境源时回退 wire `path`；不借用其它工作区环境。悬停卡显示默认环境全部目录（`data-bw-folder-role` 标记 `main` / `extra`），hero 工作区选择项标题下以「 · 」列出目录并带完整 `title`，picker 搜索覆盖任一目录（大小写不敏感）。
+- **官方编辑工作区**:工作区共享菜单 `workspace.edit` 接入新增的 `editProject(workspaceId)`，由官方独立 overlay 负责改名、增删目录、排序、设主目录与保存；旧宿主 `renameWorkspace` / `rename` 请求回退本地重命名。删除仍消费 `workspaceActionRequest` 并复用本地确认对话框。
+- **侧栏影子跟随**:按官方 `WorkspaceBrowser` / `Rows` / `slots` 逐项对照 props、ledger、菜单、CSS；渲染官方新 list 座位 `sidebar.workspaces.header.action` 的全部占用者（保留各自 inject 面与 locale，透传 `busy` 与 `addWorkspace`），样式按官方 `display: contents` 锚点、`:has([data-slot-item]:not(:empty))`、动作数与搜索隐藏规则对齐。插件不注册任何 header action 占用者；`addWorkspace(path)` 与目录流共用同步单请求守卫，成功创建并请求会话时兑现 `true`，拒绝 / 忙 / 异常兑现 `false` 且不 reject。插件的 `environmentFaceOf` 对未提供环境源的宿主安全降级。
+- **Cordis 服务发现**:`uiSession:sessionStatus`、`remote:agentPresets` 等经 `ctx.get` 优先读取官方冒号键并保留旧点分键；agent preset 获取同步或异步注入均支持。资源、locale、样式表与 host 半的 group store / 认证路由无存储格式变更。
+- **测试**:`npm test` **159/159**（新增 `tests/workspace-environments.mjs` 6 条：多目录解析 / 去重 / 回退、picker 搜索、环境源与 header 接线、共享 adoption 守卫的兑现与释放；补充 `buildTree` 保留默认环境 id、hero hover / 状态探测回归断言）。
+- **真机验证**:`0.4.0-alpha.1` CLI + 隔离 `DSH_HOME=/tmp/better-workspace-040a1`，从新 pack 的 tarball 重装并启动隔离 Web（非 3080 / 60647），使用 v3 `workspace.json` 与真实本地多目录夹具。DOM 级验证：hover 列主 / 附加目录；hero 选择项详情包含两目录且带完整 title；共享菜单「编辑工作区…」打开官方 overlay，显示两目录、设为主目录与添加文件夹按钮，两次保存改名与主目录切换均落盘（env 资源顺序随之翻转）；删除取消不变、确认后 workspace 与对应 environment 移除；新建显式组并拖拽空白会话入组，`groups.json` revision 递增且成员映射落盘，截图可见缩进，同页刷新仍显示持久组。全程页面 0 pageerror、0 console error / warning。
+- **限制**:只在 macOS 隔离 Web 真机验证，未验证桌面 Electron、Windows 或 0.2.2-rc.x 实机；旧代只由单测覆盖。未发送模型请求，也没有持久非空会话，因此全新浏览器上下文中空白临时会话 / 空组不可见（同页刷新保留持久组）；未真机验证浏览器内目录流、新增目录的本机 OS 选择器或带注册占用者的 header 动作（由单测覆盖守卫与接线）。未 push、tag、release、publish。
+
 ## v0.52.0 — 2026-12-23
 
 **类型**:feat([PR #55](https://github.com/KannaKuron/dsh-better-workspace/pull/55):当前会话高亮可开关、四档样式可选并与会话标题对齐，感谢 @leochien0102 的贡献)

@@ -650,8 +650,31 @@ window.__ModuleLoader__.load({
       return replaced ? out : list
     }
 
+    // Workspace directories come from the default environment's ordered
+    // resources (main directory first). Hosts without environment snapshots
+    // keep the wire path of the workspace as the single directory.
+    const workspaceFoldersOf = (environments, workspace) => {
+      if (!workspace) return []
+      const environmentsList = Array.isArray(environments) ? environments : []
+      const environment = environmentsList.find((row) => row && row.environmentId === workspace.defaultEnvironmentId)
+      if (environment && Array.isArray(environment.resources)) {
+        const paths = []
+        for (const resource of environment.resources) {
+          if (!resource || resource.kind !== 'dir') continue
+          const path = typeof resource.path === 'string' ? resource.path : ''
+          if (path !== '' && !paths.includes(path)) paths.push(path)
+        }
+        if (paths.length > 0) return paths
+      }
+      const fallback = typeof workspace.path === 'string' && workspace.path !== ''
+        ? workspace.path
+        : (typeof workspace.cwd === 'string' ? workspace.cwd : '')
+      return fallback ? [fallback] : []
+    }
+    const workspaceMainFolderOf = (environments, workspace) => workspaceFoldersOf(environments, workspace)[0] || ''
+
     // WorkspacePicker search semantics: fuzzy (subsequence) match on the
-    // title, substring match on the path.
+    // title, substring match on every directory path.
     const pickerFuzzyMatch = (needle, text) => {
       if (needle === '') return true
       let at = 0
@@ -661,11 +684,12 @@ window.__ModuleLoader__.load({
       }
       return at === needle.length
     }
-    const pickerMatches = (needle, workspace) => {
+    const pickerMatches = (needle, workspace, environments) => {
       if (!workspace) return false
+      const query = String(needle || '').toLowerCase()
       const title = String(workspace.title || workspace.leaf || '')
-      const path = String(workspace.path || workspace.cwd || '')
-      return pickerFuzzyMatch(needle, title) || path.toLowerCase().includes(needle)
+      return pickerFuzzyMatch(query, title)
+        || workspaceFoldersOf(environments, workspace).some((path) => path.toLowerCase().includes(query))
     }
     /** A host-owned dictionary key read through the official translate. */
     const shellText = (t, key, params) => {
@@ -1131,6 +1155,7 @@ window.__ModuleLoader__.load({
             workspaceId: workspace.workspaceId,
             title: String(workspace.title || ''),
             path: String(workspace.path || ''),
+            defaultEnvironmentId: workspace.defaultEnvironmentId,
             createdAt: workspace.createdAt,
             sessionIds: Array.isArray(workspace.sessionIds) ? workspace.sessionIds : [],
             // A title is a label, never a path: keep the whole string.
@@ -4294,6 +4319,7 @@ window.__ModuleLoader__.load({
     const HERO_ADD_ID = '::bw-hero-add'
     /** Stable empty array for memo dependencies. */
     const EMPTY_LIST = []
+    const EMPTY_ENVIRONMENTS = []
 
     /**
      * One picker row. The row is drawn here rather than through the primitives
@@ -4304,7 +4330,7 @@ window.__ModuleLoader__.load({
      * still the primitives Menu's: its keyboard walk reads
      * `button[role="menuitem"]`, which is exactly what this renders.
      */
-    function PickerRow({ depth, glyph, label, folder, checked, onSelect }) {
+    function PickerRow({ depth, glyph, label, detail, folder, checked, onSelect }) {
       return E('button', {
         type: 'button',
         role: 'menuitem',
@@ -4313,7 +4339,10 @@ window.__ModuleLoader__.load({
       },
         E('span', { className: 'bw-pick-indent', style: { width: (depth * 14) + 'px' } }),
         E('span', { className: 'bw-pick-glyph' }, glyph),
-        E('span', { className: cls('bw-pick-name', folder && 'bw-pick-folder') }, label),
+        E('span', { className: 'bw-pick-text' },
+          E('span', { className: cls('bw-pick-name', folder && 'bw-pick-folder') }, label),
+          detail ? E('span', { className: 'bw-pick-detail', title: detail }, detail) : null,
+        ),
         checked ? E('span', { className: 'bw-pick-check' }, icon('IconCheckOutlineRegular', 14)) : null,
       )
     }
@@ -4363,6 +4392,8 @@ window.__ModuleLoader__.load({
       // seat comes from the renderer (one per entry) and must be forwarded
       // verbatim; without it the outlet would call undefined.
       const renderFactorySlot = props.renderFactorySlot
+      const environments = useObservableSnapshot(typeof props.environmentFaceOf === 'function' ? props.environmentFaceOf() : null)
+      const environmentRows = Array.isArray(environments) ? environments : EMPTY_ENVIRONMENTS
 
       const snapshot = typeof useWorkspaces === 'function' ? useWorkspaces(state => state) : null
       const groupBy = typeof useStore === 'function'
@@ -4439,12 +4470,14 @@ window.__ModuleLoader__.load({
           || workspace.title || workspace.leaf || '')
         const workspaceRows = (entry, depth, deep) => {
           const workspace = entry.workspace || entry
-          if (filtered && !pickerMatches(needle, workspace)) return
+          if (filtered && !pickerMatches(needle, workspace, environmentRows)) return
+          const folders = workspaceFoldersOf(environmentRows, workspace)
           out.push(E(PickerRow, {
             key: 'w:' + String(workspace.workspaceId),
             depth,
             glyph: icon('IconFolderCloseRegular', 16),
             label: labelOf(workspace),
+            detail: folders.length > 1 ? folders.join(' · ') : null,
             checked: workspace.workspaceId === selectedId,
             onSelect: () => pick(workspace),
           }))
@@ -4486,7 +4519,7 @@ window.__ModuleLoader__.load({
           for (const entry of all) workspaceRows(entry, 0, false)
         }
         return out
-      }, [tree, groupBy, folded, selectedId, onPick, query])
+      }, [tree, groupBy, folded, selectedId, onPick, query, environmentRows])
 
       const flowAvailable = flowCount > 0
       const addEntry = flowAvailable
@@ -4618,7 +4651,7 @@ window.__ModuleLoader__.load({
         useHostInfo,
         useStore: injectedUseStore, actions: injectedActions,
         localStore: localStoreProp,
-        startSession, open, renameSession, forkSession, renameWorkspace, deleteWorkspace,
+        startSession, open, renameSession, forkSession, renameWorkspace, editProject, deleteWorkspace,
         archiveSession, archiveAllSessions, openWorkspace, createWorkspace, pinSession, unpinSession, unarchiveSession,
         insertWorkspaceBefore, insertSessionBefore,
         useDirectoryFlow,
@@ -4627,7 +4660,7 @@ window.__ModuleLoader__.load({
         renderFactorySlot,
         shippedBrowserFace, seatEntriesReader,
         officialT,
-        presetFaceOf,
+        presetFaceOf, environmentFaceOf,
         contextMenuFaceOf, setMenuBridge,
         t,
       } = props
@@ -4901,6 +4934,13 @@ window.__ModuleLoader__.load({
       const shortcutCatalog = shippedFace && shippedFace.hooks ? shippedFace.hooks.shortcuts || null : null
       const shortcutState = useObservableSnapshot(shortcutChannel)
       const shortcutRows = useObservableSnapshot(shortcutCatalog)
+      const headerActionCount = useObservableSnapshot(
+        shippedFace && shippedFace.hooks ? shippedFace.hooks.headerActionCount || null : null
+      )
+      // Workspace directories follow the default environment's resources; the
+      // wire path remains the fallback for hosts without environment snapshots.
+      const environments = useObservableSnapshot(typeof environmentFaceOf === 'function' ? environmentFaceOf() : null)
+      const environmentRows = Array.isArray(environments) ? environments : EMPTY_ENVIRONMENTS
       // Issue #22: the official workspace.rename / workspace.delete menu items
       // resolve into this request store, whose only consumer is the shipped
       // browser's <WorkspaceDialogs>. This plugin shadows that browser, so the
@@ -4929,6 +4969,7 @@ window.__ModuleLoader__.load({
       // inject hooks (useShortcuts on 0.2.1-rc.2) and the in-row menu they
       // anchored was retired in issue #12. Every seat is read off the ledger.
       const seatEntriesOf = typeof seatEntriesReader === 'function' ? seatEntriesReader : null
+      const headerActionSeats = seatEntriesOf ? seatEntriesOf('sidebar.workspaces.header.action') : EMPTY_LIST
       // The Schedule overlay being off just means this list starts with a
       // third-party entry instead — no mark, no special case.
       const leadingSeats = seatEntriesOf ? seatEntriesOf('sidebar.session.row.leading') : EMPTY_LIST
@@ -5076,6 +5117,8 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = React.useState('')
       const [searchOpen, setSearchOpen] = React.useState(false)
       const [flowBusy, setFlowBusy] = React.useState(false) // createWorkspace in flight after a pick
+      const addFlowActiveRef = React.useRef(false)
+      const directoryAdoptionRef = React.useRef(false)
       // Occupancy of this surface's directory-flow hole. Since v0.16.0 the
       // occupant is the official backend's client half (native: a renderless
       // OS-chooser driver; browse: the shipped in-app browser), so this only
@@ -5729,11 +5772,18 @@ window.__ModuleLoader__.load({
       // (#FFFFFF title, #CFD3D6 meta, #ADB2B8 status), and the copy rides
       // the official 'workspace' dictionary; a missing key degrades to the
       // aligned bw time label.
-      const workspaceHoverBody = (workspace) => E('div', { className: 'bw-hover-card' },
-        E('div', { className: 'bw-hover-title' }, workspace.title || workspace.leaf),
-        workspace.path ? E('div', { className: 'bw-hover-path' }, homePathOf(workspace.path, home)) : null,
-        workspace.createdAt ? E('div', { className: 'bw-hover-time' }, workspaceCreatedLabel(workspace.createdAt)) : null,
-      )
+      const workspaceHoverBody = (workspace) => {
+        const folders = workspaceFoldersOf(environmentRows, workspace)
+        return E('div', { className: 'bw-hover-card' },
+          E('div', { className: 'bw-hover-title' }, workspace.title || workspace.leaf),
+          ...folders.map((path, index) => E('div', {
+            key: 'folder:' + path,
+            className: cls('bw-hover-path', index === 0 ? 'bw-hover-path-main' : 'bw-hover-path-extra'),
+            'data-bw-folder-role': index === 0 ? 'main' : 'extra',
+          }, homePathOf(path, home))),
+          workspace.createdAt ? E('div', { className: 'bw-hover-time' }, workspaceCreatedLabel(workspace.createdAt)) : null,
+        )
+      }
       // Official createdLabel: date.ymd then hover.created around the clock
       // time. The line only exists when the workspace carries createdAt.
       const workspaceCreatedLabel = (createdAt) => {
@@ -7576,10 +7626,11 @@ window.__ModuleLoader__.load({
         // is GLOBAL; the standing blank IS the carrier).
         const raw = (storedItems || []).find((item) => item.workspaceId === payload.workspaceId)
         const blankIds = raw && Array.isArray(raw.sessionIds) ? raw.sessionIds : []
-        const blankId = raw && raw.path
+        const mainFolder = workspaceMainFolderOf(environmentRows, raw)
+        const blankId = raw && mainFolder
           ? (list.ids || []).find((sid) => {
             const summary = list.byId[sid]
-            return summary && summary.blank === true && summary.cwd === raw.path
+            return summary && summary.blank === true && summary.cwd === mainFolder
               && blankIds.indexOf(sid) !== -1 && !archivedSet.has(sid)
           })
           : undefined
@@ -7681,7 +7732,9 @@ window.__ModuleLoader__.load({
           customizeEntry,
         ]
         if (ctx.kind === 'workspace') return [
-          { id: 'rename', label: ot ? ot('rename') : t('menu.rename'), icon: icon('IconEditOutline16', 16) },
+          typeof editProject === 'function'
+            ? { id: 'edit', label: officialText('project.edit', undefined, t('menu.rename')), icon: icon('IconEditOutline16', 16) }
+            : { id: 'rename', label: ot ? ot('rename') : t('menu.rename'), icon: icon('IconEditOutline16', 16) },
           // alpha.4 mirrors the official workspace menu entry (order 250):
           // archive every unarchived Session of THIS workspace, nested
           // workspaces excluded exactly like the shipped action. Disabled
@@ -7793,6 +7846,7 @@ window.__ModuleLoader__.load({
         else if (kind === 'folder' && id === 'rename-folder') setDialog({ kind: 'folder-rename', groupId: payload.path || payload.id, name: payload.name })
         else if (kind === 'folder' && id === 'delete-folder') setDialog({ kind: 'folder-delete', groupId: payload.path || payload.id, name: payload.name })
         else if (kind === 'sgroup' && id === 'delete-sgroup') setDialog({ kind: 'sgroup-delete', target: payload })
+        else if (kind === 'workspace' && id === 'edit' && typeof editProject === 'function') editProject(payload.workspaceId)
         else if (kind === 'workspace' && id === 'rename') setDialog({ kind: 'ws-rename', workspace: payload })
         else if (kind === 'workspace' && id === 'delete') setDialog({ kind: 'ws-delete', workspace: payload })
         else if (kind === 'workspace' && id === 'ws-preset' && presetFace) openWorkspacePresetDialog(payload)
@@ -8067,22 +8121,59 @@ window.__ModuleLoader__.load({
         return null
       })()
 
-      // The owner side of the flow conversation: adopt keeps the flow open
-      // (busy) until the Host answers, then startSession — exactly what the
-      // shipped browser does after the same pick. Groups never ride this
-      // flow (v0.12.0+): rename or drag to group instead.
-      // Adopt keeps the busy flag up until the Host answers, then startSession —
-      // exactly what the shipped browser does after the same pick. Groups never
-      // ride this flow (v0.12.0+): rename or drag to group instead.
+      // Adopt keeps the directory flow busy until the Host answers, then opens
+      // the new Session. Groups never ride this flow: rename or drag instead.
       const adoptDirectory = (path) => {
+        if (directoryAdoptionRef.current) return Promise.resolve(false)
+        directoryAdoptionRef.current = true
         setFlowBusy(true)
         return Promise.resolve()
           .then(() => createWorkspace({ path: String(path) }))
           .then((workspace) => {
-            if (workspace && workspace.workspaceId && typeof startSession === 'function') startSession(workspace.workspaceId)
+            if (!workspace || workspace.workspaceId === undefined) return false
+            if (typeof startSession === 'function') startSession(workspace.workspaceId)
+            return true
           })
-          .catch((reason) => { fail(messageOf(reason)) })
-          .then(() => setFlowBusy(false))
+          .catch((reason) => {
+            fail(messageOf(reason))
+            return false
+          })
+          .then((adopted) => {
+            directoryAdoptionRef.current = false
+            setFlowBusy(false)
+            return adopted
+          })
+      }
+
+      // Owner side of sidebar.workspaces.header.action: an action adding a
+      // directory creates or reuses its workspace and opens a new Session,
+      // answering true only when that sequence succeeded. It shares the
+      // single directory interaction with the region's own add flow.
+      const adoptHeaderWorkspace = (path) => {
+        if (!flowAvailable || directoryAdoptionRef.current || addFlowActiveRef.current
+          || (dialog && dialog.kind === 'add-flow')) return Promise.resolve(false)
+        const directory = typeof path === 'string' ? path : ''
+        if (directory === '') return Promise.resolve(false)
+        directoryAdoptionRef.current = true
+        setFlowBusy(true)
+        if (typeof reportDirectoryBusy === 'function') reportDirectoryBusy(true)
+        return Promise.resolve()
+          .then(() => createWorkspace({ path: directory }))
+          .then((workspace) => {
+            if (!workspace || workspace.workspaceId === undefined) return false
+            if (typeof startSession === 'function') startSession(workspace.workspaceId)
+            return true
+          })
+          .catch((reason) => {
+            fail(messageOf(reason))
+            return false
+          })
+          .then((adopted) => {
+            directoryAdoptionRef.current = false
+            setFlowBusy(false)
+            if (typeof reportDirectoryBusy === 'function') reportDirectoryBusy(false)
+            return adopted
+          })
       }
 
       // v0.16.0: the sidebar add affordance rides the OFFICIAL chooser only.
@@ -8098,8 +8189,13 @@ window.__ModuleLoader__.load({
       // answered with the host's own "already adding" reason instead of
       // stacking a second picker.
       const startAddFlow = () => {
+        if (addFlowActiveRef.current) return
+        addFlowActiveRef.current = true
         if (typeof reportDirectoryBusy === 'function') reportDirectoryBusy(true)
-        const settle = () => { if (typeof reportDirectoryBusy === 'function') reportDirectoryBusy(false) }
+        const settle = () => {
+          addFlowActiveRef.current = false
+          if (typeof reportDirectoryBusy === 'function') reportDirectoryBusy(false)
+        }
         Promise.resolve(pickerCapabilityNow())
           .then((kind) => {
             if (kind === 'browse') { setDialog({ kind: 'add-flow' }); return undefined }
@@ -8271,8 +8367,25 @@ window.__ModuleLoader__.load({
             'aria-keyshortcuts': shortcutAria('workspace.add'),
             title: shortcutLabel(t('add'), 'workspace.add'),
             onClick: startAddFlow,
-            disabled: flowBusy,
+            disabled: flowBusy || !!(shortcutStateOf && shortcutStateOf.directoryBusy),
           }, icon('IconProjectAddOutline16')) : null,
+          headerActionSeats.length > 0 && !(searchOpen || query !== '') ? E('div', {
+            className: 'bw-header-actions',
+            'data-slot': 'sidebar.workspaces.header.action',
+            style: { '--bw-header-action-count': String(Math.max(headerActionSeats.length, Number(headerActionCount) || 0)) },
+          }, headerActionSeats.map((seat, index) => E(QuietBoundary, { key: 'header-action-' + index }, E('div', {
+            'data-slot-item': '',
+            'data-plugin': seat.module || '',
+            style: { display: 'contents' },
+          }, E(ShippedSeatOccupant, {
+            seat,
+            ownerProps: {
+              busy: flowBusy || !!(dialog && dialog.kind === 'add-flow') || !!(shortcutStateOf && shortcutStateOf.directoryBusy),
+              addWorkspace: adoptHeaderWorkspace,
+            },
+            standardProps: typeof renderFactorySlot === 'function' ? { renderFactorySlot } : null,
+            t: seat.t,
+          }))))) : null,
         ),
         // Batch bar (v0.44.0, issue #29): the selection gesture's console. It
         // only exists while rows are picked up, and it names the count plus
@@ -8460,18 +8573,16 @@ window.__ModuleLoader__.load({
       // the handle before any flow can open.
       pickerState.api = uiWorkspace
 
-      // Host generation probe (v0.50.0 dual support). 0.3.0-rc.1 registers the
-      // session status table as the standalone dotted service
-      // `uiSession.sessionStatus` (ui-session-status); 0.2.2-rc.x keeps the same
-      // table as a plain property of `uiSession` and registers no dotted
-      // service, so the literal name stays absent. Cordis resolves dotted
-      // service names literally, and ctx.get needs no inject — an unknown host
-      // (or a missing service) keeps the legacy first-retained-row read.
-      try {
-        hostWalksParentLineage = ctx.get('uiSession.sessionStatus') !== undefined
-      } catch (error) {
-        hostWalksParentLineage = false
-      }
+      // The standalone session status table is `uiSession:sessionStatus` on
+      // current Cordis (dotted `uiSession.sessionStatus` on older hosts).
+      // Hosts without that service keep the first-retained-row read.
+      hostWalksParentLineage = ['uiSession:sessionStatus', 'uiSession.sessionStatus'].some((name) => {
+        try {
+          return ctx.get(name) !== undefined
+        } catch (error) {
+          return false
+        }
+      })
 
       // rc.1 context menus. The service is acquired SOFTLY for the same reason
       // as remote.agentPresets: a hard inject would pend the whole bundle
@@ -8545,44 +8656,49 @@ window.__ModuleLoader__.load({
           }
         },
       })
-      try {
-        let agentPresets = null
-        try {
-          const remote = ctx.remote
-          agentPresets = remote && remote.agentPresets
-        } catch { /* the property chain needs the service on this fiber's path */ }
-        if (!presetFaceReady(agentPresets)) {
+      const findAgentPresets = (context) => {
+        if (!context) return null
+        for (const name of ['remote:agentPresets', 'remote.agentPresets']) {
           try {
-            const remote = ctx.get('remote')
-            agentPresets = remote && remote.agentPresets
-          } catch { /* strict get yields nothing while the provider pends */ }
+            const service = typeof context.get === 'function' ? context.get(name) : undefined
+            if (presetFaceReady(service)) return service
+          } catch { /* provider not active yet */ }
         }
-        if (presetFaceReady(agentPresets)) presetFace = buildPresetFace(agentPresets)
+        for (const read of [() => context.get('remote'), () => context.remote]) {
+          try {
+            const remote = read()
+            if (remote && presetFaceReady(remote.agentPresets)) return remote.agentPresets
+          } catch { /* this fiber cannot reach the property chain */ }
+        }
+        return null
+      }
+      try {
+        const agentPresets = findAgentPresets(ctx)
+        if (agentPresets) presetFace = buildPresetFace(agentPresets)
       } catch (presetFaceError) {
         console.warn('[dsh-better-workspace] agent-preset face unavailable', presetFaceError)
         presetFace = null
       }
       if (!presetFace && ctx && typeof ctx.inject === 'function') {
-        // Late arrival: a soft child fiber that fires when the 'remote' +
-        // 'remote.agentPresets' services go ACTIVE (the official
-        // ui-agent-preset declares exactly these two). On hosts that never
-        // mount them the fiber just pends — no effect, no error. The
-        // namespace reads by its strict service name off the child fiber,
-        // where the inject mechanism has cached it.
-        try {
-          ctx.inject(['remote', 'remote.agentPresets'], (fctx) => {
-            try {
-              const agentPresets = fctx && fctx['remote.agentPresets']
-              if (presetFaceReady(agentPresets)) {
-                presetFace = buildPresetFace(agentPresets)
-                console.info('[dsh-better-workspace] agent-preset face ready (late arrival)')
+        // Late arrival: soft child fibers for the colon service and its dotted
+        // alias. Hosts that never mount the provider leave them pending.
+        for (const serviceName of ['remote:agentPresets', 'remote.agentPresets']) {
+          try {
+            ctx.inject([serviceName], (fctx) => {
+              if (presetFace) return
+              try {
+                const agentPresets = findAgentPresets(fctx)
+                if (presetFaceReady(agentPresets)) {
+                  presetFace = buildPresetFace(agentPresets)
+                  console.info('[dsh-better-workspace] agent-preset face ready (late arrival)')
+                }
+              } catch (lateError) {
+                console.warn('[dsh-better-workspace] agent-preset late face failed', lateError)
               }
-            } catch (lateError) {
-              console.warn('[dsh-better-workspace] agent-preset late face failed', lateError)
-            }
-          })
-        } catch (injectError) {
-          console.warn('[dsh-better-workspace] agent-preset soft inject failed', injectError)
+            })
+          } catch (injectError) {
+            console.warn('[dsh-better-workspace] agent-preset soft inject failed', injectError)
+          }
         }
       }
 
@@ -8826,6 +8942,13 @@ window.__ModuleLoader__.load({
         getSnapshot: () => (remote && remote.$host) || {},
         subscribe: (listener) => (typeof ctx.on === 'function' ? ctx.on('connection/reset', listener) : () => {}),
       }
+      // Saved environments keyed by environmentId; workspaces reference one
+      // through defaultEnvironmentId. Older hosts expose no source.
+      const environmentFace = workspaces && workspaces.environments
+        && typeof workspaces.environments.getSnapshot === 'function'
+        && typeof workspaces.environments.subscribe === 'function'
+        ? workspaces.environments
+        : null
       const browserInjected = () => ({
         // Official 'workspace' dictionary translate (menu copy follows upstream);
         // null when the bind failed — the menu then uses the aligned bw copy.
@@ -8839,6 +8962,7 @@ window.__ModuleLoader__.load({
         // closure live, so every render and every menu build re-asks; hosts
         // without the service keep returning null, which simply hides the row.
         presetFaceOf: () => presetFace,
+        environmentFaceOf: () => environmentFace,
         // rc.1: the shared context-menu service (getter for the same
         // late-arrival reason as presetFaceOf; null while the service is absent,
         // which keeps the local menu) and the live action bridge its contribution
@@ -8876,7 +9000,7 @@ window.__ModuleLoader__.load({
               if (entry.locale && ctx.locale && typeof ctx.locale.bind === 'function') {
                 try { seatT = ctx.locale.bind(entry.locale) } catch (error) { seatT = null }
               }
-              return { component: entry.component, face, t: seatT }
+              return { component: entry.component, face, t: seatT, module: typeof entry.module === 'string' ? entry.module : '' }
             }).filter(Boolean)
           } catch (error) {
             return []
@@ -8889,6 +9013,9 @@ window.__ModuleLoader__.load({
         renameSession,
         forkSession,
         renameWorkspace: (workspaceId, title) => workspaces.rename(workspaceId, title),
+        editProject: typeof uiWorkspace.editProject === 'function'
+          ? (workspaceId) => uiWorkspace.editProject(workspaceId)
+          : undefined,
         deleteWorkspace: (workspaceId) => workspaces.delete(workspaceId),
         insertWorkspaceBefore: typeof workspaces.insertBefore === 'function'
           ? (workspaceId, beforeWorkspaceId) => workspaces.insertBefore(workspaceId, beforeWorkspaceId)
@@ -9083,6 +9210,7 @@ window.__ModuleLoader__.load({
       if (typeof ui.Menu === 'function') {
         const heroInjected = () => ({
           createWorkspace: (input) => workspaces.create(input),
+          environmentFaceOf: () => environmentFace,
           officialT,
           /**
            * The shipped occupant's ledger entry for the hero flow hole: the

@@ -399,7 +399,7 @@ test('official row parity: status lines, hover path, factory button, marquee hol
   assert.match(text, /primary\.trailingLabel/)
   // Hover cards show the working directory (home abbreviated) and every
   // status line; the workspace card also shows createdAt.
-  assert.match(text, /workspace\.path \? E\('div', \{ className: 'bw-hover-path' \}, homePathOf\(workspace\.path, home\)\) : null/)
+  assert.match(text, /const workspaceHoverBody = \(workspace\) => \{[\s\S]*?folders\.map\(\(path, index\) => E\('div', \{[\s\S]*?'data-bw-folder-role': index === 0 \? 'main' : 'extra'[\s\S]*?homePathOf\(path, home\)/)
   assert.match(text, /node\.cwd \? E\('div', \{ className: 'bw-hover-path' \}, homePathOf\(node\.cwd, home\)\) : null/)
   assert.match(text, /E\('div', \{ className: 'bw-hover-title' \}, node\.title \|\| node\.leaf\)/)
   // The workspace card copies the full path with the host's own labels.
@@ -1744,10 +1744,10 @@ test('current session: mainView retention decides (both host generations)', () =
   assert.doesNotMatch(text.slice(start, end), /list\.current/, 'mainSessionIdOf never reads the removed wire field')
   assert.match(text, /\[list \? list\.byId : null\]/, 'currentId memo watches byId only')
 
-  // v0.50.0 dual support: the dotted status service exists on 0.3.x only, and
-  // the render path passes the probed generation into the pure helper.
-  assert.match(text, /hostWalksParentLineage = ctx\.get\('uiSession\.sessionStatus'\) !== undefined/,
-    'apply probes the 0.3.x-only dotted service for the host generation')
+  // The render path passes the probed generation into the pure helper; the
+  // probe accepts the colon service and the older dotted alias.
+  assert.match(text, /hostWalksParentLineage = \['uiSession:sessionStatus', 'uiSession\.sessionStatus'\]\.some\(/,
+    'apply probes both status service names for the host generation')
   assert.match(text, /mainSessionIdOf\(list, hostWalksParentLineage\)/,
     'the render path passes the probed generation in')
 })
@@ -2162,7 +2162,7 @@ test('leading seat: every shipped occupant renders, with or without inject (v0.2
   // all, and the old typeof gate silently dropped those occupants.
   assert.match(text, /if \(!entry \|\| !entry\.component\) return null/)
   assert.match(text, /if \(typeof entry\.inject === 'function'\) \{/)
-  assert.match(text, /return \{ component: entry\.component, face, t: seatT \}/)
+  assert.match(text, /return \{ component: entry\.component, face, t: seatT, module: typeof entry\.module === 'string' \? entry\.module : '' \}/)
   // The occupant's hooks compartment is bound to the `use<Name>` props the
   // slot renderer would synthesize (its use-sync-external-store shim is not on
   // the client baseline whitelist).
@@ -2250,7 +2250,8 @@ test('rc.2 shortcuts: the shadowed browser\'s request channel is consumed here (
   // The in-flight directory interaction is reported back so a second
   // Cmd/Ctrl+O is answered with the host's own reason instead of stacking.
   assert.match(text, /if \(typeof reportDirectoryBusy === 'function'\) reportDirectoryBusy\(true\)/)
-  assert.match(text, /const settle = \(\) => \{ if \(typeof reportDirectoryBusy === 'function'\) reportDirectoryBusy\(false\) \}/)
+  assert.match(text, /const settle = \(\) => \{[\s\S]*?addFlowActiveRef\.current = false[\s\S]*?reportDirectoryBusy\(false\)[\s\S]*?\}/)
+  assert.match(text, /const adoptHeaderWorkspace = \(path\) => \{[\s\S]*?if \(!flowAvailable \|\| directoryAdoptionRef\.current \|\| addFlowActiveRef\.current/)
 
   // Sidebar shows the CURRENT binding next to the command it belongs to.
   assert.match(text, /const shortcutLabel = \(label, id\) => \{/)

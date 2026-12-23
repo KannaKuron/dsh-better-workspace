@@ -29,19 +29,21 @@ const loadHelpers = () => {
   const text = read('src/client.js')
   const cut = (from, to) => {
     const start = text.indexOf(from)
-    const end = text.indexOf(to)
+    const end = text.indexOf(to, start)
     assert.ok(start !== -1 && end !== -1 && end > start, 'slice anchors ' + from + ' -> ' + to)
     return text.slice(start, end)
   }
   const src = cut('const basename =', 'const normPath =')
     + cut('const sessionDirectoryOf =', 'let hostWalksParentLineage')
+    + cut('const workspaceFoldersOf =', 'const pickerFuzzyMatch =')
     + cut('const pickerFuzzyMatch =', 'const shippedBrowserFaceOf =')
-    + cut('const folderLabelOf =', 'function buildTree')
+    + cut('const normDiskPath =', 'const inheritedWorkspacePresetOf =')
+    + cut('const folderLabelOf =', 'function orderWorkspaceTreeByRecency')
     + cut('function buildSessionTree', 'const DISK_SEP =')
     + cut('const groupOrderCompare =', '// rc.1: the shared context menu')
     + cut('const sessionStatusLabels =', 'const PULSE_RANK =')
     + cut('const relayStateOf =', '// Official title marquee')
-    + '\nreturn { buildSessionTree, hideFilteredSessionGroups, reorderIds, sessionGroupsOf, sessionGroupIdOf, sessionDragGroupIdOf, groupRecordOf, groupKindOf, groupScopeOf, groupParentOf, groupIsDescendantOf, siblingGroupIdsOf, sessionDirectoryOf, homePathOf, pickerMatches, sessionStatusesOf, primaryStatusOf, relayStateOf }'
+    + '\nreturn { buildTree, buildSessionTree, hideFilteredSessionGroups, reorderIds, sessionGroupsOf, sessionGroupIdOf, sessionDragGroupIdOf, groupRecordOf, groupKindOf, groupScopeOf, groupParentOf, groupIsDescendantOf, siblingGroupIdsOf, sessionDirectoryOf, homePathOf, pickerMatches, sessionStatusesOf, primaryStatusOf, relayStateOf }'
   return new Function(src)()
 }
 
@@ -504,6 +506,15 @@ test('session directory reads the live projection, then the cached one, then cwd
   assert.equal(h.sessionDirectoryOf(null, 'live'), undefined)
 })
 
+test('buildTree workspace rows retain defaultEnvironmentId for the environment snapshot join', () => {
+  const h = loadHelpers()
+  const tree = h.buildTree([{ workspaceId: 'ws-alpha', title: 'Alpha', path: '/projects/alpha', defaultEnvironmentId: 'env-alpha', createdAt: 'then', sessionIds: [] }], 'slash', [], {}, { workspaceGroups: {}, workspaceMembers: {} })
+  assert.equal(tree.workspaces.length, 1)
+  assert.equal(tree.workspaces[0].workspaceId, 'ws-alpha')
+  assert.equal(tree.workspaces[0].defaultEnvironmentId, 'env-alpha')
+  assert.equal(tree.workspaces[0].path, '/projects/alpha')
+})
+
 test('hover paths abbreviate a POSIX home and leave Windows paths intact', () => {
   const h = loadHelpers()
   assert.equal(h.homePathOf('/Users/u', '/Users/u'), '~')
@@ -524,4 +535,17 @@ test('workspace picker search is fuzzy on the title and substring on the path', 
   assert.equal(h.pickerMatches('users', { title: 'Better Workspace', path: '/Users/kanna' }), true)
   assert.equal(h.pickerMatches('zzz', { title: 'Better Workspace', path: '/Users/kanna' }), false)
   assert.equal(h.pickerMatches('', { title: 'mine', path: '/tmp' }), true)
+  // Saved environments supply every directory of a workspace; search covers
+  // each folder, not only the default environment main directory.
+  const workspace = { title: 'Better Workspace', path: '/Users/kanna/main', defaultEnvironmentId: 'env:1' }
+  const environments = [{ environmentId: 'env:1', resources: [
+    { kind: 'dir', path: '/Users/kanna/main' },
+    { kind: 'dir', path: '/Users/kanna/extra-notes' },
+  ] }]
+  assert.equal(h.pickerMatches('extra-notes', workspace, environments), true)
+  assert.equal(h.pickerMatches('kanna/mai', workspace, environments), true)
+  assert.equal(h.pickerMatches('nowhere', workspace, environments), false)
+  assert.equal(h.pickerMatches('better ws', workspace, environments), true)
+  // A workspace bound to another environment never borrows its folders.
+  assert.equal(h.pickerMatches('extra-notes', workspace, [{ environmentId: 'env:2', resources: [{ kind: 'dir', path: '/Users/kanna/extra-notes' }] }]), false)
 })

@@ -16,6 +16,8 @@ window.__ModuleLoader__.load({
       '.bw-root{height:100%;display:flex;flex-direction:column;min-height:0;position:relative;color:var(--dsw-alias-label-primary,#e6e6e6)}',
       '.bw-header{display:flex;align-items:center;gap:2px;padding:10px 10px 4px;flex:none}',
       '.bw-header-title{flex:1;font-size:14px;font-weight:400;line-height:20px;color:var(--dsw-alias-label-tertiary,#9a9a9a);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.bw-header-actions{flex:none;display:none;align-items:center;gap:4px;min-width:0;max-width:calc(var(--bw-header-action-count,1) * 32px - 4px);overflow:hidden}',
+      '.bw-header-actions:has([data-slot-item]:not(:empty)){display:flex}',
       '.bw-icon-btn{flex:none;width:24px;height:24px;border:none;background:transparent;border-radius:var(--dsw-radius-sm,6px);display:grid;place-items:center;color:var(--dsw-alias-label-secondary,#b8b8b8);cursor:pointer;padding:0}',
       '.bw-icon-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.15));color:var(--dsw-alias-label-primary,#e6e6e6)}',
       // Official row iconButton (Rows.module.css): a bare 16px tertiary
@@ -180,7 +182,9 @@ window.__ModuleLoader__.load({
       '.bw-pick-indent{flex:none}',
       '.bw-pick-glyph{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary,#9a9a9a)}',
       '.bw-pick-glyph svg{width:16px;height:16px}',
-      '.bw-pick-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.bw-pick-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;text-align:left}',
+      '.bw-pick-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.bw-pick-detail{font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary,#9a9a9a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.bw-pick-folder{font-weight:600}',
       '.bw-pick-check{flex:none;display:inline-flex;align-items:center;color:var(--dsw-alias-brand-primary,#5b8def)}',
       // overflow:hidden (needed for the ellipsis) clips the outline: 3px of

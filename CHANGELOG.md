@@ -16,7 +16,7 @@
 - **Cordis 服务发现**:`uiSession:sessionStatus`、`remote:agentPresets` 等经 `ctx.get` 优先读取官方冒号键并保留旧点分键；agent preset 获取同步或异步注入均支持。资源、locale、样式表与 host 半的 group store / 认证路由无存储格式变更。
 - **测试**:`npm test` **159/159**（新增 `tests/workspace-environments.mjs` 6 条：多目录解析 / 去重 / 回退、picker 搜索、环境源与 header 接线、共享 adoption 守卫的兑现与释放；补充 `buildTree` 保留默认环境 id、hero hover / 状态探测回归断言）。
 - **真机验证**:`0.4.0-alpha.1` CLI + 隔离 `DSH_HOME=/tmp/better-workspace-040a1`，从新 pack 的 tarball 重装并启动隔离 Web（非 3080 / 60647），使用 v3 `workspace.json` 与真实本地多目录夹具。DOM 级验证：hover 列主 / 附加目录；hero 选择项详情包含两目录且带完整 title；共享菜单「编辑工作区…」打开官方 overlay，显示两目录、设为主目录与添加文件夹按钮，两次保存改名与主目录切换均落盘（env 资源顺序随之翻转）；删除取消不变、确认后 workspace 与对应 environment 移除；新建显式组并拖拽空白会话入组，`groups.json` revision 递增且成员映射落盘，截图可见缩进，同页刷新仍显示持久组。全程页面 0 pageerror、0 console error / warning。
-- **限制**:只在 macOS 隔离 Web 真机验证，未验证桌面 Electron、Windows 或 0.2.2-rc.x 实机；旧代只由单测覆盖。未发送模型请求，也没有持久非空会话，因此全新浏览器上下文中空白临时会话 / 空组不可见（同页刷新保留持久组）；未真机验证浏览器内目录流、新增目录的本机 OS 选择器或带注册占用者的 header 动作（由单测覆盖守卫与接线）。未 push、tag、release、publish。
+- **限制**:只在 macOS 隔离 Web 真机验证，未验证桌面 Electron、Windows 或 0.2.2-rc.x 实机；旧代只由单测覆盖。未发送模型请求，也没有持久非空会话，因此全新浏览器上下文中空白临时会话 / 空组不可见（同页刷新保留持久组）；未真机验证浏览器内目录流、新增目录的本机 OS 选择器或带注册占用者的 header 动作（由单测覆盖守卫与接线）。已随 `v0.53.0` 发布：`main` 合并、tag、GitHub Release 与 npm OIDC 发布完成。
 
 ## v0.52.0 — 2026-12-23
 

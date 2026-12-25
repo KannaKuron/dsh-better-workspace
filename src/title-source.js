@@ -8,9 +8,8 @@
  * the list rows so the client can trust intent instead of guessing it.
  *
  * It is a separate module so the fold can be unit-tested without booting the
- * plugin row. Registration is best-effort: when zod is unavailable (a profile
- * that did not hoist the host's dependency), the client keeps its display-layer
- * fallback and the plugin still mounts.
+ * plugin row. Registration is best-effort: if the bundled zod schema module fails
+ * to load, the client keeps its display-layer fallback and the plugin still mounts.
  */
 export const TITLE_SOURCE_KEY = 'betterWorkspace/titleSource'
 

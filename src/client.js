@@ -521,6 +521,18 @@ window.__ModuleLoader__.load({
         || !(row.updatedAt > 0) || row.updatedAt >= cutoff)
     }
 
+    /**
+     * Resolve the data-bw-current-highlight attribute for the sidebar tree and
+     * the settings preview from the same preference record. Minimal ('minimal')
+     * is the default unless the user explicitly enabled currentHighlight.
+     */
+    const currentHighlightAttrOf = (prefs) => {
+      const source = prefs && typeof prefs === 'object' ? prefs : {}
+      if (source.currentHighlight !== true) return 'minimal'
+      const mode = String(source.currentHighlightStyle || 'accent')
+      return mode === 'pill' || mode === 'tint' || mode === 'outline' ? mode : ''
+    }
+
     const sessionTitleOf = (summary, t, rememberedTitle) => {
       if (!summary) return ''
       if (summary.blank) return t('session.new')
@@ -1359,7 +1371,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => { setDraft(String(limit)) }, [limit])
       const n = Number(draft)
       const valid = /^[0-9]{1,3}$/.test(draft) && Number.isInteger(n) && n >= 0 && n <= 500
-      return E('div', { className: 'bw-seg' },
+      return E('div', { className: 'bw-seg', role: 'group', 'aria-label': label },
         ...[[0, unlimited], [5, '5'], [10, '10'], [25, '25']].map(([value, text]) =>
           E('button', {
             key: value, type: 'button', className: cls('bw-seg-btn', limit === value && 'bw-seg-btn-active'),
@@ -1373,7 +1385,7 @@ window.__ModuleLoader__.load({
           onKeyDown: event => {
             if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
           },
-          style: { width: '5em', marginInlineEnd: '0.5em' },
+          className: 'bw-limit-input',
         })
       )
     }
@@ -1387,7 +1399,7 @@ window.__ModuleLoader__.load({
       .split('/').map((s) => s.trim()).filter((s) => s !== '').join('/')
 
     const createViewStore = () => storeKit.defineStore({
-      // prefs.appearance bakes the shipped default (v0.31.0: stroke OFF) so a
+      // prefs.appearance bakes the shipped default (stroke OFF) so a
       // fresh install — which never hydrates — starts outline-free, while a
       // hydrated snapshot without an appearance record keeps the legacy ON
       // default through readAppearance (see DEFAULT_APPEARANCE for the full
@@ -1395,7 +1407,7 @@ window.__ModuleLoader__.load({
       // LITERAL, not a spread of DEFAULT_APPEARANCE: init() is eval-harness
       // friendly (no cross-section reference), and the smoke suite asserts the
       // two stay in lockstep field by field.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' } }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       // NOTE: hydration REPLACES the state with the persisted whole value —
       // init defaults never merge. Every action must tolerate a missing key
       // (states persisted by older plugin versions lack sessionGroups), and
@@ -4001,6 +4013,7 @@ window.__ModuleLoader__.load({
           onChange,
           label: t('settings.title'),
           size: 'sm',
+          className: 'bw-settings-seg-tabs',
         })
       }
       // Hand-drawn fallback for hosts that do not expose SegmentedTabs.
@@ -4037,44 +4050,101 @@ window.__ModuleLoader__.load({
       }, item.label)))
     }
 
+    function ToggleSwitch({ checked, onChange, label, disabled }) {
+      const isDisabled = !!disabled
+      if (typeof ui.Switch === 'function') {
+        return E(ui.Switch, {
+          checked: !!checked,
+          onChange: (next) => { if (!isDisabled) onChange(!!next) },
+          label,
+          disabled: isDisabled,
+        })
+      }
+      return E('button', {
+        type: 'button',
+        role: 'switch',
+        'aria-checked': !!checked,
+        'aria-label': label,
+        disabled: isDisabled,
+        className: cls('bw-switch', checked && 'bw-switch-on'),
+        onClick: () => { if (!isDisabled) onChange(!checked) },
+      }, E('span', { className: 'bw-switch-thumb' }))
+    }
+
+    function SegGroup({ label, value, options, onPick, disabled }) {
+      const isDisabled = !!disabled
+      return E('div', { className: 'bw-seg', role: 'group', 'aria-label': label },
+        options.map(([optionValue, text]) =>
+          E('button', {
+            key: String(optionValue),
+            type: 'button',
+            className: cls('bw-seg-btn', value === optionValue && 'bw-seg-btn-active'),
+            'aria-pressed': value === optionValue,
+            disabled: isDisabled,
+            onClick: () => { if (!isDisabled) onPick(optionValue) },
+          }, text)),
+      )
+    }
+
+    function HighlightPreview({ enabled, styleMode, t }) {
+      const attr = currentHighlightAttrOf({ currentHighlight: enabled, currentHighlightStyle: styleMode })
+      const treeProps = {
+        className: 'bw-highlight-preview-tree bw-tree',
+        'aria-hidden': 'true',
+      }
+      if (attr) treeProps['data-bw-current-highlight'] = attr
+      const row = (key, label, current) => E('div', {
+        key,
+        className: cls('bw-row', 'bw-session-row', 'bw-sessionRow', 'bw-has-leading', current && 'bw-row-current'),
+        style: { '--bw-indent': '0px' },
+      },
+        E('span', { className: 'bw-row-icon', 'aria-hidden': 'true' }),
+        E('span', { className: 'bw-row-label _title bw-title' }, label),
+      )
+      return E('div', { className: 'bw-highlight-preview' },
+        E('div', { className: 'bw-highlight-preview-head' },
+          E('span', null, t('settings.highlightPreview')),
+          E(SettingsInfo, { label: t('settings.highlightPreview.hint') }),
+        ),
+        E('div', treeProps,
+          row('before', t('settings.preview.regular'), false),
+          row('current', t('settings.preview.current'), true),
+          row('after', t('settings.preview.regular'), false),
+        ),
+      )
+    }
     function BetterWorkspaceSettings({ useStore, actions, t }) {
       const prefs = useStore ? (useStore(s => s.prefs) || {}) : {}
-      const localStyling = useStore ? (useStore(s => s.styling) || {}) : {}
+      const groupBy = useStore ? (useStore(s => s.groupBy) || 'workspace-tree') : 'workspace-tree'
+      const orderBy = useStore ? (useStore(s => s.orderBy) || 'manual') : 'manual'
+      const sessionPosition = useStore ? (useStore(s => s.sessionPosition) === 'after' ? 'after' : 'before') : 'before'
+      const archivedFilterRaw = useStore ? (useStore(s => s.archivedFilter) || 'default') : 'default'
+      const archivedFilter = archivedFilterRaw === 'show' || archivedFilterRaw === 'only' ? archivedFilterRaw : 'default'
+      const sessionTitleSlash = useStore ? (useStore(s => s.sessionTitleSlash) !== false) : true
+      const wsGroupModeRaw = useStore ? useStore(s => s.workspaceGroupMode) : undefined
+      const wsTitleSlashRaw = useStore ? useStore(s => s.workspaceTitleSlash) : undefined
+      const workspaceGroupMode = workspaceGroupModeOf(wsGroupModeRaw, wsTitleSlashRaw)
+      const flatGroup = groupBy === 'flat'
+
       const statusPulse = prefs.statusPulse !== false
       const rowActions = prefs.rowActions !== false
-      // Auto color + icon for new items (v0.24.0): OFF unless explicitly on —
-      // the switch is opt-in, and an absent key means off.
       const autoStyle = prefs.autoStyle === true
-      // Progressive listing quota (v0.21.0, issue #8): 0 = unlimited.
+      // Progressive listing quota: 0 = unlimited.
       const sessionLimit = normalizeSessionLimit(prefs.sessionLimit)
       const countActive = prefs.countActiveSessions === true
-      // Pure view filter for older Sessions: 0 = off. Snapshots persisted
-      // before this key existed read as 0 through the fallback.
       const rawAgeDays = Math.floor(Number(prefs.sessionAgeDays))
       const sessionAgeDays = Number.isFinite(rawAgeDays) && rawAgeDays > 0 ? Math.min(rawAgeDays, 365) : 0
-      // Row density (v0.34.0): Comfortable rides the shipped sidebar row
-      // heights (the default); Compact/Roomy drive the --bw-row-h dials.
       const densityRaw = String(prefs.density || 'comfortable')
       const density = densityRaw === 'compact' || densityRaw === 'roomy' ? densityRaw : 'comfortable'
-      // Session count badge: the shipped sidebar retired it; default OFF.
       const showCount = prefs.showCount === true
-      // Current-session highlight: ON keeps the accent family and supports
-      // accent/pill/tint/outline; OFF switches to the minimal neutral fill.
-      const currentHighlight = prefs.currentHighlight !== false
+      // Current-session highlight is opt-in: only an explicit true enables the
+      // accent family; everything else renders the minimal neutral fill.
+      const currentHighlight = prefs.currentHighlight === true
       const highlightStyleRaw = String(prefs.currentHighlightStyle || 'accent')
       const currentHighlightStyle = highlightStyleRaw === 'pill' || highlightStyleRaw === 'tint' || highlightStyleRaw === 'outline'
         ? highlightStyleRaw : 'accent'
-      // Grouping strategy (v0.21.0, issue #7): rides the view store top-level
-      // key next to groupBy/orderBy and stays browser-local, like every other
-      // view option. The legacy workspaceTitleSlash boolean is consulted only
-      // when no mode was ever persisted.
-      const workspaceGroupMode = useStore
-        ? workspaceGroupModeOf(useStore(s => s.workspaceGroupMode), useStore(s => s.workspaceTitleSlash))
-        : 'disk'
-      // Default appearance: the base every row inherits unless it carries its
-      // own per-row entry. Fresh installs bake stroke OFF; snapshots without
-      // the key keep the legacy ON default through readAppearance.
       const appearance = readAppearance(prefs.appearance)
+
       const tabState = React.useState('tree')
       const tab = tabState[0]
       const setTab = tabState[1]
@@ -4084,39 +4154,46 @@ window.__ModuleLoader__.load({
         // browser-only view preferences never produce a rejected host write.
         if (HOST_CONFIG_FIELDS.has(key)) scopeSet(key, value)
       }
+      const callAction = (name, ...args) => {
+        if (actions && typeof actions[name] === 'function') actions[name](...args)
+      }
       const setAppearance = (next) => setPref('appearance', readAppearance(next))
-      // One block = label row + control + its own info affordance. The hint is
-      // no longer a paragraph between rows: it cannot attach itself to the
-      // next setting, and the block gap is the only vertical rhythm.
-      const setting = (label, control, hint) => E('div', { className: 'bw-setting' },
+
+      const toggleSetting = (label, value, onChange, hint, disabled) =>
+        setting(label, E(ToggleSwitch, {
+          checked: value,
+          onChange,
+          label,
+          disabled: !!disabled,
+        }), hint)
+
+      const setting = (label, control, hint, options) => E('div', { className: 'bw-setting' },
         E('div', { className: 'bw-setting-row' },
           E('div', { className: 'bw-setting-head' },
             E('div', { className: 'bw-setting-label' }, label),
-            hint ? E(SettingsInfo, { label: hint }) : null,
           ),
-          control,
+          E('div', { className: 'bw-setting-control' }, control),
         ),
+        hint ? E('p', { className: 'bw-setting-hint' }, hint) : null,
+        options && options.body ? options.body : null,
       )
+
+      const segSetting = (label, value, options, onPick, hint, disabled) =>
+        setting(label, E(SegGroup, { label, value, options, onPick, disabled: !!disabled }), hint)
+
       const treePanel = E(React.Fragment, null,
-        setting(t('settings.workspaceGroup'),
-          E('div', { className: 'bw-seg' },
-            E('button', {
-              type: 'button',
-              className: cls('bw-seg-btn', workspaceGroupMode === 'disk' && 'bw-seg-btn-active'),
-              onClick: () => { if (actions && typeof actions.setWorkspaceGroupMode === 'function') actions.setWorkspaceGroupMode('disk') },
-            }, t('viewOptions.wsByDisk')),
-            E('button', {
-              type: 'button',
-              className: cls('bw-seg-btn', workspaceGroupMode === 'disk-slash' && 'bw-seg-btn-active'),
-              onClick: () => { if (actions && typeof actions.setWorkspaceGroupMode === 'function') actions.setWorkspaceGroupMode('disk-slash') },
-            }, t('viewOptions.wsByDiskSlash')),
-            E('button', {
-              type: 'button',
-              className: cls('bw-seg-btn', workspaceGroupMode === 'slash' && 'bw-seg-btn-active'),
-              onClick: () => { if (actions && typeof actions.setWorkspaceGroupMode === 'function') actions.setWorkspaceGroupMode('slash') },
-            }, t('viewOptions.wsBySlash')),
-          ),
-          t('settings.workspaceGroup.hint')),
+        segSetting(t('settings.groupBy'), groupBy, [
+          ['workspace', t('viewOptions.byWorkspace')],
+          ['workspace-tree', t('viewOptions.byWorkspaceTree')],
+          ['flat', t('viewOptions.flat')],
+        ], value => callAction('setGroupBy', value), t('settings.groupBy.hint')),
+        segSetting(t('settings.workspaceGroup'), workspaceGroupMode, [
+          ['disk', t('viewOptions.wsByDisk')],
+          ['disk-slash', t('viewOptions.wsByDiskSlash')],
+          ['slash', t('viewOptions.wsBySlash')],
+        ], value => callAction('setWorkspaceGroupMode', value), t('settings.workspaceGroup.hint'), flatGroup),
+        toggleSetting(t('viewOptions.sessionSlash'), sessionTitleSlash,
+          value => callAction('setSessionTitleSlash', value), t('settings.sessionSlash.hint'), flatGroup),
         setting(t('settings.sessionLimit'),
           E(SessionLimitField, {
             limit: sessionLimit,
@@ -4125,125 +4202,71 @@ window.__ModuleLoader__.load({
             unlimited: t('settings.sessionLimit.all'),
           }),
           t('settings.sessionLimit.hint')),
-        // The count-active switch has no hint: the old hint started with
-        // "Set 1–500", which describes the quota field, not this toggle.
-        E('div', { className: 'bw-setting' },
-          E('div', { className: 'bw-setting-row' },
-            E('div', { className: 'bw-setting-head' },
-              E('div', { className: 'bw-setting-label' }, t('settings.sessionLimit.countActive')),
-            ),
-            E('button', {
-              type: 'button', role: 'switch', 'aria-checked': countActive,
-              'aria-label': t('settings.sessionLimit.countActive'),
-              className: cls('bw-switch', countActive && 'bw-switch-on'),
-              onClick: () => { setPref('countActiveSessions', !countActive) },
-            }, E('span', { className: 'bw-switch-thumb' })),
-          ),
-        ),
-        setting(t('settings.sessionAge'),
-          E('div', { className: 'bw-seg' },
-            [[0, t('settings.sessionAge.off')]].concat([3, 7, 14, 30].map(days =>
-              [days, t('settings.sessionAge.days').replace('{n}', String(days))])).map(([value, label]) =>
-              E('button', {
-                type: 'button',
-                key: String(value),
-                className: cls('bw-seg-btn', sessionAgeDays === value && 'bw-seg-btn-active'),
-                onClick: () => { setPref('sessionAgeDays', value) },
-              }, label)),
-          ),
-          t('settings.sessionAge.hint')),
+        toggleSetting(t('settings.sessionLimit.countActive'), countActive,
+          value => setPref('countActiveSessions', value),
+          sessionLimit === 0 ? t('settings.sessionLimit.countActive.hintUnlimited') : t('settings.sessionLimit.countActive.hint'),
+          sessionLimit === 0),
+        segSetting(t('settings.sessionAge'), sessionAgeDays,
+          [[0, t('settings.sessionAge.off')]].concat([3, 7, 14, 30].map(days =>
+            [days, t('settings.sessionAge.days').replace('{n}', String(days))])),
+          value => setPref('sessionAgeDays', value), t('settings.sessionAge.hint')),
       )
+
       const interactionPanel = E(React.Fragment, null,
-        setting(t('settings.rowActions'),
-          E('button', {
-            type: 'button',
-            role: 'switch',
-            'aria-checked': rowActions,
-            'aria-label': t('settings.rowActions'),
-            className: cls('bw-switch', rowActions && 'bw-switch-on'),
-            onClick: () => { setPref('rowActions', !rowActions) },
-          }, E('span', { className: 'bw-switch-thumb' })),
-          t('settings.rowActions.hint')),
+        segSetting(t('settings.orderBy'), orderBy, [
+          ['manual', t('viewOptions.manualOrder')],
+          ['updated', t('viewOptions.updatedOrder')],
+        ], value => callAction('setOrderBy', value), t('settings.orderBy.hint')),
+        segSetting(t('viewOptions.sessionPosition'), sessionPosition, [
+          ['before', t('viewOptions.sessionBefore')],
+          ['after', t('viewOptions.sessionAfter')],
+        ], value => callAction('setSessionPosition', value), t('settings.sessionPosition.hint'), flatGroup),
+        segSetting(t('settings.archivedFilter'), archivedFilter, [
+          ['default', t('menu.archiveHide')],
+          ['show', t('settings.archivedFilter.show')],
+          ['only', t('menu.archiveOnly')],
+        ], value => callAction('setArchivedFilter', value), t('settings.archivedFilter.hint')),
+        toggleSetting(t('settings.rowActions'), rowActions,
+          value => setPref('rowActions', value), t('settings.rowActions.hint')),
       )
+
       const appearancePanel = E(React.Fragment, null,
-        setting(t('settings.statusPulse'),
-          E('button', {
-            type: 'button',
-            role: 'switch',
-            'aria-checked': statusPulse,
-            'aria-label': t('settings.statusPulse'),
-            className: cls('bw-switch', statusPulse && 'bw-switch-on'),
-            onClick: () => { setPref('statusPulse', !statusPulse) },
-          }, E('span', { className: 'bw-switch-thumb' })),
-          t('settings.statusPulse.hint')),
-        setting(t('settings.density'),
-          E('div', { className: 'bw-seg' },
-            ['compact', 'comfortable', 'roomy'].map((mode) =>
-              E('button', {
-                type: 'button',
-                key: mode,
-                className: cls('bw-seg-btn', density === mode && 'bw-seg-btn-active'),
-                onClick: () => { setPref('density', mode) },
-              }, t('settings.density.' + mode)))),
-          t('settings.density.hint')),
-        setting(t('settings.showCount'),
-          E('button', {
-            type: 'button',
-            role: 'switch',
-            'aria-checked': showCount,
-            'aria-label': t('settings.showCount'),
-            className: cls('bw-switch', showCount && 'bw-switch-on'),
-            onClick: () => { setPref('showCount', !showCount) },
-          }, E('span', { className: 'bw-switch-thumb' })),
-          t('settings.showCount.hint')),
-        setting(t('settings.currentHighlight'),
-          E('button', {
-            type: 'button',
-            role: 'switch',
-            'aria-checked': currentHighlight,
-            'aria-label': t('settings.currentHighlight'),
-            className: cls('bw-switch', currentHighlight && 'bw-switch-on'),
-            onClick: () => { setPref('currentHighlight', !currentHighlight) },
-          }, E('span', { className: 'bw-switch-thumb' })),
-          t('settings.currentHighlight.hint')),
-        currentHighlight ? setting(t('settings.currentHighlightStyle'),
-          E('div', { className: 'bw-seg' },
-            ['accent', 'pill', 'tint', 'outline'].map((mode) =>
-              E('button', {
-                type: 'button',
-                key: mode,
-                className: cls('bw-seg-btn', currentHighlightStyle === mode && 'bw-seg-btn-active'),
-                onClick: () => { setPref('currentHighlightStyle', mode) },
-              }, t('settings.currentHighlightStyle.' + mode)))),
-          t('settings.currentHighlightStyle.hint')) : null,
-        setting(t('settings.autoStyle'),
-          E('button', {
-            type: 'button',
-            role: 'switch',
-            'aria-checked': autoStyle,
-            'aria-label': t('settings.autoStyle'),
-            className: cls('bw-switch', autoStyle && 'bw-switch-on'),
-            onClick: () => { setPref('autoStyle', !autoStyle) },
-          }, E('span', { className: 'bw-switch-thumb' })),
-          t('settings.autoStyle.hint')),
-        E('div', { className: 'bw-setting' },
-          E('div', { className: 'bw-setting-head' },
-            E('div', { className: 'bw-setting-label' }, t('settings.appearance')),
-            E(SettingsInfo, { label: t('settings.appearance.hint') }),
-          ),
-          E('div', { className: 'bw-appearance-box' },
-            E(AppearanceControls, {
-              value: appearance,
-              onChange: (patch) => setAppearance({ ...appearance, ...patch }),
-              allowIcon: false,
-              t,
-            }),
-            E('div', { style: { marginTop: 10 } },
-              E(BTN, { variant: 'outline', onClick: () => setAppearance(DEFAULT_APPEARANCE) }, t('settings.appearance.reset')),
+        toggleSetting(t('settings.currentHighlight'), currentHighlight,
+          value => setPref('currentHighlight', value), t('settings.currentHighlight.hint')),
+        setting(t('settings.currentHighlightStyle'),
+          E(SegGroup, {
+            label: t('settings.currentHighlightStyle'),
+            value: currentHighlightStyle,
+            options: ['accent', 'pill', 'tint', 'outline'].map((mode) => [mode, t('settings.currentHighlightStyle.' + mode)]),
+            onPick: (mode) => { setPref('currentHighlightStyle', mode) },
+            disabled: !currentHighlight,
+          }),
+          t('settings.currentHighlightStyle.hint'),
+          { body: E(HighlightPreview, { enabled: currentHighlight, styleMode: currentHighlightStyle, t }) }),
+        toggleSetting(t('settings.statusPulse'), statusPulse,
+          value => setPref('statusPulse', value), t('settings.statusPulse.hint')),
+        segSetting(t('settings.density'), density,
+          ['compact', 'comfortable', 'roomy'].map((mode) => [mode, t('settings.density.' + mode)]),
+          value => setPref('density', value), t('settings.density.hint')),
+        toggleSetting(t('settings.showCount'), showCount,
+          value => setPref('showCount', value), t('settings.showCount.hint')),
+        toggleSetting(t('settings.autoStyle'), autoStyle,
+          value => setPref('autoStyle', value), t('settings.autoStyle.hint')),
+        setting(t('settings.appearance'),
+          E(BTN, { variant: 'outline', onClick: () => setAppearance(DEFAULT_APPEARANCE) }, t('settings.appearance.reset')),
+          t('settings.appearance.hint'),
+          {
+            body: E('div', { className: 'bw-appearance-box' },
+              E(AppearanceControls, {
+                value: appearance,
+                onChange: (patch) => setAppearance({ ...appearance, ...patch }),
+                allowIcon: false,
+                t,
+              }),
             ),
-          ),
-        ),
+          }),
       )
+
       const panelBody = tab === 'interaction'
         ? interactionPanel
         : tab === 'appearance'
@@ -4273,22 +4296,15 @@ window.__ModuleLoader__.load({
         : injectedUseStore
       const actions = localStoreFace && localStoreFace.actions ? localStoreFace.actions : injectedActions
       // The bundle page (plugins.bundle.config) renders
-      // this card inline with view: 'page' — no accordion chrome there, the
-      // settings body sits directly under a one-line title.
+      // settings inline with view: 'page' — flat layout without card chrome,
+      // since the host detail page already draws its own title and tabs.
       const pageView = props.view === 'page'
       const [open, setOpen] = React.useState(false)
       const Chevron = ui.IconChevronDownOutline14
       if (pageView) {
-        return E('div', { className: 'bw-plugin-card' },
-          E('div', { className: 'bw-plugin-head' },
-            E('span', { className: 'bw-plugin-headtext' },
-              E('span', { className: 'bw-plugin-name' }, t('settings.title')),
-              E('span', { className: 'bw-plugin-desc' }, t('settings.desc')),
-            ),
-          ),
-          E('div', { className: 'bw-plugin-body' },
-            E(BetterWorkspaceSettings, { useStore, actions, t }),
-          ),
+        return E('div', { className: 'bw-settings-page' },
+          E('p', { className: 'bw-settings-lead' }, t('settings.desc')),
+          E(BetterWorkspaceSettings, { useStore, actions, t }),
         )
       }
       return E('li', { className: cls('bw-plugin-card', open && 'bw-plugin-card-open') },
@@ -4405,7 +4421,7 @@ window.__ModuleLoader__.load({
       const wsFolders = typeof useStore === 'function'
         ? useStore(state => (state && state.folders && state.folders.ws) || EMPTY_FOLDERS)
         : EMPTY_FOLDERS
-      // Same persisted group order the sidebar uses (v0.36.4) — a chooser that
+      // Same persisted group order the sidebar uses — a chooser that
       // listed groups alphabetically while the tree showed the dragged order
       // would contradict the surface it selects for.
       const pickerFolderOrder = typeof useStore === 'function'
@@ -4435,7 +4451,7 @@ window.__ModuleLoader__.load({
         [rawItems, defaultWorkspaceName],
       )
       // Same construction the sidebar runs, so both surfaces answer the same
-      // view options; explicit groups keep one row each (v0.47.0).
+      // view options; explicit groups keep one row each.
       const tree = React.useMemo(
         () => buildTree(items, groupMode, wsFolders, pickerFolderOrder, groups),
         [items, groupMode, wsFolders, pickerFolderOrder, groups],
@@ -4449,7 +4465,7 @@ window.__ModuleLoader__.load({
         // chooser, this picker): "workspaces" keeps the name tree whenever a
         // name layer is on — only a purely disk flat view or 'flat' collapses.
         const flatMode = groupBy === 'flat'
-          || (groupBy === 'workspace' && workspaceGroupMode === 'disk')
+          || (groupBy === 'workspace' && groupMode === 'disk')
         const isFolded = (key) => folded[key] === true
         const toggle = (key) => {
           setFolded((prev) => {
@@ -4789,11 +4805,7 @@ window.__ModuleLoader__.load({
       const densityRaw = String(prefsMap.density || 'comfortable')
       const density = densityRaw === 'compact' || densityRaw === 'roomy' ? densityRaw : 'comfortable'
       const showCount = prefsMap.showCount === true
-      const currentHighlight = prefsMap.currentHighlight !== false
-      const highlightStyleRaw = String(prefsMap.currentHighlightStyle || 'accent')
-      const currentHighlightAttr = !currentHighlight
-        ? 'minimal'
-        : (highlightStyleRaw === 'pill' || highlightStyleRaw === 'tint' || highlightStyleRaw === 'outline' ? highlightStyleRaw : '')
+      const currentHighlightAttr = currentHighlightAttrOf(prefsMap)
       // Dual-write wrappers: every preference mutation lands in the local
       // store (immediate echo + fallback) AND, for the four Config fields, the
       // current profile's ConfigForm. Computed from the CURRENT rendered values.

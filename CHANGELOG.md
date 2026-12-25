@@ -3,7 +3,25 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
-# Changelog — dsh-better-workspace
+## v0.54.0 — 2026-12-25
+
+**类型**:feat + fix（[issue #58](https://github.com/KannaKuron/dsh-better-workspace/issues/58) 当前会话高亮默认关闭与设置页改版、[issue #57](https://github.com/KannaKuron/dsh-better-workspace/issues/57) 默认工作区分组依据下 hero 工作区选择器崩溃、[issue #56](https://github.com/KannaKuron/dsh-better-workspace/issues/56) hoisted 布局下 zod v3 顶替解析）
+
+- **#57 默认工作区分组依据下 hero 选择器 ReferenceError**:HeroWorkspacePicker 内局部变量名为 `groupMode`（`workspaceGroupModeOf(...)`），但 `flatMode` 误引用 BetterBrowser 作用域的 `workspaceGroupMode`；侧栏分组依据为「按工作区」（`groupBy='workspace'`）时短路条件求值到未声明标识符，抛 `ReferenceError` 被 `QuietBoundary` 吞掉导致弹层空白（「磁盘目录」分组依据下同样触发）。改为读取局部 `groupMode === 'disk'`，并加冒烟断言禁止 HeroWorkspacePicker 块内出现裸 `workspaceGroupMode` 标识符。
+- **#56 zod 从 peerDependencies 移入 dependencies**:hoisted（`nodeLinker: hoisted` + `autoInstallPeers: false`）profile 中，若其它依赖（如 billion-context → jimp → zod@3）把 zod v3 提升到 profile 顶层 `node_modules/zod`，peer 声明不会让本包安装嵌套 zod，运行期 `import('zod')` 会命中 zod v3 并触发插件市场的「实际版本低于声明下限」诊断。现改为顶层 `dependencies` 声明 `"zod": "^4.4.3"`（与官方 session-projection 一致），由包管理器装进本包自己的 `node_modules/zod` 隔离解析；`peerDependenciesMeta` 仍只保留 `@deepseek-ai/dsh` optional。`title-source.js` 的 `z.string().nullable()` 用法不变。
+- **#58 当前会话高亮默认关闭 + 实时预览**:「当前会话高亮」改为仅在 `prefs.currentHighlight === true` 时开启（`currentHighlightAttrOf` 统一计算，侧栏与设置页共用）；从未显式开启的用户（含无该键的旧 localStorage 快照）默认关闭，切到 `minimal` 中性底纹（无左条、不染祖先），显式开启过的老用户保持开启。关闭时高亮样式分段组保留显示并置灰（不再卸载跳动），下方新增复用 `.bw-tree` / `.bw-row.bw-session-row` 真实样式的实时预览，随开关与四档（左条底纹 / 短圆条 / 仅底纹 / 细描边）即时变化。
+- **设置页用词、说明与布局重整**:
+  - 外壳：详情页 `view='page'` 去掉重复的卡片边框与顶部横线（改用 `.bw-settings-page` 平铺壳），副标题准确描述分组、列表筛选、交互与外观；顶部分段 tab 限宽 380px。
+  - 说明展示：每个设置经 `setting(label, control, hint)` 在标签/控件下方直接显示 12px 简短说明（对齐官方设置表单做法），不再把说明全藏进 `ⓘ` 悬浮提示；精简状态呼吸灯、行密度、默认外观等超长说明；修正「活跃会话计入名额」的说明（此前说明键未接上界面且措辞有歧义；未设上限时说明原因并禁用该开关）；清理含历史迁移叙事的旧工作区分组 hint。
+  - 控件官方化与分组补齐：开关优先使用官方 `ui.Switch`（缺包回退自绘开关）；取值分段组使用 `role="group"` + `aria-pressed`（不用 `role="tab"` 语义的 `SegmentedControl`）。「树与列表」补入侧栏已有的「分组方式」（`groupBy`）；「会话交互」从原来只有 1 个悬停按钮开关扩充为排序方式（手动 / 最近更新）、会话位置、归档会话显示、会话行悬停按钮 4 项。四档高亮样式中文文案改为「左条底纹 / 短圆条 / 仅底纹 / 细描边」（原 accent 只写「默认」看不出含左条）。
+  - 词典：21 门语言 key 集合保持一致（215 个 key），清理孤儿键 `settings.sessionLimit.countActiveHint`，新增静态 `t('...')` 键全语种存在性冒烟守卫。
+- **测试**:
+  - 冒烟覆盖依赖声明（`dependencies.zod` 存在、`peerDependencies.zod` 与 meta 不存在）、HeroWorkspacePicker 裸 `workspaceGroupMode` 守卫、高亮默认关闭（`currentHighlightAttrOf` 行为矩阵：缺省 / `false` → `minimal`，`true` + 各样式 → 对应属性）、新设置项与预览挂载、21 门语言键集一致及静态引用键齐全。
+  - 隔离真机验证（桌面端同版 dsh `0.4.0-alpha.1` runtime、隔离 `DSH_HOME`、`nodeLinker: hoisted` + `autoInstallPeers: false` 且 profile 顶层预装 `zod@3.25.76` 完全复刻桌面 profile 现场）：
+    - **#56 A/B 实测**：装旧版 `0.53.0` 包时插件无嵌套 zod，插件内 `import('zod')` 解析到顶层 `3.25.76`；通过官方 `dsh plugin add` 安装新 tarball 后，顶层 `zod` 仍为 `3.25.76`，插件自带 `node_modules/zod`，`import('zod')` 解析到插件自己的 `zod@4.6.7`，`registerTitleSource` 成功注册，`wire.viewSchema.safeParse` 校验通过；`pnpm peers check` 不再出现 zod 告警。
+    - **#57 新旧 bundle A/B 对照**：同一页面拦截替换旧版 client bundle，`groupBy=workspace` + `workspaceGroupMode=disk` 下点 hero 工作区芯片弹出菜单数为 0，控制台捕获 `ReferenceError: workspaceGroupMode is not defined`；替换为本版代码后，`disk` / `disk-slash` / `slash` 三种层级下点 hero 芯片均正常弹出菜单（当前工作区勾选、添加工作区项可见），0 ReferenceError、0 console error。
+    - **#58 与设置页**：插件详情页（`view='page'`）渲染 `.bw-settings-page` 平铺外壳、副标题与三个分段 tab（树与列表 / 会话交互 / 外观），说明全部直接可见；高亮默认关闭，样式按钮置灰，预览为中性底色 `minimal`，开启后四档切换实时改变预览属性并持久化到 `prefs`；旧 localStorage 快照（无 `currentHighlight` 键）侧栏默认 `minimal` 无左条不染色，显式 `true` 保持 accent 左条+底纹+祖先染色。`npm test` 160 pass / 0 fail。
+- **链接**:[issue #56](https://github.com/KannaKuron/dsh-better-workspace/issues/56) · [issue #57](https://github.com/KannaKuron/dsh-better-workspace/issues/57) · [issue #58](https://github.com/KannaKuron/dsh-better-workspace/issues/58)
 
 ## v0.53.0 — 2026-12-24
 

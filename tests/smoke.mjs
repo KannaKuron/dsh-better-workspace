@@ -49,6 +49,13 @@ test('package.json declares the dsh peer the dual-generation compatibility gate 
   // (ERR_PNPM_NO_MATCHING_VERSION) unless the peer is optional.
   assert.equal(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh']?.optional, true)
   assert.equal(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-settings'], undefined, 'the removed settings peer stays gone')
+  // zod is a direct dependency: hoisted nodeLinker + autoInstallPeers=false can lift zod@3
+  // from other plugins to the profile root; a peer dependency would bind to that zod@3
+  // and fail version diagnostics, while a direct dependency isolates zod@4 locally.
+  assert.equal(pkg.dependencies && pkg.dependencies.zod, '^4.4.3', 'zod must be a direct dependency')
+  assert.equal(pkg.peerDependencies.zod, undefined, 'zod must not be a peer dependency')
+  assert.equal(pkg.peerDependenciesMeta && pkg.peerDependenciesMeta.zod, undefined, 'zod must not be an optional peer')
+  assert.deepEqual(Object.keys(pkg.peerDependenciesMeta || {}), ['@deepseek-ai/dsh'])
 })
 
 test('dsh.plugin.json version matches package.json', () => {
@@ -496,10 +503,10 @@ test('workspace group options name explicit groups, not titles', () => {
   const text = read('src/client.locales.js')
   const zhBlock = text.slice(text.indexOf('const zh = {'), text.indexOf('const en = {'))
   const enBlock = text.slice(text.indexOf('const en = {'), text.indexOf('const LOCALES = {'))
-  assert.match(zhBlock, /'viewOptions\.wsByDiskSlash': "磁盘 \+ 分组"/)
-  assert.match(zhBlock, /'viewOptions\.wsBySlash': "仅分组"/)
-  assert.match(enBlock, /'viewOptions\.wsByDiskSlash': "Disk \+ groups"/)
-  assert.match(enBlock, /'viewOptions\.wsBySlash': "Groups only"/)
+  assert.match(zhBlock, /'viewOptions\.wsByDiskSlash': ['"]磁盘 \+ 分组['"]/)
+  assert.match(zhBlock, /'viewOptions\.wsBySlash': ['"]仅分组['"]/)
+  assert.match(enBlock, /'viewOptions\.wsByDiskSlash': ['"]Disk \+ groups['"]/)
+  assert.match(enBlock, /'viewOptions\.wsBySlash': ['"]Groups only['"]/)
   assert.doesNotMatch(zhBlock, /磁盘 \+ 名称|仅名称/)
   assert.doesNotMatch(enBlock, /Disk \+ names|Names only/)
 })
@@ -1101,7 +1108,7 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   assert.match(text, /setWorkspaceGroupMode: \(d, value\)/)
   assert.match(text, /setUngroupedOpen: \(d, value\)/)
   // v0.31.0: init bakes prefs.appearance (stroke ships OFF) for fresh installs.
-  assert.match(text, /prefs: \{ sessionLimit: 0, sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \} \}/)
+  assert.match(text, /prefs: \{ sessionLimit: 0, sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false \}/)
   assert.match(text, /useStore\(s => s\.ungroupedOpen\) !== false/)
   for (const action of ['setGroupBy', 'setOrderBy', 'setSessionTitleSlash', 'setWorkspaceTitleSlash']) {
     assert.ok(text.includes(action + ': (d, value)'), 'store action ' + action)
@@ -1518,7 +1525,9 @@ test('issue round: exports fix, icon pick, ungrouped fold, tri-state, quota (v0.
   // slash-only skips the disk parent map entirely.
   assert.match(text, /id: 'ws-disk-slash'/)
   assert.match(text, /onWsGroupPick\(id\.slice\(3\)\)/)
-  assert.match(text, /setWorkspaceGroupMode\('slash'\)/)
+  const wsGroupSeg = text.slice(text.indexOf("segSetting(t('settings.workspaceGroup')"), text.indexOf("segSetting(t('settings.workspaceGroup')") + 420)
+  assert.match(wsGroupSeg, /\['slash', t\('viewOptions\.wsBySlash'\)\]/)
+  assert.match(wsGroupSeg, /callAction\('setWorkspaceGroupMode', value\)/)
   assert.match(text, /const diskParentOf = diskOn \? diskParentMapOf\(list\) : new Map\(\)/)
   assert.match(text, /d\.workspaceTitleSlash = d\.workspaceGroupMode !== 'disk'/, 'the legacy boolean rides along for downgrades')
   // #8: the quota skips blank/running/subagent/pinned rows (v0.30.0: plus the
@@ -1787,10 +1796,15 @@ test('workspace "/" grouping: opt-in default, pre-0.13 snapshots stay on', () =>
   assert.doesNotMatch(text, /t\('settings\.workspaceSlash'\)/, 'the retired switch copy is gone')
   assert.match(text, /id: 'ws-disk-slash'/, 'the menu carries the tri-state section')
   assert.match(text, /t\('settings\.workspaceGroup'\)/, 'carried by the settings card')
-  assert.match(text, /setWorkspaceGroupMode\('disk-slash'\)/, 'the card writes the store key')
+  const wsGroupCardSeg = text.slice(text.indexOf("segSetting(t('settings.workspaceGroup')"), text.indexOf("segSetting(t('settings.workspaceGroup')") + 420)
+  assert.match(wsGroupCardSeg, /\['disk-slash', t\('viewOptions\.wsByDiskSlash'\)\]/, 'the card carries disk-slash option')
+  assert.match(wsGroupCardSeg, /callAction\('setWorkspaceGroupMode', value\)/, 'the card writes the store key')
   // Same strategy read on both surfaces: a mismatch would show the switch in
   // one state and render the tree in the other.
-  assert.equal((text.match(/workspaceGroupModeOf\(useStore\(s => s\.workspaceGroupMode\), useStore\(s => s\.workspaceTitleSlash\)\)/g) || []).length, 2, 'tree + card agree')
+  assert.match(text, /workspaceGroupModeOf\(useStore\(s => s\.workspaceGroupMode\), useStore\(s => s\.workspaceTitleSlash\)\)/, 'tree normalises workspaceGroupMode through workspaceGroupModeOf')
+  const cardWsSlice = text.slice(text.indexOf('function BetterWorkspaceSettings('), text.indexOf('/* --------- settings → plug-ins card'))
+  assert.match(cardWsSlice, /useStore\(s => s\.workspaceGroupMode\)/, 'card reads the same store key as the tree')
+  assert.match(cardWsSlice, /workspaceGroupMode = workspaceGroupModeOf\(wsGroupModeRaw, wsTitleSlashRaw\)/, 'card normalises through workspaceGroupModeOf')
 })
 
 /**
@@ -2407,12 +2421,27 @@ test('issue #50: the current session has an accent tint and leading bar in both 
 test('current session highlight: toggleable effect, 4 configurable styles, and content-aligned capsule', () => {
   const client = clientText()
   const styles = read('src/client.styles.js')
-  // Defaults ON with 'accent' so v0.51.5 behavior stays unchanged until opted out.
-  assert.match(client, /const currentHighlight = prefs\.currentHighlight !== false/)
-  assert.match(client, /const currentHighlight = prefsMap\.currentHighlight !== false/)
+  // Default is OFF ('minimal'): only explicit currentHighlight === true enables an effect.
+  assert.ok(client.includes('currentHighlight: false'), 'viewStore initial prefs disables currentHighlight by default')
+  assert.match(client, /const currentHighlightAttr = currentHighlightAttrOf\(prefsMap\)/)
+  const fnStart = client.indexOf('const currentHighlightAttrOf = (prefs) => {')
+  const fnEnd = client.indexOf('\n    }', fnStart) + '\n    }'.length
+  assert.ok(fnStart >= 0 && fnEnd > fnStart)
+  const { currentHighlightAttrOf } = new Function(client.slice(fnStart, fnEnd) + '\nreturn { currentHighlightAttrOf }')()
+  assert.equal(currentHighlightAttrOf(undefined), 'minimal')
+  assert.equal(currentHighlightAttrOf({}), 'minimal')
+  assert.equal(currentHighlightAttrOf({ currentHighlight: false, currentHighlightStyle: 'pill' }), 'minimal')
+  assert.equal(currentHighlightAttrOf({ currentHighlight: true, currentHighlightStyle: 'accent' }), '')
+  assert.equal(currentHighlightAttrOf({ currentHighlight: true }), '')
+  assert.equal(currentHighlightAttrOf({ currentHighlight: true, currentHighlightStyle: 'unknown' }), '')
+  for (const mode of ['pill', 'tint', 'outline']) {
+    assert.equal(currentHighlightAttrOf({ currentHighlight: true, currentHighlightStyle: mode }), mode)
+  }
   assert.match(client, /\['accent', 'pill', 'tint', 'outline'\]\.map/)
-  assert.match(client, /setting\(t\('settings\.currentHighlight'\),/)
-  assert.match(client, /setting\(t\('settings\.currentHighlightStyle'\),/)
+  assert.match(client, /t\('settings\.currentHighlight'\)/)
+  assert.match(client, /t\('settings\.currentHighlightStyle'\)/)
+  assert.match(client, /E\(HighlightPreview,/)
+  assert.match(client, /disabled: !currentHighlight/)
   assert.match(client, /'data-bw-current-highlight': currentHighlightAttr/)
   // All non-default modes are styled in client.styles.js without mutating default rules.
   for (const mode of ['minimal', 'pill', 'tint', 'outline']) {
@@ -2578,8 +2607,9 @@ test('auto style: opt-in switch, blank-only sessions, settled-inventory workspac
   assert.match(text, /const autoStyle = prefs\.autoStyle === true/)
   assert.doesNotMatch(text, /init: \(\) => \(\{[\s\S]{0,400}autoStyle/)
   // The settings card exposes it as a real switch (same shape as the others).
-  assert.match(text, /'aria-checked': autoStyle,/)
-  assert.match(text, /onClick: \(\) => \{ setPref\('autoStyle', !autoStyle\) \}/)
+  assert.match(text, /toggleSetting\(t\('settings\.autoStyle'\), autoStyle,\s*value => setPref\('autoStyle', value\)/, 'autoStyle toggle binds the autoStyle pref')
+  assert.match(text, /function ToggleSwitch\(\{ checked, onChange, label, disabled \}\)[\s\S]{0,420}checked,/)
+  assert.match(text, /value => setPref\('autoStyle', value\)/, 'autoStyle switch onChange writes the next boolean value')
   // Sessions are recognized as new ONLY while blank (a pre-existing row is
   // never blank), AND only after the first authoritative session snapshot was
   // seeded: a blank row that already existed at that point is recorded without
@@ -3082,9 +3112,17 @@ test('v0.36.13: every tree-shaped surface shares ONE view rule (no per-surface d
     ['sidebar tree memo', /const treeMode = groupBy === 'workspace' && workspaceGroupMode !== 'disk'\s*\n\s*\? 'slash'\s*:\s*workspaceGroupMode/],
     ['sidebar rawTree', /groupBy === 'workspace' && workspaceGroupMode !== 'disk' \? 'slash' : workspaceGroupMode,/],
     ['new-group chooser treeView', /const treeView = groupBy === 'workspace-tree'\s*\n\s*\|\| \(groupBy === 'workspace' && workspaceGroupMode !== 'disk'\)/],
-    ['session picker flatMode', /const flatMode = groupBy === 'flat'\s*\n\s*\|\| \(groupBy === 'workspace' && workspaceGroupMode === 'disk'\)/],
+    ['session picker flatMode', /const flatMode = groupBy === 'flat'\s*\n\s*\|\| \(groupBy === 'workspace' && groupMode === 'disk'\)/],
   ]
   for (const [name, re] of surfaces) assert.match(text, re, name + ' must carry the shared view rule')
+  // HeroWorkspacePicker owns its local selector `groupMode`; referencing the outer
+  // `workspaceGroupMode` name throws ReferenceError under groupBy='workspace' + non-flat group.
+  const heroPickerStart = text.indexOf('function HeroWorkspacePicker(')
+  const heroPickerEnd = text.indexOf('function BetterBrowser(', heroPickerStart)
+  assert.ok(heroPickerStart >= 0 && heroPickerEnd > heroPickerStart, 'picker block locates cleanly')
+  const heroPickerSrc = text.slice(heroPickerStart, heroPickerEnd)
+  assert.ok(!/(?<![.\w])workspaceGroupMode(?!\w)/.test(heroPickerSrc), 'HeroWorkspacePicker must not reference bare workspaceGroupMode')
+  assert.ok(/const groupMode\b/.test(heroPickerSrc), 'HeroWorkspacePicker declares local groupMode')
   assert.match(text, rule, 'the shared rule names groupBy and the name layer together')
   // The ancestor-active walk (v0.36.12) must be view-agnostic: it recurses the
   // mixed sequence itself instead of asking which mode produced it.
@@ -3215,21 +3253,24 @@ test('settings page: tabs, tooltip hints, isolated blocks and day units (issues 
   assert.doesNotMatch(settings, /bw-fold|fold\('settings\.group/)
   assert.match(text, /const SETTINGS_TABS = \[[\s\S]{0,400}'tree',[\s\S]{0,200}'interaction',[\s\S]{0,200}'appearance'/)
   assert.match(text, /E\(ui\.SegmentedTabs, \{[\s\S]{0,220}size: 'sm'/)
-  // #39: every explanation is an info button (Tooltip when the host has it).
+  // SettingsInfo stays available for compact supplementary help (Tooltip when host provides it).
   assert.match(text, /function SettingsInfo\(\{ label \}\)/)
   assert.match(text, /E\(ui\.Tooltip, \{ label, side: 'top', maxWidth: 320, portal: true, openOnClick: true \}/)
   assert.match(text, /'aria-label': label,/)
-  // #38: each setting owns its label row; the panel supplies the block gap.
+  // Each setting owns its label row, visible hint text, and bottom divider.
   assert.match(settings, /className: 'bw-setting'/)
   assert.match(settings, /className: 'bw-setting-head'/)
   assert.match(settings, /className: 'bw-settings-panel'/)
   assert.match(text, /\.bw-setting\{[^}]*gap:8px/)
-  assert.match(text, /\.bw-settings-panel\{[^}]*gap:20px/)
+  assert.match(text, /\.bw-settings-panel\{[^}]*gap:0/)
+  assert.match(settings, /className: 'bw-setting-hint'/)
+  assert.match(text, /\.bw-setting-hint\{[^}]*font-size:12px/)
+  assert.ok(text.includes("className: 'bw-settings-page'"), 'page container drops legacy bordered card')
   // #40: full-day labels in all 21 dictionaries, selected by the card.
   assert.equal((text.match(/'settings\.sessionAge\.days':/g) || []).length, 21)
   assert.match(text, /settings\.sessionAge\.days'\)\.replace\('\{n\}', String\(days\)\)/)
-  assert.match(text, /'settings\.sessionAge': "Hide sessions not updated for"/)
-  assert.match(text, /'settings\.sessionAge\.days': "\{n\} days"/)
+  assert.match(text, /'settings\.sessionAge': ['"]Hide sessions not updated for['"]/)
+  assert.match(text, /'settings\.sessionAge\.days': ['"]\{n\} days['"]/)
   // #37: active segments and primary buttons keep their label readable.
   assert.match(text, /\.bw-seg-btn-active\{[^}]*color:var\(--dsw-alias-label-primary-foreground/)
   assert.match(text, /\.bw-btn-primary\{[^}]*color:var\(--dsw-alias-label-primary-foreground/)
@@ -3692,4 +3733,40 @@ test('host create interception injects the inherited preset and respects explici
   failNext = deleted
   await sessionController.create({ workspaceId: 'app' })
   assert.equal(calls.at(-1).agentPreset, undefined, 'a stale override falls back to the original request')
+})
+
+test('settings page copy: static keys resolve in all 21 locales and stale orphan keys are removed', () => {
+  let bundle = null
+  const localesSrc = read('src/client.locales.js')
+  new Function('window', localesSrc)({ __ModuleLoader__: { load: spec => { bundle = spec.factory() } } })
+  assert.ok(bundle && bundle.zh && bundle.en && bundle.LOCALES)
+  const dicts = { zh: bundle.zh, en: bundle.en, ...bundle.LOCALES }
+  assert.equal(Object.keys(dicts).length, 21)
+  const zhKeys = Object.keys(bundle.zh).sort()
+  for (const [tag, dict] of Object.entries(dicts)) {
+    assert.deepEqual(Object.keys(dict).sort(), zhKeys, `locale ${tag} must share the exact zh key set`)
+  }
+  const src = clientText()
+  const sStart = src.indexOf('function ToggleSwitch(')
+  const sEnd = src.indexOf('/* --------- settings → plug-ins card', sStart)
+  assert.ok(sStart >= 0 && sEnd > sStart)
+  const slice = src.slice(sStart, sEnd) + src.slice(src.indexOf('const SETTINGS_TABS = '), src.indexOf('function SettingsInfo('))
+  const keys = new Set()
+  for (const m of slice.matchAll(/\bt\('([^']+)'/g)) { if (!m[1].endsWith('.')) keys.add(m[1]) }
+  for (const mode of ['accent', 'pill', 'tint', 'outline']) keys.add('settings.currentHighlightStyle.' + mode)
+  assert.ok(keys.size >= 40, 'settings copy references a substantial set of dictionary keys: ' + keys.size)
+  for (const k of keys) {
+    assert.ok(Object.prototype.hasOwnProperty.call(bundle.zh, k), `missing zh key referenced by settings: ${k}`)
+    for (const [tag, dict] of Object.entries(dicts)) {
+      assert.ok(Object.prototype.hasOwnProperty.call(dict, k) && String(dict[k]).length > 0, `missing ${k} in ${tag}`)
+    }
+  }
+  assert.ok(!('settings.sessionLimit.countActiveHint' in bundle.zh), 'old orphan countActiveHint key is gone')
+  for (const [tag, dict] of Object.entries(dicts)) {
+    assert.ok(dict['settings.sessionAge.days'].includes('{n}'), `sessionAge.days keeps {n} in ${tag}`)
+    const autoHint = dict['settings.autoStyle.hint']
+    assert.ok(autoHint.includes('4.5') || autoHint.includes('4,5'), `autoStyle.hint states 4.5 contrast in ${tag}`)
+    assert.ok(autoHint.includes('AA'), `autoStyle.hint states AA in ${tag}`)
+    assert.ok(!autoHint.includes('3.0') && !autoHint.includes('3,0'), `autoStyle.hint avoids 3.0 promises in ${tag}`)
+  }
 })

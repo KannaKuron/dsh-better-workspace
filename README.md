@@ -146,7 +146,7 @@ DSH 的侧边栏浏览区是一个公开插槽 `sidebar.workspaces`(single),官�
 
 ## 版本兼容
 
-- **运行时下限:dsh >= 0.2.2-rc.1,Node.js >= 24.9.0**。引擎范围不设上界,同一份代码服务 `0.2.2-rc.x`、`0.3.0-rc.1` 与 `0.4.0-alpha.1`:各代契约差异全部写成**运行时探测 + 兼容并集**,不按版本号分叉渲染,也不要求用户升级宿主。
+- **运行时下限:dsh >= 0.2.2-rc.1,Node.js >= 24.9.0**。引擎范围不设上界,同一份代码服务 `0.2.2-rc.x`、`0.3.0-rc.1` 与 `0.4.0-alpha.2`:各代契约差异全部写成**运行时探测 + 兼容并集**,不按版本号分叉渲染,也不要求用户升级宿主。
 - **两代契约的并集**:全局标准 hook 除 `useSessionStatus` / `useSessionAccess` 外还包含 `useTheme` / `useMediaQuery` / `useMobile` / `useDocumentPortal` / `useDocumentViewport` / `useResource` 等;行内复刻的官方座位占用者会按宿主实际提供的 hook 透传(`typeof` 门控,旧代没有的键自动缺席)。会话/工作区行接入官方 `contextMenus`;会话行渲染官方 `sidebar.session.row.trailing` 与 `sidebar.session.row.leading` 座位(leading 是**列表**座位,v0.44.1 起按官方规则渲染**全部**占用者,`inject` 可选的装饰同样渲染);设置只注册官方插件面板的 `plugins.bundle.config` 座位。目录流占用者的两种形态并存:旧代占用者自带 `inject` 面,0.3.0-rc.1 的 `DirectoryFlowOutlet` 改为转发渲染器的 `renderFactorySlot` 座位;官方能力(如 `archiveAllSessions`)一律 `typeof` 探测,旧代自动不显示。
 - **多目录与环境(v0.53.0)**:`WorkspaceView.defaultEnvironmentId` / `WorkspaceBaseline.environments` 由 `workspaces.environments` 快照读取;旧宿主没有该服务时回退 wire `path`。悬浮卡展示默认环境的全部目录并区分主目录与额外目录;hero 选择器多目录时在标题下展示所有目录并参与路径搜索。官方菜单「编辑工作区…」经 `editProject` 调用宿主多目录对话框;删除继续由本地确认框完成。头部动作按 ledger 渲染 `sidebar.workspaces.header.action` 的全部占用者。Cordis 服务探测同时接受 `remote:agentPresets` / `remote.agentPresets` 与 `uiSession:sessionStatus` / `uiSession.sessionStatus`。
 - **行交互并集(v0.51.0)**:两代菜单开启状态分别发布为 `contextMenuOpener`(0.3.0-rc.1)与 `contextMenuTarget`(0.2.2-rc.x),任一命中即抑制悬浮卡;`hostInfo` 提供 home 用于路径缩写;行内菜单按钮走官方 `contextMenu.button` 工厂,没有该工厂的宿主自动不渲染;工作区选择器在 0.3.0-rc.1 用官方 `Menu` 搜索,旧代用本地搜索框;会话拖拽写 `application/x-dsh-session` 并声明 `copyMove`。

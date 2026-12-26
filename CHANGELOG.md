@@ -3,6 +3,17 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.54.1 — 2026-12-26
+
+**类型**:feat（侧栏全文搜索；适配 dsh 0.4.0-alpha.2）
+
+- **侧栏内容全文搜索**：宿主 `sessions.searchStream` 可用时（0.4.0-alpha.2+）搜索框在本地标题/工作区匹配之外接入官方流式全文搜索——命中会话按原工作区归属展示，标题下方显示带高亮区间的摘要片段；支持归档筛选联动、索引构建中的温和状态提示与自动重试、`hasMore`/超预算时的「显示更多匹配」分页；`sessions.searchStream` 缺失的旧代宿主回退纯本地标题过滤，行为不变。
+- **清理**：删除调用已被 alpha.2 移除的一元 `sessions.search` 的死代码 `searchSessions` 与 `searchResultLimit`，替换为运行时探测的 `contentSearch`；索引错误仅降级为本地匹配，不阻断搜索。
+- **词典与样式**：21 门语言新增 `search.contentSearching` / `search.contentIndexing` / `search.contentError` / `search.showMoreContent`；新增 `.bw-search-excerpt` / `.bw-search-mark` / `.bw-search-note` / `.bw-session-with-excerpt` 样式。
+- **文档与测试**：README/AGENTS 兼容基线更新至 0.4.0-alpha.2；`tests/smoke.mjs` 新增搜索接线与摘要高亮纯函数断言；`npm test` **162/162** 通过。
+- **真机验证（macOS，隔离 `DSH_HOME=/tmp/dsh-alpha2-home`，0.4.0-alpha.2 Web，127.0.0.1:41831）**：搜索框输入 `message`（会话标题不含该词）命中正文会话，标题下 `.bw-search-excerpt` 显示摘要，`<mark class="bw-search-mark">message</mark>` 高亮正确；输入 `zqvx` 同样命中，清空后恢复列表；全程 0 pageerror（仅既有 `dsh-gitbash-shell/api/status` 2 条 404）。真机同时确认宿主返回的 `SessionSearchHighlightSpan` 是 `{ start, end }` 对象（非二元组），`searchExcerptSpans` 已按 `{ start, end }` 为主并兼容 `[start, end]`。
+- **发布**：https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.54.1
+
 ## v0.54.0 — 2026-12-25
 
 **类型**:feat + fix（[issue #58](https://github.com/KannaKuron/dsh-better-workspace/issues/58) 当前会话高亮默认关闭与设置页改版、[issue #57](https://github.com/KannaKuron/dsh-better-workspace/issues/57) 默认工作区分组依据下 hero 工作区选择器崩溃、[issue #56](https://github.com/KannaKuron/dsh-better-workspace/issues/56) hoisted 布局下 zod v3 顶替解析）

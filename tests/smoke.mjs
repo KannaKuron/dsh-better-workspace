@@ -3298,6 +3298,7 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     const renderSessionRow = node => node.title
     const hasDeclared = () => false, sessionSlash = false, sessFolders = {}
     const sessionLimit = 5, countActive = false, currentId = undefined, normalizedQuery = 'no match'
+    const contentShownIds = new Set()
     const sessionPosition = 'before'
     const limitLifted = state.lifted
     const setLimitLifted = update => { state.lifted = update(state.lifted) }
@@ -3769,4 +3770,33 @@ test('settings page copy: static keys resolve in all 21 locales and stale orphan
     assert.ok(autoHint.includes('AA'), `autoStyle.hint states AA in ${tag}`)
     assert.ok(!autoHint.includes('3.0') && !autoHint.includes('3,0'), `autoStyle.hint avoids 3.0 promises in ${tag}`)
   }
+})
+
+test('v0.54.1: sidebar search streams host content hits through sessions.searchStream', () => {
+  const client = read('src/client.js')
+  assert.match(client, /typeof sessions\.searchStream === 'function'/)
+  assert.ok(client.includes('sessions.searchStream(request, signal)'))
+  assert.ok(!client.includes('sessions.search('), 'the removed unary session search API must not be called')
+  assert.ok(!client.includes('const searchSessions ='), 'the dead wrapper is removed')
+  assert.match(client, /search\.contentSearching/)
+  assert.match(client, /bw-search-excerpt/)
+  assert.match(client, /contentShownIds\.has\(s\.id\)/)
+})
+
+test('v0.54.1: searchExcerptSpans turns host highlight ranges into marked segments', () => {
+  const client = read('src/client.js')
+  const start = client.indexOf('    function searchExcerptSpans(item) {')
+  const end = client.indexOf('    function renderSearchExcerpt(', start)
+  assert.ok(start >= 0 && end > start, 'function found')
+  const fn = new Function(client.slice(start, end) + '; return searchExcerptSpans')()
+  assert.deepEqual(fn({ snippet: 'hello world hello', highlights: [{ start: 0, end: 5 }, { start: 6, end: 17 }] }), [
+    { text: 'hello', hit: true }, { text: ' ', hit: false }, { text: 'world hello', hit: true },
+  ])
+  assert.deepEqual(fn({ snippet: 'abc', highlights: [{ start: -5, end: 2 }, { start: 2, end: 99 }, { start: 1, end: 1 }] }), [
+    { text: 'ab', hit: true }, { text: 'c', hit: true },
+  ])
+  assert.deepEqual(fn({ snippet: 'ab', highlights: [[0, 1]] }), [
+    { text: 'a', hit: true }, { text: 'b', hit: false },
+  ])
+  assert.deepEqual(fn({ snippet: '', highlights: [] }), [])
 })

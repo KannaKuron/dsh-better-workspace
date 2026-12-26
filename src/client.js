@@ -3042,7 +3042,49 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function SessionRow({ node, depth, reserveLeading, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    // Convert the host's ascending non-overlapping UTF-16 highlight ranges into
+    // marked segments for one search excerpt. The host ships `{ start, end }`
+    // spans; a `[start, end]` tuple is accepted too for older payloads.
+    // Overlapping or out-of-bounds ranges are clamped or skipped rather than throwing.
+    function searchExcerptSpans(item) {
+      const snippet = item && typeof item.snippet === 'string' ? item.snippet : ''
+      if (snippet === '') return []
+      const raw = Array.isArray(item.highlights) ? item.highlights : []
+      const spans = []
+      for (const entry of raw) {
+        if (entry === null || entry === undefined || typeof entry !== 'object') continue
+        const startRaw = Array.isArray(entry) ? entry[0] : entry.start
+        const endRaw = Array.isArray(entry) ? entry[1] : entry.end
+        const start = Math.trunc(Number(startRaw))
+        const end = Math.trunc(Number(endRaw))
+        if (!Number.isFinite(start) || !Number.isFinite(end)) continue
+        if (end <= start) continue
+        spans.push([Math.max(0, start), Math.min(snippet.length, end)])
+      }
+      spans.sort((a, b) => a[0] - b[0])
+      const parts = []
+      let cursor = 0
+      for (const [start, end] of spans) {
+        if (end <= cursor) continue
+        const s = Math.max(start, cursor)
+        if (s > cursor) parts.push({ text: snippet.slice(cursor, s), hit: false })
+        parts.push({ text: snippet.slice(s, end), hit: true })
+        cursor = end
+      }
+      if (cursor < snippet.length) parts.push({ text: snippet.slice(cursor), hit: false })
+      return parts
+    }
+
+    function renderSearchExcerpt(item) {
+      if (!item || item.field === 'title' || typeof item.snippet !== 'string' || item.snippet === '') return null
+      const parts = searchExcerptSpans(item)
+      if (parts.length === 0) return null
+      return E('span', { className: 'bw-search-excerpt' }, parts.map((part, index) =>
+        part.hit
+          ? E('mark', { key: 'h' + index, className: 'bw-search-mark' }, part.text)
+          : E('span', { key: 't' + index }, part.text)))
+    }
+    function SessionRow({ node, depth, reserveLeading, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, excerpt, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = node.leaf || node.title
       // Archived rows answer every status entry as unread-free (official
       // {...node, completed:false}) and drop the idle placeholder.
@@ -3206,6 +3248,7 @@ window.__ModuleLoader__.load({
         className: cls('bw-row', 'bw-session-row', 'bw-sessionRow', current && 'bw-row-current',
           node.archived && 'bw-row-archived',
           selecting && 'bw-selecting', selected && 'bw-row-selected',
+          excerpt ? 'bw-session-with-excerpt' : null,
           hasLeading && 'bw-has-leading',
           dropHalf === 'before' && 'bw-drop-before', dropHalf === 'after' && 'bw-drop-after'),
         'data-row-key': dataRowKey,
@@ -3269,6 +3312,7 @@ window.__ModuleLoader__.load({
         trailingNode,
         !node.blank && node.pinned ? E('span', { className: 'bw-pin-indicator', role: 'img', 'aria-label': pinnedTitle || undefined, title: pinnedTitle || undefined }, icon('IconPinFillRegular', 13)) : null,
         strip,
+        excerpt || null,
       )
       if (hoverCard) {
         const copyText = node.blank || title === '' ? undefined : title
@@ -4677,6 +4721,7 @@ window.__ModuleLoader__.load({
         shippedBrowserFace, seatEntriesReader,
         officialT,
         presetFaceOf, environmentFaceOf,
+        contentSearch,
         contextMenuFaceOf, setMenuBridge,
         t,
       } = props
@@ -5267,6 +5312,92 @@ window.__ModuleLoader__.load({
       const normalizedQuery = query.trim().toLowerCase()
       const now = Date.now()
 
+      // Host content search (sessions.searchStream) complements local title
+      // matching. Hosts without searchStream leave contentSearch null and keep
+      // title-only filtering. Each query runs in an AbortController scope with
+      // debounce and bounded backoff while the host index is still building.
+      const CONTENT_SEARCH_PAGE = 20
+      const contentSearchFn = typeof contentSearch === 'function' ? contentSearch : null
+      const archivedSearchParam = archivedFilter === 'show' ? 'include' : (archivedFilter === 'only' ? 'only' : 'exclude')
+      const searchScope = normalizedQuery + '\n' + archivedSearchParam
+      const [searchPage, setSearchPage] = React.useState({ scope: searchScope, limit: CONTENT_SEARCH_PAGE, before: undefined })
+      if (searchPage.scope !== searchScope) setSearchPage({ scope: searchScope, limit: CONTENT_SEARCH_PAGE, before: undefined })
+      const [remoteSearch, setRemoteSearch] = React.useState({ query: '', status: 'idle', items: [], hasMore: false, complete: true })
+      const searchBefore = searchPage.before
+      const showMoreSearchResults = () => {
+        const fetchNext = remoteSearch.hasMore && remoteSearch.items.length <= searchPage.limit
+        setSearchPage({
+          scope: searchScope,
+          limit: searchPage.limit + CONTENT_SEARCH_PAGE,
+          before: fetchNext ? remoteSearch.items : searchBefore,
+        })
+      }
+      React.useEffect(() => {
+        if (normalizedQuery === '' || contentSearchFn === null) {
+          setRemoteSearch({ query: '', status: 'idle', items: [], hasMore: false, complete: true })
+          return undefined
+        }
+        const controller = new AbortController()
+        const base = { query: normalizedQuery }
+        const expanding = searchBefore !== undefined
+        const seen = expanding ? searchBefore.map((item) => item.sessionId) : undefined
+        setRemoteSearch((previous) => expanding
+          ? { ...previous, status: 'loading' }
+          : { query: base.query, status: 'loading', items: [], hasMore: false, complete: true })
+        const fresh = new Map()
+        const run = async (refresh) => {
+          const frames = await Promise.resolve(contentSearchFn({
+            ...base,
+            archived: archivedSearchParam,
+            ...(seen ? { expanded: true, seen } : {}),
+            ...(refresh || expanding ? { continuation: true } : {}),
+          }, controller.signal))
+          for await (const frame of frames) {
+            if (controller.signal.aborted) return true
+            if (!frame || typeof frame !== 'object') continue
+            if (frame.type === 'matches') {
+              for (const item of frame.items || []) {
+                if (item && item.sessionId) fresh.set(item.sessionId, item)
+              }
+              if (!refresh && !expanding) {
+                setRemoteSearch({ query: base.query, status: 'loading', items: [...fresh.values()], hasMore: false, complete: true })
+              }
+            } else if (frame.type === 'done') {
+              const items = [...fresh.values()]
+              setRemoteSearch({
+                query: base.query,
+                status: frame.available === false ? 'unavailable' : 'ready',
+                items,
+                hasMore: frame.hasMore === true && items.length > 0,
+                complete: frame.complete !== false,
+              })
+              return frame.complete !== false
+            }
+          }
+          return true
+        }
+        let timer = 0
+        const retryState = { delay: 2000 }
+        const schedule = (refresh, delay) => {
+          timer = setTimeout(() => {
+            run(refresh).then((complete) => {
+              if (complete || controller.signal.aborted) return
+              schedule(true, retryState.delay)
+              retryState.delay = Math.min(retryState.delay * 2, 15000)
+            }, (error) => {
+              if (controller.signal.aborted) return
+              console.warn('[dsh-better-workspace] content search failed:', error)
+              setRemoteSearch((previous) => ({ ...previous, status: 'error', complete: true, hasMore: false }))
+            })
+          }, delay)
+        }
+        schedule(false, expanding ? 0 : 250)
+        return () => {
+          clearTimeout(timer)
+          controller.abort()
+        }
+      }, [normalizedQuery, archivedSearchParam, contentSearchFn, searchBefore])
+
       // v0.36.4: no setFlowOpen here. flowOpen belongs to the PICKER component
       // (WorkspacePicker), not to this browser: referencing it from here threw
       // 'ReferenceError: setFlowOpen is not defined' on every failure path —
@@ -5649,12 +5780,51 @@ window.__ModuleLoader__.load({
         }
         collect(tree)
       }
+      const contentHitMap = new Map()
+      if (normalizedQuery && Array.isArray(remoteSearch.items)) {
+        const ownerFilter = new Map()
+        for (const workspace of items || []) {
+          const wf = effectiveArchivedFilterOf(workspace)
+          for (const id of workspace.sessionIds || []) if (!ownerFilter.has(id)) ownerFilter.set(id, wf)
+        }
+        for (const item of remoteSearch.items) {
+          if (!item || contentHitMap.has(item.sessionId)) continue
+          const summary = list && list.byId ? list.byId[item.sessionId] : undefined
+          if (!summary) continue
+          const filter = ownerFilter.has(item.sessionId) ? ownerFilter.get(item.sessionId) : archivedFilter
+          if (!sessionVisible(summary, currentId, archivedSet, filter)) continue
+          contentHitMap.set(item.sessionId, item)
+        }
+      }
+      // A session that already matches by title needs no extra budget slot; the
+      // remaining content-only hits fill one page's budget and overflow drives
+      // the "show more" button.
+      const contentShownIds = new Set()
+      let contentOverflow = 0
+      if (normalizedQuery) {
+        const candidates = []
+        const collectSearchCandidates = (node) => {
+          for (const folder of node.folders) collectSearchCandidates(folder)
+          for (const w of node.workspaces) {
+            for (const s of sessionsOf(w)) candidates.push(s)
+            if (w.sub) collectSearchCandidates(w.sub)
+          }
+        }
+        collectSearchCandidates(tree)
+        for (const s of ungrouped) candidates.push(s)
+        for (const s of candidates) {
+          if (!contentHitMap.has(s.id) || contentShownIds.has(s.id)) continue
+          if (s.title.toLowerCase().includes(normalizedQuery)) continue
+          if (contentShownIds.size < searchPage.limit) contentShownIds.add(s.id)
+          else contentOverflow += 1
+        }
+      }
       const searched = []
       if (normalizedQuery) {
         for (const w of searchCandidates) {
           const sessions = sessionsOf(w)
           const wsHit = w.leaf.toLowerCase().includes(normalizedQuery) || w.title.toLowerCase().includes(normalizedQuery)
-          if (wsHit || sessions.some((s) => s.title.toLowerCase().includes(normalizedQuery))) {
+          if (wsHit || sessions.some((s) => s.title.toLowerCase().includes(normalizedQuery) || contentShownIds.has(s.id))) {
             searched.push({ workspace: w })
           }
         }
@@ -7081,7 +7251,7 @@ window.__ModuleLoader__.load({
           const hit = searchSessionNode(group)
           if (hit) groups.push(hit)
         }
-        const sessions = node.sessions.filter(s => ((s.leaf || s.title) + ' ' + s.title).toLowerCase().includes(normalizedQuery))
+        const sessions = node.sessions.filter(s => ((s.leaf || s.title) + ' ' + s.title).toLowerCase().includes(normalizedQuery) || contentShownIds.has(s.id))
         if (groups.length === 0 && sessions.length === 0) return null
         return { path: node.path, name: node.name, groups, sessions }
       }
@@ -7128,6 +7298,7 @@ window.__ModuleLoader__.load({
         return E(SessionRow, {
           key: 'session:' + session.id,
           node: session,
+          excerpt: (searching && contentHitMap.has(session.id)) ? renderSearchExcerpt(contentHitMap.get(session.id)) : null,
           depth,
           reserveLeading: workspaceId !== undefined,
           current: currentId === session.id,
@@ -7419,8 +7590,39 @@ window.__ModuleLoader__.load({
       let bodyRows = []
       if (searching) {
         for (const entry of searched) bodyRows.push(...renderWorkspaceEntry(entry, 0))
-      } else if (groupBy === 'flat') {
-        bodyRows.push(...renderFlatRows(sessionAgeDays, searching))
+        const searchUngrouped = ungrouped.filter(s => s.title.toLowerCase().includes(normalizedQuery) || contentShownIds.has(s.id))
+        if (searchUngrouped.length > 0) {
+          bodyRows.push(E('div', {
+            key: 'ungrouped-label',
+            className: 'bw-row bw-sgroup-row',
+            style: { '--bw-indent': '0px' },
+            role: 'treeitem',
+            'aria-expanded': true,
+          },
+            E('span', { className: cls('bw-chevron', 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
+            E('span', { className: 'bw-row-label' }, t('group.ungrouped')),
+            E('span', { className: 'bw-row-count' }, String(searchUngrouped.length)),
+          ))
+          for (const s of searchUngrouped) bodyRows.push(renderSessionRow(s, 0))
+        }
+        if (contentSearchFn !== null) {
+          if (remoteSearch.status === 'loading' && remoteSearch.items.length === 0) {
+            bodyRows.push(E('div', { key: 'bw-search-note', className: 'bw-search-note', role: 'status' }, t('search.contentSearching')))
+          } else if (remoteSearch.status === 'ready' && !remoteSearch.complete) {
+            bodyRows.push(E('div', { key: 'bw-search-note', className: 'bw-search-note', role: 'status' }, t('search.contentIndexing')))
+          } else if (remoteSearch.status === 'error') {
+            bodyRows.push(E('div', { key: 'bw-search-note', className: 'bw-search-note', role: 'status' }, t('search.contentError')))
+          }
+          if (contentOverflow > 0 || remoteSearch.hasMore) {
+            bodyRows.push(E('button', {
+              key: 'bw-search-more',
+              type: 'button',
+              className: 'bw-row bw-overflow-row',
+              onClick: showMoreSearchResults,
+            }, t('search.showMoreContent')))
+          }
+        }
+      } else if (groupBy === 'flat') {        bodyRows.push(...renderFlatRows(sessionAgeDays, searching))
       } else if (groupBy === 'workspace') {
         if (workspaceGroupMode === 'disk') {
           // Official 'workspace' mode (v0.13): one level — every workspace at
@@ -8873,11 +9075,9 @@ window.__ModuleLoader__.load({
         }, 'better-workspace: dictionaries')
       }
 
-      const searchSessions = async (query, signal) => {
-        const result = await sessions.search(query, signal)
-        if (!result || !result.ok) throw new Error(result && result.error ? result.error.message : 'session search failed')
-        return result.value
-      }
+      const contentSearch = typeof sessions.searchStream === 'function'
+        ? (request, signal) => sessions.searchStream(request, signal)
+        : null
       // Rename performance (issue #14): sessions.using retains the session and
       // awaits reference.ready FIRST, so renaming a closed 5MB row stalled ~6s
       // loading its whole history just to send a 20ms rename RPC (the rename
@@ -9020,8 +9220,7 @@ window.__ModuleLoader__.load({
         },
         startSession: (workspaceId) => { uiWorkspace.startSession(workspaceId) },
         open: (sessionId) => { uiWorkspace.openSession(sessionId) },
-        searchSessions,
-        searchResultLimit: sessions.searchResultLimit !== undefined ? sessions.searchResultLimit : 20,
+        contentSearch,
         renameSession,
         forkSession,
         renameWorkspace: (workspaceId, title) => workspaces.rename(workspaceId, title),

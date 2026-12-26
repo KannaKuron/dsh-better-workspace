@@ -123,7 +123,7 @@ Same `dsh-better-*` family, zero overlap: [dsh-better-sidebar](https://github.co
 ## Limitations / roadmap
 
 - Dragging a session **across workspaces** is still refused (a session belongs to its workspace); inside one workspace the group follows the drop — another group's row writes membership, the workspace row or non-group space removes it, and the context menu offers “Move out of group”. Titles are never rewritten.
-- Search is local title filtering (both layers flattened, per-workspace matching); host content search (`session.search`) is planned.
+- When the host provides `sessions.searchStream` (0.4.0-alpha.2+), search combines local title/workspace matching with official streaming full-text search: content hits show highlighted excerpts, respect the archive filter, and offer “Show more matches”; older hosts without that API fall back to local title filtering.
 - The flat view is not taken over; the hierarchical tree is the view.
 - Adding, removing, reordering or setting the main directory of a multi-directory workspace belongs to the host’s official Edit workspace dialog; the plugin only presents the official environment snapshot and supplies the entry point. On a host without that service the workspace shows its single default path. The sidebar.workspaces.header.action list renders only occupants already registered by the host or a third party; this plugin ships no remote-add action.
 

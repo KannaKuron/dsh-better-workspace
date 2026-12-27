@@ -2447,10 +2447,11 @@ test('current session highlight: toggleable effect, 4 configurable styles, and c
   for (const mode of ['minimal', 'pill', 'tint', 'outline']) {
     assert.ok(styles.includes(`data-bw-current-highlight="${mode}"`), 'missing highlight mode CSS: ' + mode)
   }
-  // Title-edge highlight trim leaves tree indent and leading status/spacer cell outside the capsule.
+  // Title-edge highlight trim leaves tree indent and leading status/spacer cell
+  // outside the capsule with a gap before the capsule edge.
   assert.match(styles, /\.bw-tree \.bw-session-row\.bw-row-current\{margin-inline-start:var\(--bw-indent,0px\);padding-inline-start:8px\}/)
   assert.match(styles, /\.bw-tree \.bw-session-row\.bw-row-current:not\(\.bw-selecting\):has\(> \.bw-row-icon:not\(\.bw-leading-seat\)\)/)
-  assert.match(styles, /position:absolute;inset-inline-start:-14px;top:0;bottom:0;margin-block:auto/)
+  assert.match(styles, /position:absolute;inset-inline-start:-22px;top:0;bottom:0;margin-block:auto/)
   // Settings row wraps cleanly so multi-option segmented controls never overlap labels.
   assert.match(styles, /\.bw-setting-row\{[^}]*flex-wrap:wrap/)
 })
@@ -2780,7 +2781,7 @@ test('alpha.3: shipped seat occupants receive the global standard hooks', () => 
     'the seat occupant accepts standard props')
   assert.match(text, /Object\.assign\(\{\}, standardProps \|\| null, ownerProps, bound/,
     'standard hooks merge before the mirror props')
-  assert.match(text, /ownerProps: \{ sessionId: node\.id, displayTitle: node\.leaf \|\| node\.title \},\n                  standardProps: sessionActions\.standardProps,/,
+  assert.match(text, /ownerProps: \{ sessionId: node\.id, displayTitle: node\.leaf \|\| node\.title \},\s+standardProps: sessionActions\.standardProps,/,
     'the official row.action seat receives the hook')
 })
 
@@ -3799,4 +3800,37 @@ test('v0.54.1: searchExcerptSpans turns host highlight ranges into marked segmen
     { text: 'a', hit: true }, { text: 'b', hit: false },
   ])
   assert.deepEqual(fn({ snippet: '', highlights: [] }), [])
+})
+
+test('v0.54.2: session-row quick actions sit inside a display:contents wrapper', () => {
+  const client = read('src/client.js')
+  const styles = read('src/client.styles.js')
+  const start = client.indexOf('const strip = !node.blank && sessionActions && sessionActions.quick')
+  const end = client.indexOf('const marquee = useTitleMarquee(menuOpen)', start)
+  assert.ok(start >= 0 && end > start, 'SessionRow action strip found')
+  const strip = client.slice(start, end)
+  const wrapper = strip.indexOf("E('span', { className: 'bw-row-quick-actions' }")
+  assert.ok(wrapper > strip.indexOf('factoryButton,'), 'the quick-action wrapper follows the shared menu factory')
+  assert.ok(strip.indexOf('sessionActions.rowActionSeat.map(') > wrapper, 'the row.action seat is inside the wrapper')
+  assert.ok(strip.indexOf('!quickSeatUsed && sessionActions.pin') > wrapper, 'the fallback pin sits inside the wrapper')
+  assert.ok(strip.indexOf('!quickSeatUsed && sessionActions.quick && sessionActions.archive') > wrapper,
+    'the fallback archive sits inside the wrapper')
+  assert.ok(styles.includes('.bw-row-quick-actions{display:contents}'),
+    'the wrapper must stay layout-transparent so row actions remain flex children of the actions strip')
+})
+
+test('v0.54.2: current-row capsule leaves a 6px gap before the leading icon', () => {
+  const styles = read('src/client.styles.js')
+  const withIcon = '.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon:not(.bw-leading-seat)),.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon.bw-leading-seat:not(:empty))'
+  assert.ok(styles.includes(withIcon + '{margin-inline-start:calc(var(--bw-indent,0px) + 30px);padding-inline-start:0}'),
+    'the current capsule starts at the ordinary title edge (indent + 30px)')
+  const iconRule = '.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting) > .bw-row-icon:not(.bw-leading-seat),.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting) > .bw-row-icon.bw-leading-seat:not(:empty)'
+  assert.ok(styles.includes(iconRule + '{position:absolute;inset-inline-start:-22px;top:0;bottom:0;margin-block:auto}'),
+    'the leading icon keeps its ordinary indent + 8px position outside the capsule')
+  assert.ok(styles.includes('.bw-highlight-preview-tree .bw-session-row{position:relative;margin-inline-start:30px;padding-inline-start:0;'),
+    'the settings preview mirrors the current-row capsule edge')
+  assert.ok(styles.includes('.bw-highlight-preview-tree .bw-session-row > .bw-row-icon{position:absolute;inset-inline-start:-22px;top:0;bottom:0;margin-block:auto}'),
+    'the settings preview mirrors the leading icon position')
+  // Leading cell spans [8, 24); capsule starts at 30 — a 6px gap with the title unmoved.
+  assert.equal(30 - (8 + 16), 6)
 })

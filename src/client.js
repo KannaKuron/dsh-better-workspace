@@ -3213,30 +3213,32 @@ window.__ModuleLoader__.load({
       const strip = !node.blank && sessionActions && sessionActions.quick && (factoryButton || quickSeatUsed || sessionActions.pin || sessionActions.archive)
         ? E('span', { className: 'bw-row-actions', onClick: (e) => e.stopPropagation() },
             factoryButton,
-            quickSeatUsed
-              ? sessionActions.rowActionSeat.map((seat, index) => E(QuietBoundary, { key: 'row-action-seat-' + index },
-                E(ShippedSeatOccupant, {
-                  key: 'row-action-seat-' + index,
-                  seat,
-                  ownerProps: { sessionId: node.id, displayTitle: node.leaf || node.title },
-                  standardProps: sessionActions.standardProps,
-                  t: seat.t,
-                })))
-              : null,
-            !quickSeatUsed && sessionActions.pin && !node.archived ? E('button', {
-              type: 'button',
-              className: 'bw-icon-btn',
-              'aria-label': official(node.pinned ? 'menu.unpinSession' : 'menu.pinSession') || '',
-              title: official(node.pinned ? 'actions.unpin' : 'actions.pin') || undefined,
-              onClick: (e) => { e.stopPropagation(); sessionActions.pin(node.id, !node.pinned) },
-            }, icon(node.pinned ? 'IconPinFillRegular' : 'IconPinOutlineRegular', 14)) : null,
-            !quickSeatUsed && sessionActions.quick && sessionActions.archive ? E('button', {
-              type: 'button',
-              className: 'bw-icon-btn',
-              'aria-label': official(node.archived ? 'menu.unarchiveSession' : 'menu.archiveSession') || '',
-              title: official(node.archived ? 'actions.unarchive' : 'actions.archive') || undefined,
-              onClick: (e) => { e.stopPropagation(); sessionActions.archive(node.id, !node.archived) },
-            }, icon(node.archived ? 'IconUnarchiveOutlineRegular' : 'IconArchiveOutline20', 14)) : null,
+            E('span', { className: 'bw-row-quick-actions' },
+              quickSeatUsed
+                ? sessionActions.rowActionSeat.map((seat, index) => E(QuietBoundary, { key: 'row-action-seat-' + index },
+                  E(ShippedSeatOccupant, {
+                    key: 'row-action-seat-' + index,
+                    seat,
+                    ownerProps: { sessionId: node.id, displayTitle: node.leaf || node.title },
+                    standardProps: sessionActions.standardProps,
+                    t: seat.t,
+                  })))
+                : null,
+              !quickSeatUsed && sessionActions.pin && !node.archived ? E('button', {
+                type: 'button',
+                className: 'bw-icon-btn',
+                'aria-label': official(node.pinned ? 'menu.unpinSession' : 'menu.pinSession') || '',
+                title: official(node.pinned ? 'actions.unpin' : 'actions.pin') || undefined,
+                onClick: (e) => { e.stopPropagation(); sessionActions.pin(node.id, !node.pinned) },
+              }, icon(node.pinned ? 'IconPinFillRegular' : 'IconPinOutlineRegular', 14)) : null,
+              !quickSeatUsed && sessionActions.quick && sessionActions.archive ? E('button', {
+                type: 'button',
+                className: 'bw-icon-btn',
+                'aria-label': official(node.archived ? 'menu.unarchiveSession' : 'menu.archiveSession') || '',
+                title: official(node.archived ? 'actions.unarchive' : 'actions.archive') || undefined,
+                onClick: (e) => { e.stopPropagation(); sessionActions.archive(node.id, !node.archived) },
+              }, icon(node.archived ? 'IconUnarchiveOutlineRegular' : 'IconArchiveOutline20', 14)) : null,
+            ),
           )
         : null
       const marquee = useTitleMarquee(menuOpen)

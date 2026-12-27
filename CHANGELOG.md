@@ -3,6 +3,18 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.54.2 — 2026-12-27
+
+**类型**:fix（[issue #59](https://github.com/KannaKuron/dsh-better-workspace/issues/59) 与 dsh-cost-meter 同用时重复显示费用金额、[issue #60](https://github.com/KannaKuron/dsh-better-workspace/issues/60) 当前会话高亮紧贴状态灯；兼容基线更新到 dsh 0.4.0-rc.1）
+
+- **#59 会话行重复显示费用金额**：在 `.bw-row-actions` 内增加一层 `.bw-row-quick-actions`（`display:contents`）承载 `sidebar.workspaces.session.row.action` 与回退 pin/archive 按钮，共享的 `contextMenu.button` 工厂按钮留在外层，对齐官方 `Rows.tsx` 的 `rowActions > rowQuickActions` 结构。dsh-cost-meter 的 `span:has(>.cm-session-list-price){display:inline-flex}` 不再直接命中 `display:none` 的 `.bw-row-actions`：未悬停时只显示 trailing 金额，悬停时只显示操作区金额，不再同时出现两份。
+- **#60 当前会话高亮与状态灯的间距**：带行首图标槽的当前会话行把外缩进从 `indent + 22px` 调到 `indent + 30px`，`padding-inline-start` 归零（标题起点仍在 `indent + 30px`），行首图标槽的绝对定位从 `-14px` 调到 `-22px`（仍在 `indent + 8px` 起、16px 宽）：胶囊左缘与状态灯/占位槽由重叠 2px 改为留出 6px 间距；`minimal` 与各强调样式共用该几何，设置页 `HighlightPreview` 同步；无图标 / 批量选择态几何不变。
+- **兼容性**：复核 dsh 0.4.0-alpha.3 与 0.4.0-rc.1，运行时服务、官方 slot 契约、preset 行集和 primitives 导出均未发生破坏性变化，无需额外适配；README / AGENTS 兼容基线更新至 0.4.0-rc.1。
+- **测试**：`tests/smoke.mjs` 新增 #59 的 `bw-row-quick-actions` 包装层 / `display:contents` 回归测试与 #60 的高亮胶囊、图标和预览几何测试，并更新旧间距断言；`npm test` **164/164** 通过。
+- **真机验证（macOS，隔离 `DSH_HOME=/tmp/bw-0542-home`，0.4.0-rc.1 Web，127.0.0.1:41835，装 `dsh-cost-meter@1.9.131` + 本地 0.54.2 tarball）**：#59 在 `sessionListCosts` 开启的会话行中确认存在 `bw-row-trailing` 与 `bw-row-actions > bw-row-quick-actions` 两份 `.cm-session-list-price`；未悬停时 `.bw-row-actions` 计算样式为 `display:none`、仅 trailing 的 1 份可见，悬停后改为 `display:flex`、仅操作区 1 份可见，不再同时出现两份；切换到有金额的会话触发槽位渲染后，#60 的当前会话行 `.bw-row-current.bw-has-leading` 实测：行左缘 x=44、行首 16px 图标槽 x=22–38，间距 6px，标题左缘 x=44（`padding-inline-start:0`，与普通行的 indent+30px 同列）；`data-bw-current-highlight="minimal"` 下几何相同，全程无 pageerror / console error。
+- **限制**：本轮真机为 macOS 0.4.0-rc.1 Web；未在原作者所用的 Windows 桌面端 0.3.0-rc.5 或 1.9.123 上重跑（跨代契约与 1.9.126/1.9.131 该块 CSS 一致已核对）。
+- **发布**：https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.54.2
+
 ## v0.54.1 — 2026-12-26
 
 **类型**:feat（侧栏全文搜索；适配 dsh 0.4.0-alpha.2）

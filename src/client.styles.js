@@ -153,6 +153,8 @@ window.__ModuleLoader__.load({
       '.bw-tree[data-bw-current-highlight="pill"] .bw-session-row.bw-row-current{box-shadow:none}',
       '.bw-tree[data-bw-current-highlight="pill"] .bw-session-row.bw-row-current:not(.bw-drop-before)::before{content:"";position:absolute;inset-inline-start:2px;top:6px;bottom:6px;width:3px;border-radius:99px;background:var(--dsw-alias-state-business-primary,#7aaaff);pointer-events:none}',
       'body:not([data-ds-dark-theme]) .bw-tree[data-bw-current-highlight="pill"] .bw-session-row.bw-row-current:not(.bw-drop-before)::before{background:var(--dsw-alias-state-business-primary,#4176e6)}',
+      // On a trimmed capsule the row starts at the title edge, so the pill sits in the gap before the capsule instead of over the title.
+      '.bw-tree[data-bw-current-highlight="pill"] .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon:not(.bw-leading-seat))::before,.bw-tree[data-bw-current-highlight="pill"] .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon.bw-leading-seat:not(:empty))::before{inset-inline-start:-4px}',
       // tint: accent tint only, no leading bar.
       '.bw-tree[data-bw-current-highlight="tint"] .bw-session-row.bw-row-current{box-shadow:none}',
       // outline: accent tint plus a clean 1px rounded inset border following border-radius.

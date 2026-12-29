@@ -2452,6 +2452,9 @@ test('current session highlight: toggleable effect, 4 configurable styles, and c
   assert.match(styles, /\.bw-tree \.bw-session-row\.bw-row-current\{margin-inline-start:var\(--bw-indent,0px\);padding-inline-start:8px\}/)
   assert.match(styles, /\.bw-tree \.bw-session-row\.bw-row-current:not\(\.bw-selecting\):has\(> \.bw-row-icon:not\(\.bw-leading-seat\)\)/)
   assert.match(styles, /position:absolute;inset-inline-start:-22px;top:0;bottom:0;margin-block:auto/)
+  // The pill bar sits ahead of a title-trimmed capsule rather than on the title glyphs.
+  assert.match(styles, /\.bw-tree\[data-bw-current-highlight="pill"\] \.bw-session-row\.bw-row-current:not\(\.bw-selecting\):has\(> \.bw-row-icon:not\(\.bw-leading-seat\)\)::before/)
+  assert.match(styles, /\.bw-tree\[data-bw-current-highlight="pill"\] \.bw-session-row\.bw-row-current:not\(\.bw-selecting\):has\(> \.bw-row-icon\.bw-leading-seat:not\(:empty\)\)::before\{inset-inline-start:-4px\}/)
   // Settings row wraps cleanly so multi-option segmented controls never overlap labels.
   assert.match(styles, /\.bw-setting-row\{[^}]*flex-wrap:wrap/)
 })

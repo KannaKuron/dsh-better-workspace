@@ -1815,6 +1815,42 @@ window.__ModuleLoader__.load({
       }
       return out.sort(groupOrderCompare)
     }
+    // Use explicit membership even for collapsed groups and filtered-out rows.
+    const groupArchiveIds = (state, workspace, root, archived) => {
+      const groups = state.sessionGroups
+      if (!workspace || !groups[root] || groups[root].workspaceId !== workspace.workspaceId) return []
+      const children = new Map()
+      for (const [id, group] of Object.entries(groups)) {
+        if (group.workspaceId !== workspace.workspaceId) continue
+        if (!children.has(group.parentId)) children.set(group.parentId, [])
+        children.get(group.parentId).push(id)
+      }
+      const subtree = new Set([root])
+      for (const parent of subtree) {
+        for (const child of children.get(parent) || []) subtree.add(child)
+      }
+      return [...new Set(workspace.sessionIds)].filter(id => {
+        const member = state.sessionMembers[id]
+        return member && member.workspaceId === workspace.workspaceId && subtree.has(member.groupId) && !archived.has(id)
+      })
+    }
+
+    // The Host only accepts individual sessions or a whole workspace. Never stop running work.
+    const archiveGroupMembers = async (ids, stillMember, archive) => {
+      const result = { done: 0, active: 0, failed: 0 }
+      for (const id of ids) {
+        if (!stillMember(id)) continue
+        try {
+          await archive(id)
+          result.done++
+        } catch (error) {
+          if (error?.rpcError?.code === 'workspace/session-active') result.active++
+          else result.failed++
+        }
+      }
+      return result
+    }
+
     const sessionGroupIdOf = (state, sessionId) => {
       const member = state && state.sessionMembers ? state.sessionMembers[sessionId] : undefined
       return member && state.sessionGroups && state.sessionGroups[member.groupId] ? member.groupId : undefined
@@ -5189,6 +5225,7 @@ window.__ModuleLoader__.load({
       // lift is reset by closing its branch or unmounting.
       const [limitLifted, setLimitLifted] = React.useState({})
       const [ctx, setCtx] = React.useState(null) // context menu { kind, payload, x, y }
+      const archivingGroup = React.useRef(false)
       const [copyNotice, setCopyNotice] = React.useState(null) // { seq, ok } copy-session-id notice
       const [customize, setCustomize] = React.useState(null) // { kind, entryKey, name }
       const [errorText, setErrorText] = React.useState(null)
@@ -7919,6 +7956,8 @@ window.__ModuleLoader__.load({
           submenu: options.map((option) => ({ id: option.id, label: option.label })),
         }]
       }
+      const groupCandidates = target => groupArchiveIds(getGroupState(),
+        storedItems.find(item => item.workspaceId === target.workspaceId), target.path, archivedSet)
       const menuEntries = () => {
         if (ctx === null) return []
         const customizeEntry = { id: 'customize', label: t('custom.title'), icon: icon('IconPersonalizationOutline16', 16) }
@@ -7980,6 +8019,10 @@ window.__ModuleLoader__.load({
         }
         return [
           { id: 'rename-sgroup', label: t('menu.renameSgroup'), icon: icon('IconEditOutline16', 16) },
+          ...(ctx.kind === 'sgroup' && typeof props.archiveSessionGroup === 'function' ? [{
+            id: 'archive-sgroup', label: t('menu.archiveAllSessions'), icon: icon('IconArchiveOutline20', 16),
+            disabled: archivingGroup.current || groupCandidates(ctx.payload).length === 0,
+          }] : []),
           deleteSgroupEntry,
           ...sgroupItems,
           { type: 'separator', id: 'bw-sep' },
@@ -8008,6 +8051,21 @@ window.__ModuleLoader__.load({
           if (actions && typeof actions.setWorkspaceArchivedFilter === 'function') {
             actions.setWorkspaceArchivedFilter(payload.workspaceId, archiveValue)
           }
+          return
+        }
+        if (kind === 'sgroup' && id === 'archive-sgroup' && typeof props.archiveSessionGroup === 'function') {
+          if (archivingGroup.current) return
+          const ids = groupCandidates(payload)
+          if (!ids.length) return
+          archivingGroup.current = true
+          props.archiveSessionGroup(payload.workspaceId, payload.path, ids).then(({ done, active, failed }) => {
+            const parts = [t('toast.archiveAllDone').replace('{n}', String(done))]
+            if (active) parts.push(t('toast.archiveAllActive').replace('{n}', String(active)))
+            if (failed) parts.push(t('toast.archiveAllFailed') + ' (' + failed + ')')
+            setCopyNotice(prev => ({ seq: (prev ? prev.seq : 0) + 1, ok: !active && !failed, text: parts.join(' · ') }))
+          }).catch(() => {
+            setCopyNotice(prev => ({ seq: (prev ? prev.seq : 0) + 1, ok: false, text: t('toast.archiveAllFailed') }))
+          }).finally(() => { archivingGroup.current = false })
           return
         }
         if (kind === 'workspace' && id === 'archive-all' && typeof archiveAllSessions === 'function') {
@@ -9242,6 +9300,12 @@ window.__ModuleLoader__.load({
         // options rides through for the rc.1 stop-and-archive hop; a service
         // without that option simply never receives a second argument.
         archiveSession: (sessionId, options) => uiWorkspace.archiveSession(sessionId, options),
+        archiveSessionGroup: typeof uiWorkspace.archiveSession === 'function' && workspaces.list?.getSnapshot ? (workspaceId, root, ids) =>
+          archiveGroupMembers(ids, id => {
+            const snapshot = workspaces.list.getSnapshot()
+            const workspace = snapshot.items.find(item => item.workspaceId === workspaceId)
+            return groupArchiveIds(getGroupState(), workspace, root, new Set(snapshot.archivedSessionIds)).includes(id)
+          }, id => uiWorkspace.archiveSession(id)) : undefined,
         // alpha.4: one Verb archives every unarchived Session of a workspace.
         // The service lives here because BetterBrowser has no uiWorkspace.
         archiveAllSessions: typeof uiWorkspace.archiveAllSessions === 'function'

@@ -4,6 +4,8 @@
 
 [简体中文](README.md) | English
 
+Right-click a session group and choose **Archive all sessions** to archive its sessions and those in nested groups, including collapsed or filtered rows. Groups and membership stay intact. The action skips archived sessions and never stops running work. Sessions are archived individually, so you can retry after a partial failure.
+
 > A **two-layer** sidebar workspace list — a **disk layer** nests workspaces by their directory paths (the official workspace-tree semantics: a workspace inside another workspace's directory nests under it), and an **explicit group layer** lets you create groups, drag rows in, rename, nest, reorder and delete them. Group records live in the host, not in titles: a `/` in a workspace title is just text. The two layers combine orthogonally.
 
 ```

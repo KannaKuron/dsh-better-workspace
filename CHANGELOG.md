@@ -3,6 +3,17 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
++## v0.54.3 — 2026-12-29
+
+**类型**:feat（[PR #63](https://github.com/KannaKuron/dsh-better-workspace/pull/63)：会话分组批量归档）+ fix（[issue #62](https://github.com/KannaKuron/dsh-better-workspace/issues/62)：短圆条高亮与标题重叠）
+
+- **会话分组「归档所有会话」**（PR #63，感谢 @fffz）：会话分组右键菜单新增「归档所有会话」，按显式成员关系递归覆盖所选分组及其子组内的会话，折叠或筛选隐藏的成员同样处理；跳过已归档会话，不停止运行中的会话（被拒绝的计入 active 并提示先停止后重试）；保留分组与成员关系；逐个归档并在结束后提示已归档 / 运行中 / 失败数量，部分失败可重试。实现位于 `src/client.js` 的 `groupArchiveIds`、`archiveGroupMembers` 与实例动作 `archiveSessionGroup`，补 21 门语言词典与 `tests/session-group-archive.mjs`（3 条回归测试）。
+- **短圆条高亮不再压住标题**（#62）：`pill`（短圆条）样式下，当当前会话高亮胶囊与标题左缘对齐（带行首图标槽或占位槽的缩进行）时，3px 圆条原本仍画在行内 `inset-inline-start:2px`，横向 2–5px 正好压住标题首字；设置页实时预览与侧栏实际行均复现。现在带 `> .bw-row-icon:not(.bw-leading-seat)` 或 `> .bw-row-icon.bw-leading-seat:not(:empty)` 的当前会话行把圆条移到胶囊前的空隙（`inset-inline-start:-4px`），标题仍与非当前行同列；无缩进 / 无图标槽的行保持原位置。冒烟测试补充两条选择器断言。
+- **测试**：`npm test` **167/167** 通过。
+- **真机验证（macOS，隔离 `DSH_HOME=/tmp/dsh-verify-1229/bw-home`，0.4.0-rc.1 Web，127.0.0.1:3098，本地打包 0.54.2 + 本条目改动）**：分组右键菜单出现「归档所有会话」，点击后父组与嵌套子组内 2 个会话写入 `archivedSessionIds`，兄弟分组会话未被归档；`groups.json` 中三个分组与成员关系保留、`workspace.sessionIds` 未改写，界面只剩未归档的保留组与工作区计数 1；无 pageerror。短圆条模式下实测侧栏当前会话行标题 x=56、圆条 `left:-4px` 宽 3px（52–55），不再覆盖标题；设置页实时预览同源 DOM 几何为行/标题 x=249、圆条 245–248（gap 1px，overlap −1px）；全程无 pageerror。
+- **限制**：真机在 macOS 0.4.0-rc.1 Web 验证；运行中会话拒绝与部分失败重试由 `tests/session-group-archive.mjs` 与代码路径覆盖，未在真机构造正在运行的任务。
+
+
 ## v0.54.2 — 2026-12-27
 
 **类型**:fix（[issue #59](https://github.com/KannaKuron/dsh-better-workspace/issues/59) 与 dsh-cost-meter 同用时重复显示费用金额、[issue #60](https://github.com/KannaKuron/dsh-better-workspace/issues/60) 当前会话高亮紧贴状态灯；兼容基线更新到 dsh 0.4.0-rc.1）

@@ -359,6 +359,8 @@ function applyAssignSession(store, op) {
   const group = store.sessionGroups[groupId]
   if (group === undefined) throw new GroupStoreError('not-found', 'session group does not exist')
   if (group.workspaceId !== workspaceId) throw new GroupStoreError('bad-request', 'session group belongs to a different workspace')
+  // A manual assignment in another window wins over a pending creation hint.
+  if (op.onlyIfUngrouped === true && store.sessionMembers[sessionId]) return
   store.sessionMembers[sessionId] = { workspaceId, groupId }
 }
 

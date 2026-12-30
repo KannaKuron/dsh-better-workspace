@@ -5,13 +5,14 @@
  *  1. sidebar.workspaces (priority -1): replaces the shipped workspace
  *     browser with a two-layer hierarchy — disk nesting (a workspace row
  *     nests under its nearest registered ancestor directory, the official
- *     workspace-tree semantics) plus "/"-segment name groups inside each
- *     level (this plugin's founding feature). The registration neither
+ *     workspace-tree semantics) plus explicit groups inside each level.
+ *     The registration neither
  *     declares nor occupies the sidebar.workspaces.directoryFlow child hole:
  *     the official entry keeps the declaration and the add-workspace flow
  *     reads its occupant from the slot ledger.
  *  2. plugins.bundle.config (the Plugins panel's bundle page, keyed by
  *     package name): the settings card — the only settings seat.
+ *  3. shell.overlay: choose a session group when navigation is ambiguous.
  *
  * Every require below is a dsh client baseline module (see
  * @deepseek-ai/dsh-client-web seed.ts): react, @deepseek-ai/dsh-client-store,
@@ -1424,7 +1425,7 @@ window.__ModuleLoader__.load({
       // LITERAL, not a spread of DEFAULT_APPEARANCE: init() is eval-harness
       // friendly (no cross-section reference), and the smoke suite asserts the
       // two stay in lockstep field by field.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       // NOTE: hydration REPLACES the state with the persisted whole value —
       // init defaults never merge. Every action must tolerate a missing key
       // (states persisted by older plugin versions lack sessionGroups), and
@@ -1747,6 +1748,7 @@ window.__ModuleLoader__.load({
       }
     }
     const publishGroupState = (snapshot) => {
+      if (snapshot && snapshot.revision < groupState.revision) return
       groupState = snapshot && typeof snapshot === 'object' && snapshot.sessionGroups
         ? snapshot
         : EMPTY_GROUP_STATE
@@ -1872,6 +1874,54 @@ window.__ModuleLoader__.load({
       const member = state && state.sessionMembers ? state.sessionMembers[sessionId] : undefined
       return member && state.sessionGroups && state.sessionGroups[member.groupId] ? member.groupId : undefined
     }
+    // A restored selection and a reused draft are not new conversations.
+    // Remember only the initial inventory and navigated ids, not every list tick.
+    const createSessionTracker = () => {
+      let seen = null
+      let previousId
+      return (ready, ids, currentId, blank, enabled) => {
+        if (!ready) { seen = null; previousId = undefined; return null }
+        if (!seen) {
+          seen = new Set(ids)
+          if (currentId) seen.add(currentId)
+        }
+        if (!currentId) { previousId = undefined; return null }
+        const fresh = blank && enabled && !seen.has(currentId)
+        const request = fresh ? { sessionId: currentId, previousId } : null
+        seen.add(currentId)
+        previousId = currentId
+        return request
+      }
+    }
+
+    const newSessionGroupPlan = (state, workspace, request) => {
+      const { sessionId, previousId } = request
+      const { workspaceId, sessionIds } = workspace
+      if (!sessionIds.includes(sessionId) || state.sessionMembers[sessionId]) return null
+      const groups = sessionGroupsOf(state, workspaceId)
+      if (!groups.length) return null
+      const previous = previousId && state.sessionMembers[previousId]
+      const inherited = previous?.workspaceId === workspaceId && sessionIds.includes(previousId)
+        && groups.find(group => group.id === previous.groupId)
+      const target = inherited || (groups.length === 1 ? groups[0] : null)
+      return { workspaceId, sessionId, groupId: target ? target.id : null }
+    }
+
+    const placeNewSession = async (plan, groupId, actions) => {
+      const { workspaceId, sessionId } = plan
+      const ok = await applyGroupOps([{ type: 'assignSession', workspaceId, sessionId, groupId, onlyIfUngrouped: true }])
+      if (!ok) return false
+      const state = getGroupState()
+      const visited = new Set()
+      let id = sessionGroupIdOf(state, sessionId)
+      while (id && !visited.has(id) && state.sessionGroups[id]?.workspaceId === workspaceId) {
+        visited.add(id)
+        actions.setSessionGroupExpanded(workspaceId + '|' + id, true)
+        id = state.sessionGroups[id].parentId
+      }
+      return true
+    }
+
     // The drag source carries its group from the rendered row, but a drop
     // target is looked up in the FLAT host order — that row has no groupId.
     // Reading membership here (rather than target.groupId) is what keeps a
@@ -2218,42 +2268,103 @@ window.__ModuleLoader__.load({
       ), StyleNode())
     }
 
-    /**
-     * One picker over the official primitives Menu, used wherever this plugin
-     * would otherwise reach for a native <select> / <datalist>.
-     *
-     * WHY NOT NATIVE: the OS draws a native select's popup itself, so over this
-     * plugin's translucent panel it comes back as a light system list that
-     * ignores the theme entirely. dsh-ide-git hit the same defect twice and
-     * replaced its selects with a button-over-menu for exactly that reason (see
-     * the RepoSelect / FilterSelect notes there) — but it had to lay that menu
-     * out INSIDE the panel, because dsh-better-sidebar declares
-     * `contain: layout` and would strand a portal off-screen. This plugin sits
-     * in a native DSH sidebar slot with no such constraint, so it can use the
-     * real primitives Menu: official look and keyboard model, portal above the
-     * modal (z-index 1100 vs 1000), and its own scrolling list — which the
-     * workspace x session target list needs.
-     *
-     * Degradation: callers keep a native control for hosts whose primitives
-     * have no Menu, so picking never becomes impossible.
-     */
+    // Observe the host's actual main selection, including keyboard and header
+    // actions, without taking ownership of navigation or key bindings.
+    function NewSessionGrouping({ useSessions, useWorkspaces, localStore, t }) {
+      const { useStore, actions } = localStore()
+      const enabled = useStore(s => s.prefs?.groupNewSessions !== false && s.sessionTitleSlash !== false && s.groupBy !== 'flat')
+      const ready = useSessions(s => s.phase === 'ready')
+      const [seeded, setSeeded] = React.useState(false)
+      const ids = useSessions(s => seeded ? null : s.ids)
+      const currentId = useSessions(s => mainSessionIdOf(s, hostWalksParentLineage))
+      const blank = useSessions(s => {
+        const row = s.byId?.[currentId]
+        return row?.blank === true && !row.parentId && !row.origin && row.retainedBy?.mainView > 0
+      })
+      const workspace = useWorkspaces(s => {
+        if (!enabled || !blank || s.phase !== 'ready' || s.archivedSessionIds?.includes(currentId)) return null
+        return s.items.find(item => item.sessionIds.includes(currentId))
+      })
+      const tracker = React.useRef(null)
+      const [request, setRequest] = React.useState(null)
+      React.useEffect(() => {
+        if (!tracker.current) tracker.current = createSessionTracker()
+        const next = tracker.current(ready, ids, currentId, blank, enabled)
+        setSeeded(ready)
+        // The host may create a blank while restoring a window before its first gesture.
+        if (next && !next.previousId && globalThis.navigator?.userActivation?.hasBeenActive === false) return
+        setRequest(old => next || (ready && enabled && blank && old?.sessionId === currentId ? old : null))
+      }, [ready, ids, currentId, blank, enabled])
+      if (!ready || !enabled || !workspace || request?.sessionId !== currentId) return null
+      const onClose = () => setRequest(active => active === request ? null : active)
+      return E(NewSessionDestination, { key: currentId, request, workspace, actions, t, onClose })
+    }
 
-    /**
-     * "New group" dialog (v0.17.0). Three decisions, top to bottom:
-     *
-     *  1. WHICH LAYER — session groups, or workspace groups. A single segmented
-     *     pair of buttons; the workspace side is hidden in the disk-only view
-     *     mode, and a host where only one layer is live renders no switch at
-     *     all (the wording of the header button already promised it).
-     *  2. WHERE — an expandable TREE of containers rather than a flat dropdown:
-     *     the parent is picked visually, so "under this workspace" and "inside
-     *     that group" read the same way they do in the sidebar.
-     *  3. WHAT — the new group's name. It is free text: "/" never nests.
-     *
-     * A group is a first-class record in the host group store (v0.47.0), so a
-     * member-less one is a real row; this dialog writes the record itself,
-     * which is why it is not the move dialog.
-     */
+    function NewSessionDestination({ request, workspace, actions, t, onClose }) {
+      const state = useGroupState()
+      const [plan, setPlan] = React.useState(null)
+      const [error, setError] = React.useState(false)
+      const [busy, setBusy] = React.useState(false)
+      const workspaceId = workspace.workspaceId
+      React.useEffect(() => {
+        let cancelled = false
+        // Read once per creation: another window may have added or removed groups.
+        groupRequest('snapshot', { newSessionId: request.sessionId }).then(async ({ snapshot, skip }) => {
+          if (cancelled) return
+          if (skip) { onClose(); return }
+          actions.setSessionsExpanded(workspaceId, true)
+          if (snapshot.revision > getGroupState().revision) publishGroupState(snapshot)
+          const next = newSessionGroupPlan(getGroupState(), workspace, request)
+          if (!next) { onClose(); return }
+          if (!next.groupId) { setPlan(next); return }
+          const saved = await placeNewSession(next, next.groupId, actions)
+          if (cancelled) return
+          if (saved) onClose()
+          else setError(true)
+        }).catch(reason => {
+          if (!cancelled) { console.warn('[dsh-better-workspace] session grouping unavailable', reason); setError(true) }
+        })
+        return () => { cancelled = true }
+      }, [workspaceId, request])
+      if (!plan && !error) return null
+      if (!plan) return officialToast
+        ? E(officialToast, { text: t('group.autoFailed'), onDone: onClose })
+        : E('button', { type: 'button', className: 'bw-toast', onClick: onClose }, t('group.autoFailed'))
+      if (plan.workspaceId !== workspaceId || state.sessionMembers[plan.sessionId]) return null
+      const pick = async id => {
+        if (busy) return
+        setBusy(true)
+        if (await placeNewSession(plan, id, actions)) onClose()
+        else { setBusy(false); setError(true) }
+      }
+      const rows = []
+      const append = (node, path) => {
+        for (const child of node.groups) {
+          const names = [...path, child.name]
+          const label = names.join(' › ')
+          rows.push(E('button', {
+            type: 'button', key: child.id, title: label, 'aria-label': label, disabled: busy,
+            'data-modal-autofocus': rows.length === 0 ? '' : undefined,
+            className: 'bw-gn-row bw-destination', style: { paddingLeft: 10 + Math.min(8, path.length) * 14 },
+            onClick: () => pick(child.id),
+          }, E('span', { className: 'bw-gn-label' }, label)))
+          append(child, names)
+        }
+      }
+      append(buildSessionTree([], true, null, workspaceId, null, state), [])
+      if (!rows.length) return null
+      return E(ui.Modal, {
+        open: true, title: t('group.chooseSession'), closeLabel: t('close'),
+        description: workspace.title || workspace.path || t('workspace.defaultName'),
+        onClose: () => { if (!busy) onClose() },
+        footer: E(BTN, { variant: 'outline', disabled: busy, onClick: onClose }, t('group.ungrouped')),
+      }, StyleNode(),
+        E('div', { className: 'bw-gn-tree', 'aria-busy': busy }, rows),
+        busy ? E('progress', { 'aria-label': t('group.chooseSession') }) : null,
+        error ? E('div', { className: 'bw-error-text', role: 'alert' }, t('group.saveFailed')) : null)
+    }
+
+    /** Create a named group under an explicitly chosen parent. */
     function GroupNewDialog(props) {
       const { kinds, initialKind, treeOf, label, onConfirm, onClose, t } = props
       const [kind, setKind] = React.useState(initialKind)
@@ -4383,6 +4494,8 @@ window.__ModuleLoader__.load({
         ], value => callAction('setWorkspaceGroupMode', value), t('settings.workspaceGroup.hint'), flatGroup),
         toggleSetting(t('viewOptions.sessionSlash'), sessionTitleSlash,
           value => callAction('setSessionTitleSlash', value), t('settings.sessionSlash.hint'), flatGroup),
+        toggleSetting(t('settings.groupNewSessions'), prefs.groupNewSessions !== false,
+          value => setPref('groupNewSessions', value), t('settings.groupNewSessions.hint')),
         setting(t('settings.sessionLimit'),
           E(SessionLimitField, {
             limit: sessionLimit,
@@ -9689,6 +9802,17 @@ window.__ModuleLoader__.load({
         }
       } catch (error) {
         console.warn('[dsh-better-workspace] configForms wiring failed', error)
+      }
+
+      if (useViewStore && typeof ui.Modal === 'function') {
+        slots.inject('shell.overlay', guarded(
+          'shell.overlay',
+          {
+            name: 'shell.overlay', id: 'better-workspace.new-session-group', locale: NS,
+            inject: () => ({ localStore: () => ({ useStore: useViewStore, actions: viewInstance.actions }) }),
+          },
+          NewSessionGrouping,
+        ))
       }
 
       // Third-party configuration lives on the Plugins panel's bundle page:

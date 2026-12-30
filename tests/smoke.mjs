@@ -1108,7 +1108,7 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   assert.match(text, /setWorkspaceGroupMode: \(d, value\)/)
   assert.match(text, /setUngroupedOpen: \(d, value\)/)
   // v0.31.0: init bakes prefs.appearance (stroke ships OFF) for fresh installs.
-  assert.match(text, /prefs: \{ sessionLimit: 0, sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false \}/)
+  assert.match(text, /prefs: \{ sessionLimit: 0, sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true \}/)
   assert.match(text, /useStore\(s => s\.ungroupedOpen\) !== false/)
   for (const action of ['setGroupBy', 'setOrderBy', 'setSessionTitleSlash', 'setWorkspaceTitleSlash']) {
     assert.ok(text.includes(action + ': (d, value)'), 'store action ' + action)
@@ -2850,9 +2850,9 @@ test('issue #13: local reads and writes ride the PRIVATE store instance', () => 
     'both seats must rename the injected props')
   assert.equal((text.match(/const actions = localStoreFace && localStoreFace.actions \? localStoreFace\.actions : injectedActions/g) || []).length, 2,
     'both seats must rebind actions to the private face')
-  // The face travels through BOTH inject faces as a stable getter.
-  assert.equal((text.match(/localStore: \(\) => \(\{ useStore: useViewStore, actions: viewInstance.actions \}\)/g) || []).length, 2,
-    'both inject faces must carry the private store getter')
+  // The frame-wide group picker shares the same state as the browser and settings.
+  assert.equal((text.match(/localStore: \(\) => \(\{ useStore: useViewStore, actions: viewInstance.actions \}\)/g) || []).length, 3,
+    'browser, settings and new session overlay must carry the private store getter')
 })
 
 /* ------------------------------ v0.36.0 ------------------------------ */

@@ -3,6 +3,14 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## 未发布
+
+**类型**: feat（[issue #61](https://github.com/KannaKuron/dsh-better-workspace/issues/61)）
+
+- 新会话按目标工作区的显式会话分组自动归组，优先沿用上一会话的组，其次选择唯一组；多个候选且无法判断时才显示选择器。可选「未分组」或关闭对话框。插件设置「树与列表」提供默认开启的本地开关。
+- 通过宿主主视图选择和空白会话状态识别新会话，不接管快捷键。过滤恢复时已知的草稿、已归组会话和宿主标记的分叉；写入时保留并发手动归组，展开目标组与祖先。
+- 新增状态转换、分组决策和宿主写入回归用例，补齐 21 门词典。
+
 ## v0.56.0 — 2026-12-30
 
 **类型**:fix（[issue #65](https://github.com/KannaKuron/dsh-better-workspace/issues/65)：大量会话行拖拽掉帧；[issue #64](https://github.com/KannaKuron/dsh-better-workspace/issues/64)：native 宿主丢失远程主机添加入口）

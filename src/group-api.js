@@ -118,8 +118,14 @@ function trustedNodeRequest(request) {
 }
 
 /** Dispatch one store operation (shared by both transports). */
-export async function dispatchGroupApi(store, method, payload) {
-  if (method === 'snapshot') return { snapshot: store.snapshot() }
+export async function dispatchGroupApi(store, method, payload, sessions) {
+  if (method === 'snapshot') {
+    // Fork placeholders can also be blank. Never return a session header to the client.
+    const id = payload?.newSessionId
+    const header = typeof id === 'string' ? sessions?.get?.(id)?.header : undefined
+    if (header?.isSeeded || header?.parentSession || header?.origin) return { skip: true }
+    return { snapshot: store.snapshot() }
+  }
   const request = payload !== null && typeof payload === 'object' ? payload : {}
   if (method === 'mutate') {
     if (!Array.isArray(request.ops)) throw new GroupApiError('bad-request', 'ops must be an array')
@@ -149,6 +155,8 @@ export function registerGroupApi(ctx, store, options = {}) {
   try {
     ctx.inject(['webServer'], (child) => {
       try {
+        let sessions
+        try { sessions = child.get('sessions') } catch { /* Optional live header lookup. */ }
         const connection = (() => {
           try { return child.get('connection') } catch { return undefined }
         })()
@@ -160,7 +168,7 @@ export function registerGroupApi(ctx, store, options = {}) {
               requestBody: 'buffered',
               fetch: async (request) => {
                 try {
-                  return jsonValue(await dispatchGroupApi(store, method, await readWebBody(request)))
+                  return jsonValue(await dispatchGroupApi(store, method, await readWebBody(request), sessions))
                 } catch (error) {
                   return jsonError(error)
                 }
@@ -196,7 +204,7 @@ export function registerGroupApi(ctx, store, options = {}) {
             }
             try {
               const payload = await readNodeBody(request)
-              writeNodeJson(response, 200, { ok: true, value: await dispatchGroupApi(store, method, payload) })
+              writeNodeJson(response, 200, { ok: true, value: await dispatchGroupApi(store, method, payload, sessions) })
             } catch (error) {
               writeNodeError(response, error)
             }

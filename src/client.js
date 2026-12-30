@@ -2052,6 +2052,72 @@ window.__ModuleLoader__.load({
         || message.indexOf('directory-picker/unavailable') !== -1
     }
     /**
+     * Directory-flow occupants that understand remote-host selection accept
+     * optional `initialTab` / `initialMachineId` request props (dsh-remote's
+     * DirPicker). Official occupants (DirectoryFlowOutlet, native/browse
+     * providers) only read the owner conversation, so only forward the extra
+     * props to an occupant whose registered component shape supports them.
+     */
+    const flowEntrySupportsRemote = (entry) => {
+      if (!entry || !entry.component) return false
+      const options = entry.options && typeof entry.options === 'object' ? entry.options : null
+      if (options && options.id === 'dsh-remote') return true
+      if (entry.module === 'dsh-remote' || entry.registrant === 'dsh-remote') return true
+      let target = entry.component
+      try {
+        if (typeof target !== 'function' && target && typeof target === 'object' && typeof target.type === 'function') target = target.type
+        if (typeof target !== 'function') return false
+        const source = Function.prototype.toString.call(target)
+        return source.indexOf('initialTab') !== -1 || source.indexOf('initialMachineId') !== -1
+      } catch (error) {
+        return false
+      }
+    }
+    /** Optional request props for a machine-aware directory-flow occupant; null for any other entry. */
+    const flowRequestPropsOf = (entry, request) => {
+      if (!flowEntrySupportsRemote(entry) || !request || typeof request !== 'object') return null
+      const props = {}
+      if (typeof request.initialTab === 'string' && request.initialTab !== '') props.initialTab = request.initialTab
+      if (typeof request.initialMachineId === 'string' && request.initialMachineId !== '') props.initialMachineId = request.initialMachineId
+      return Object.keys(props).length > 0 ? props : null
+    }
+    /** Imperative drop-feedback target for a drag `over` descriptor: row key + CSS classes to toggle. */
+    const dropVisualOf = (over) => {
+      if (!over || typeof over !== 'object') return null
+      if (over.kind === 'session') {
+        return {
+          key: 'session:' + over.target,
+          classes: over.half === 'before' ? ['bw-drop-before'] : over.half === 'after' ? ['bw-drop-after'] : [],
+        }
+      }
+      if (over.kind === 'sgroup') {
+        const key = 'sg-' + over.workspaceId + '|' + over.target
+        if (over.zone === 'before') return { key, classes: ['bw-slot-above'] }
+        if (over.zone === 'after') return { key, classes: ['bw-slot-below'] }
+        return { key, classes: ['bw-drop-into', 'bw-drop-into-strong'] }
+      }
+      if (over.kind === 'folder') {
+        const key = 'f-' + over.target
+        if (over.zone === 'before') return { key, classes: ['bw-slot-above'] }
+        if (over.zone === 'after') return { key, classes: ['bw-slot-below'] }
+        return { key, classes: ['bw-drop-into', 'bw-drop-into-strong'] }
+      }
+      if (over.kind === 'workspace') {
+        const classes = []
+        if (over.half === 'before') classes.push('bw-slot-above')
+        else if (over.half === 'after') classes.push('bw-slot-below')
+        if (over.folderLift) classes.push('bw-drop-into', 'bw-drop-into-strong')
+        return { key: 'workspace:' + over.target, classes }
+      }
+      if (over.kind === 'ws-root') {
+        return { key: 'workspace:' + over.target, classes: ['bw-drop-into', 'bw-drop-into-strong'] }
+      }
+      if (over.kind === 'newgroup') {
+        return { key: 'newgroup', attr: 'data-bw-drop-key', classes: ['bw-drop-into-strong'] }
+      }
+      return null
+    }
+    /**
      * Resolve which backend this page's Host composes. `list` succeeds exactly
      * on `browse` and is refused with the capability code on `native`, so one
      * call answers both worlds without ever opening a chooser or creating a
@@ -3161,7 +3227,7 @@ window.__ModuleLoader__.load({
           ? E('mark', { key: 'h' + index, className: 'bw-search-mark' }, part.text)
           : E('span', { key: 't' + index }, part.text)))
     }
-    function SessionRow({ node, depth, reserveLeading, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, excerpt, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    const SessionRow = React.memo(function SessionRow({ node, depth, reserveLeading, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, excerpt, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = node.leaf || node.title
       // Archived rows answer every status entry as unread-free (official
       // {...node, completed:false}) and drop the idle placeholder.
@@ -3411,7 +3477,7 @@ window.__ModuleLoader__.load({
         }, copyText && copyLabel && copiedLabel ? { copyText, copyLabel, copiedLabel } : {}))
       }
       return row
-    }
+    })
 
     /**
      * Session sub-group inside a workspace (same "/" convention on session
@@ -4557,6 +4623,7 @@ window.__ModuleLoader__.load({
       /** Picker-local collapse: the tree opens fully expanded (a chooser must show its targets) and a folder row folds only here. */
       const [folded, setFolded] = React.useState(EMPTY_FOLDERS)
       const [flowOpen, setFlowOpen] = React.useState(false)
+      const [flowRequest, setFlowRequest] = React.useState(null)
       const [picking, setPicking] = React.useState(false)
       const [errorText, setErrorText] = React.useState(null)
       const [installPrompt, setInstallPrompt] = React.useState(null)
@@ -4666,12 +4733,17 @@ window.__ModuleLoader__.load({
         ? { id: HERO_ADD_ID, label: t('add'), icon: icon('IconPlusOutlineRegular', 16) }
         : null
       const flowEntry = flowAvailable && typeof heroFlowEntry === 'function' ? heroFlowEntry() : null
+      const flowRemote = flowEntrySupportsRemote(flowEntry)
       const flowComponent = flowEntry && flowEntry.component ? flowEntry.component : null
       const flowFace = flowFaceOf(flowEntry)
       const flowSeat = flowFace || (typeof renderFactorySlot === 'function' ? { renderFactorySlot } : EMPTY_FOLDERS)
       const flowRenderable = flowComponent !== null && (flowFace !== null || typeof renderFactorySlot === 'function')
       const openFlow = () => {
         setErrorText(null)
+        // A machine-aware occupant (dsh-remote) opens on its remote tab so the
+        // remote entry is reachable from the picker footer too; official
+        // occupants ignore the extra request props.
+        setFlowRequest(flowRemote ? { initialTab: 'remote' } : null)
         setFlowOpen(true)
         if (typeof onClose === 'function') onClose()
       }
@@ -4747,8 +4819,9 @@ window.__ModuleLoader__.load({
           open: true,
           busy: picking,
           onPicked: adoptPath,
-          onCancel: () => { setFlowOpen(false) },
-          onError: (message) => { setFlowOpen(false); setErrorText(String(message)) },
+          onCancel: () => { setFlowOpen(false); setFlowRequest(null) },
+          onError: (message) => { setFlowOpen(false); setFlowRequest(null); setErrorText(String(message)) },
+          ...(flowRequestPropsOf(flowEntry, flowRequest) || EMPTY_FOLDERS),
           ...flowSeat,
         })
         : null
@@ -6435,6 +6508,84 @@ window.__ModuleLoader__.load({
 
       /* ------------------------- drag & drop -------------------------- */
 
+      // Drop feedback is applied directly to the target row's DOM classes:
+      // `drag.over` mutates on the drag object and never commits React state,
+      // so crossing rows or switching halves does not re-render the tree.
+      // React state changes only at dragstart, drop and dragend.
+      const DROP_CLASSES = ['bw-drop-before', 'bw-drop-after', 'bw-slot-above', 'bw-slot-below', 'bw-drop-into', 'bw-drop-into-strong']
+      const dropVisualRef = React.useRef(null)
+      const findDropElement = (target) => {
+        const attr = target.attr || 'data-row-key'
+        try {
+          const key = String(target.key).replace(/["\\]/g, '\\$&')
+          return document.querySelector('[' + attr + '="' + key + '"]')
+        } catch (error) {
+          return null
+        }
+      }
+      const clearDropVisual = () => {
+        const previous = dropVisualRef.current
+        if (!previous) return
+        dropVisualRef.current = null
+        const el = previous.el
+        if (!el) return
+        for (const name of DROP_CLASSES) {
+          try { el.classList.remove(name) } catch (error) { /* detached row */ }
+        }
+      }
+      const applyDropVisual = (currentTarget) => {
+        const over = drag !== null ? drag.over : null
+        // Recency mode never draws a session insertion line; a cross-group
+        // membership drop still keeps its hover target for the drop handler.
+        const target = over && !(orderBy === 'updated' && over.kind === 'session') ? dropVisualOf(over) : null
+        if (!target || target.classes.length === 0) { clearDropVisual(); return }
+        const attr = target.attr || 'data-row-key'
+        let node = currentTarget
+        if (!(node && typeof node.getAttribute === 'function' && node.getAttribute(attr) === target.key)) node = findDropElement(target)
+        const previous = dropVisualRef.current
+        if (previous && previous.el && previous.el !== node) clearDropVisual()
+        if (!node) { clearDropVisual(); return }
+        for (const name of DROP_CLASSES) {
+          try { node.classList.toggle(name, target.classes.indexOf(name) !== -1) } catch (error) { /* detached row */ }
+        }
+        dropVisualRef.current = { el: node, key: target.key, attr, classes: target.classes }
+      }
+      // Re-assert the imperative classes after any React commit (an unrelated
+      // row prop change can rewrite className while a drag is active).
+      React.useEffect(() => {
+        if (drag !== null && drag.over) applyDropVisual(null)
+        else if (dropVisualRef.current) clearDropVisual()
+      })
+      const beginDrag = (next) => {
+        clearDropVisual()
+        dragStateRef.current = next
+        setDrag(next)
+      }
+      const endDrag = () => {
+        clearDropVisual()
+        dragStateRef.current = null
+        setDrag(null)
+      }
+      const setDragOver = (nextOver, event) => {
+        if (drag === null) return
+        const current = drag.over
+        if (current && current.kind === nextOver.kind && current.target === nextOver.target
+          && current.half === nextOver.half && current.zone === nextOver.zone
+          && current.folderLift === nextOver.folderLift && current.workspaceId === nextOver.workspaceId) return
+        drag.over = nextOver
+        applyDropVisual(event && event.currentTarget ? event.currentTarget : null)
+      }
+      const clearOver = (targetKind, target) => {
+        if (drag === null || !drag.over || drag.over.kind !== targetKind || drag.over.target !== target) return
+        drag.over = null
+        clearDropVisual()
+      }
+      const clearDragOver = () => {
+        if (drag === null || !drag.over) return
+        drag.over = null
+        clearDropVisual()
+      }
+
       React.useEffect(() => {
         if (drag === null) return
         const accept = (event) => {
@@ -6462,6 +6613,12 @@ window.__ModuleLoader__.load({
       // direction — the padded half answers null instead of a stale band.
       const originalBoxOf = (el) => {
         const rect = el.getBoundingClientRect()
+        const classes = el.classList
+        // Padding only exists while a reorder slot is open; the common hover
+        // path needs no computed-style read at all.
+        if (!classes || (!classes.contains('bw-slot-above') && !classes.contains('bw-slot-below'))) {
+          return { top: rect.top, bottom: rect.bottom }
+        }
         const style = getComputedStyle(el)
         const padTop = parseFloat(style.paddingTop) || 0
         const padBottom = parseFloat(style.paddingBottom) || 0
@@ -6523,11 +6680,6 @@ window.__ModuleLoader__.load({
         return event.clientY >= box.top && event.clientY <= box.bottom
       }
       const dragMatches = (kind) => drag !== null && drag.kind === kind
-      // A refused hover must DROP the highlight it already owns: leaving a
-      // stale {over} in place drew the previous target's INTO frame on a row
-      // that no longer accepts anything (the user reads it as "it will land
-      // here" and the drop then goes elsewhere).
-      const clearOver = (targetKind, target) => setDrag((current) => (current && current.over && current.over.kind === targetKind && current.over.target === target) ? { ...current, over: null } : current)
       const canDragWorkspace = typeof insertWorkspaceBefore === 'function'
       // Session REORDER prefers the injected WorkspaceService's
       // insertSessionBefore (authoritative, visible to every surface); dragging
@@ -6540,39 +6692,9 @@ window.__ModuleLoader__.load({
       // its anchor would promise a position the sort overrides. Changing the
       // container (another group, another parent) stays available.
       const recencyReorderBlocked = (sourceContainer, targetContainer) => orderBy === 'updated' && (sourceContainer || null) === (targetContainer || null)
-      // A refused hover may have replaced an earlier target's highlight. Drop
-      // clears the whole hover so onDrop never mistakes a blocked edge for an
-      // implicit "into" drop from a stale or absent over target.
-      const clearDragOver = () => setDrag((current) => (current && current.over ? { ...current, over: null } : current))
 
       /* --------------------- workspace drag & drop -------------------- */
 
-      // v0.36.5: a workspace row answers the SAME slot for both drag kinds —
-      // a workspace slides between workspace rows, a whole group block slides
-      // beside one (mixed reorder), so the visual is one shared mechanism.
-      const wsDropHalf = (workspaceId) => {
-        if (!dragMatches('workspace') && !dragMatches('folder')) return null
-        const over = drag.over
-        return over && over.kind === 'workspace' && over.target === workspaceId ? over.half : null
-      }
-      // A session (or a session group) dragged onto its own workspace row goes
-      // back to that workspace's root level.
-      const wsRootDropActive = (workspaceId) => drag !== null && drag.over !== null && drag.over.kind === 'ws-root' && drag.over.target === workspaceId && (dragMatches('session') || dragMatches('sgroup'))
-      // A group block hovering the disk-level row that owns it lights the same
-      // framed INTO a group row gets: the middle band means "put inside".
-      const wsGroupIntoActive = (workspaceId) => dragMatches('folder') && drag.over !== null && drag.over.kind === 'workspace' && drag.over.target === workspaceId && drag.over.folderLift === true
-      // Folder rows light up for a workspace drop (regroup one workspace)
-      // AND a folder drop (whole-group move) alike — the INTO band only:
-      // an edge-band reorder slot draws the official insert line instead.
-      const wsDropInto = (path) => (dragMatches('workspace') || dragMatches('folder')) && drag.over && drag.over.kind === 'folder' && drag.over.target === path && (!drag.over.zone || drag.over.zone === 'into')
-      // v0.36.4: an edge band on a group row answers IMMEDIATELY with the
-      // empty reorder slot (bw-slot-above/below) — the drop position is
-      // visible the moment the pointer enters the band, no intent wait.
-      // v0.36.5: BOTH sources open the slot on a group row. A folder source
-      // reorders the group block; a WORKSPACE source interleaves one bare
-      // workspace row beside the group — the gesture "insert as the first
-      // row" that used to be impossible because every group rendered first.
-      const wsFolderSlotOf = (folderIdPath) => ((dragMatches('folder') || dragMatches('workspace')) && drag.over && drag.over.kind === 'folder' && drag.over.target === folderIdPath && (drag.over.zone === 'before' || drag.over.zone === 'after')) ? drag.over.zone : null
       const workspaceDragEvents = (workspace) => ({
         draggable: !searching && canDragWorkspace,
         onDragStart: (event) => {
@@ -6585,7 +6707,7 @@ window.__ModuleLoader__.load({
           if (wsDragArmTimer.current !== null) clearTimeout(wsDragArmTimer.current)
           wsDragArmTimer.current = setTimeout(() => {
             wsDragArmTimer.current = null
-            setDrag({
+            beginDrag({
               kind: 'workspace',
               source: {
                 workspaceId: workspace.workspaceId,
@@ -6606,7 +6728,7 @@ window.__ModuleLoader__.load({
           const cancelled = dragCancelledRef.current
           dragCancelledRef.current = false
           const live = dragStateRef.current
-          setDrag(null)
+          endDrag()
           if (committed || cancelled || !live || live.kind !== 'workspace' || !live.over) return
           const over = live.over
           if (over.kind === 'folder') {
@@ -6627,9 +6749,7 @@ window.__ModuleLoader__.load({
             event.preventDefault()
             event.stopPropagation()
             try { event.dataTransfer.dropEffect = 'move' } catch { }
-            setDrag(current => (current && current.over && current.over.kind === 'ws-root' && current.over.target === workspace.workspaceId)
-              ? current
-              : (current ? { ...current, over: { kind: 'ws-root', target: workspace.workspaceId } } : current))
+            setDragOver({ kind: 'ws-root', target: workspace.workspaceId }, event)
             return
           }
           if (dragMatches('sgroup')) {
@@ -6638,9 +6758,7 @@ window.__ModuleLoader__.load({
             event.preventDefault()
             event.stopPropagation()
             try { event.dataTransfer.dropEffect = 'move' } catch { }
-            setDrag(current => (current && current.over && current.over.kind === 'ws-root' && current.over.target === workspace.workspaceId)
-              ? current
-              : (current ? { ...current, over: { kind: 'ws-root', target: workspace.workspaceId } } : current))
+            setDragOver({ kind: 'ws-root', target: workspace.workspaceId }, event)
             return
           }
           if (dragMatches('folder')) {
@@ -6656,9 +6774,7 @@ window.__ModuleLoader__.load({
             event.preventDefault()
             event.stopPropagation()
             try { event.dataTransfer.dropEffect = 'move' } catch { }
-            setDrag(current => (current && current.over && current.over.kind === 'workspace' && current.over.target === workspace.workspaceId && current.over.half === half && current.over.folderLift)
-              ? current
-              : (current ? { ...current, over: { kind: 'workspace', target: workspace.workspaceId, half, workspace, folderLift: true } } : current))
+            setDragOver({ kind: 'workspace', target: workspace.workspaceId, half, workspace, folderLift: true }, event)
             return
           }
           if (!dragMatches('workspace')) return
@@ -6670,9 +6786,7 @@ window.__ModuleLoader__.load({
           event.preventDefault()
           event.stopPropagation()
           try { event.dataTransfer.dropEffect = 'move' } catch { }
-          setDrag(current => (current && current.over && current.over.kind === 'workspace' && current.over.target === workspace.workspaceId && current.over.half === half)
-            ? current
-            : (current ? { ...current, over: { kind: 'workspace', target: workspace.workspaceId, half, workspace } } : current))
+          setDragOver({ kind: 'workspace', target: workspace.workspaceId, half, workspace }, event)
         },
         onDrop: (event) => {
           if (dragMatches('session')) {
@@ -6689,7 +6803,7 @@ window.__ModuleLoader__.load({
             event.stopPropagation()
             dragDroppedRef.current = true
             const source = drag.source
-            setDrag(null)
+            endDrag()
             commitSgroupPlace(source, null, null, 'after')
             return
           }
@@ -6788,7 +6902,7 @@ window.__ModuleLoader__.load({
           if (wsDragArmTimer.current !== null) clearTimeout(wsDragArmTimer.current)
           wsDragArmTimer.current = setTimeout(() => {
             wsDragArmTimer.current = null
-            setDrag({
+            beginDrag({
               kind: 'folder',
               source: {
                 idPath,
@@ -6808,7 +6922,7 @@ window.__ModuleLoader__.load({
           const cancelled = dragCancelledRef.current
           dragCancelledRef.current = false
           const live = dragStateRef.current
-          setDrag(null)
+          endDrag()
           if (committed || cancelled || !live || live.kind !== 'folder' || !live.over) return
           const over = live.over
           if (over.kind === 'folder') {
@@ -6819,7 +6933,7 @@ window.__ModuleLoader__.load({
           }
         },
         onDragOver: (event) => {
-          const slotOpen = drag.over !== null && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after')
+          const slotOpen = drag !== null && drag.over !== null && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after')
           const zone = slotOpen
             ? (pointerInRowBox(event) ? rowZone(event) : rowHalf(event))
             : rowZone(event)
@@ -6853,9 +6967,7 @@ window.__ModuleLoader__.load({
           event.stopPropagation()
           try { event.dataTransfer.dropEffect = 'move' } catch { }
           const nextOver = { kind: 'folder', target: idPath, zone, node }
-          setDrag(current => (current && current.over && current.over.kind === 'folder' && current.over.target === idPath && current.over.zone === zone)
-            ? current
-            : (current ? { ...current, over: nextOver } : current))
+          setDragOver(nextOver, event)
         },
         onDrop: (event) => {
           if (dragMatches('folder')) {
@@ -6919,7 +7031,7 @@ window.__ModuleLoader__.load({
       // title is touched.
       const commitWorkspaceDrop = (targetWorkspace, half) => {
         const source = drag.source
-        setDrag(null)
+        endDrag()
         if (!source || source.workspaceId === targetWorkspace.workspaceId) return
         const targetGroup = targetWorkspace.groupId || null
         const anchor = half === 'after'
@@ -6936,7 +7048,7 @@ window.__ModuleLoader__.load({
       // anchor beside the target block. The old lift renamed the title path;
       // now the membership assignment is the whole move.
       const commitWorkspaceLift = (source, targetIdPath, zone, anchorWorkspaceId) => {
-        setDrag(null)
+        endDrag()
         const targetParent = groupParent(targetIdPath)
         let anchor
         if (anchorWorkspaceId) {
@@ -6956,7 +7068,7 @@ window.__ModuleLoader__.load({
       }
       const commitWorkspaceMoveInto = (folderIdPath) => {
         const source = drag.source
-        setDrag(null)
+        endDrag()
         if (!source || source.groupId === folderIdPath) return
         commitGroupOps([{ type: 'assignWorkspace', workspaceId: source.workspaceId, groupId: folderIdPath }])
           .then(() => (typeof insertWorkspaceBefore === 'function' ? insertWorkspaceBefore(source.workspaceId) : undefined))
@@ -6965,7 +7077,7 @@ window.__ModuleLoader__.load({
       // Group drag: membership only. A group dropped on another group's edge
       // becomes its sibling; dropped in the middle it becomes its child.
       const commitFolderLift = (source, workspace, zone) => {
-        setDrag(null)
+        endDrag()
         const targetLevel = workspace.levelKey || ''
         const targetParent = levelParentOf(targetLevel)
         const targetScope = targetLevel && groupRec(targetLevel) ? groupScope(targetLevel) : targetLevel
@@ -6974,13 +7086,13 @@ window.__ModuleLoader__.load({
         placeGroup(source.id, targetParent, zone === 'after' ? 'after' : 'before', null).catch(fail)
       }
       const commitFolderMoveInto = (source, targetIdPath) => {
-        setDrag(null)
+        endDrag()
         if (!source || source.id === targetIdPath) return
         if (isGroupDescendant(targetIdPath, source.id)) { console.warn('[bw] folder move refused: target is a descendant'); return }
         placeGroup(source.id, targetIdPath, 'into', null).catch(fail)
       }
       const commitFolderReorder = (source, targetIdPath, zone) => {
-        setDrag(null)
+        endDrag()
         if (!source || source.id === targetIdPath) return
         const parent = groupParent(targetIdPath)
         if (groupParent(source.id) !== parent) { console.warn('[bw] folder reorder refused: cross-parent target'); return }
@@ -6991,7 +7103,7 @@ window.__ModuleLoader__.load({
         return placeGroup(source.id, parent, 'after', null)
       }
       const commitFolderMoveToLevelEnd = (source) => {
-        setDrag(null)
+        endDrag()
         moveFolderToLevelEnd(source).catch(fail)
       }
 
@@ -7000,18 +7112,6 @@ window.__ModuleLoader__.load({
       const sessionRowOf = (workspaceId, sessionId) => {
         const workspace = (items || []).find((w) => w.workspaceId === workspaceId)
         return workspace ? sessionsOf(workspace).find((s) => s.id === sessionId) : null
-      }
-      const sessDropHalf = (sessionId) => {
-        if (orderBy === 'updated') return null
-        if (!dragMatches('session')) return null
-        const over = drag.over
-        return over && over.kind === 'session' && over.target === sessionId ? over.half : null
-      }
-      const sgroupDropInto = (workspaceId, path) => drag !== null && drag.over != null && drag.over.kind === 'sgroup' && drag.over.target === path && (drag.over.zone === 'into' || drag.over.zone == null)
-      const sgroupSlotOf = (path) => {
-        const over = drag === null ? null : drag.over
-        if (!over || over.kind !== 'sgroup' || over.target !== path) return null
-        return over.zone === 'before' || over.zone === 'after' ? over.zone : null
       }
       const nextSessionIdAfter = (workspaceId, sessionId) => {
         const row = sessionRowOf(workspaceId, sessionId)
@@ -7023,7 +7123,7 @@ window.__ModuleLoader__.load({
       }
       const commitSessionDrop = (workspaceId, targetSessionId, half) => {
         const source = drag.source
-        setDrag(null)
+        endDrag()
         if (!canReorderSessions || !source || source.sessionId === targetSessionId) return
         const target = sessionRowOf(workspaceId, targetSessionId)
         if (!target) return
@@ -7057,7 +7157,7 @@ window.__ModuleLoader__.load({
       }
       const commitSessionMoveOut = (workspaceId) => {
         const source = drag.source
-        setDrag(null)
+        endDrag()
         if (!source || source.workspaceId !== workspaceId) return
         commitGroupOps([{ type: 'assignSession', sessionId: source.sessionId, workspaceId, groupId: null }])
           .then(() => (typeof insertSessionBefore === 'function' ? insertSessionBefore(workspaceId, source.sessionId) : undefined))
@@ -7067,12 +7167,12 @@ window.__ModuleLoader__.load({
         if (!source || !source.id) return
         const parent = parentId || null
         if (isGroupDescendant(parent, source.id)) return
-        setDrag(null)
+        endDrag()
         placeGroup(source.id, parent, zone === 'after' ? 'after' : 'before', anchorId || null).catch(fail)
       }
       const commitSessionMoveInto = (workspaceId, groupId) => {
         const source = drag.source
-        setDrag(null)
+        endDrag()
         if (!source) return
         const batchIds = Array.isArray(source.batchIds) && source.batchIds.length > 1 ? source.batchIds : null
         const ops = (batchIds || [source.sessionId]).map((sessionId) => ({ type: 'assignSession', sessionId, workspaceId, groupId }))
@@ -7094,7 +7194,7 @@ window.__ModuleLoader__.load({
             if (canReorderSessions) event.dataTransfer.setData('text/plain', session.id)
           } catch { }
           const batchIds = isSelected(workspaceId, session.id) ? liveSelectionIdsOf() : []
-          setDrag({
+          beginDrag({
             kind: 'session',
             source: {
               sessionId: session.id,
@@ -7107,16 +7207,26 @@ window.__ModuleLoader__.load({
             over: null,
           })
         },
-        onDragEnd: () => setDrag(null),
+        onDragEnd: () => endDrag(),
         onDragOver: (event) => {
           if (!dragMatches('session') || !canReorderSessions || drag.source.workspaceId !== workspaceId) return
+          // Recency ordering owns the order inside one container: hovering a
+          // session row of the source's own group has nothing to reorder, so
+          // accept nothing (cross-group membership drops stay available).
+          if (orderBy === 'updated') {
+            const sourceGroup = sessionDragGroupIdOf(groups, sessionSlash, drag.source.sessionId) || null
+            const targetGroup = sessionDragGroupIdOf(groups, sessionSlash, session.id) || null
+            if (sourceGroup === targetGroup) {
+              event.stopPropagation()
+              clearDragOver()
+              return
+            }
+          }
           event.preventDefault()
           event.stopPropagation()
           try { event.dataTransfer.dropEffect = 'move' } catch { }
           const half = rowHalf(event)
-          setDrag(current => (current && current.over && current.over.kind === 'session' && current.over.target === session.id && current.over.half === half)
-            ? current
-            : (current ? { ...current, over: { kind: 'session', target: session.id, half } } : current))
+          setDragOver({ kind: 'session', target: session.id, half }, event)
         },
         onDrop: (event) => {
           if (!dragMatches('session') || !canReorderSessions || drag.source.workspaceId !== workspaceId) return
@@ -7139,7 +7249,7 @@ window.__ModuleLoader__.load({
           if (wsDragArmTimer.current !== null) clearTimeout(wsDragArmTimer.current)
           wsDragArmTimer.current = setTimeout(() => {
             wsDragArmTimer.current = null
-            setDrag({ kind: 'sgroup', source: { workspaceId, id: path, path, name: groupNameOf(path) }, over: null })
+            beginDrag({ kind: 'sgroup', source: { workspaceId, id: path, path, name: groupNameOf(path) }, over: null })
           }, 0)
         },
         onDragEnd: () => {
@@ -7149,7 +7259,7 @@ window.__ModuleLoader__.load({
           const cancelled = dragCancelledRef.current
           dragCancelledRef.current = false
           const live = dragStateRef.current
-          setDrag(null)
+          endDrag()
           if (committed || cancelled || !live || live.kind !== 'sgroup' || !live.over) return
           const over = live.over
           if (over.kind === 'ws-root' && over.target === workspaceId) {
@@ -7172,9 +7282,7 @@ window.__ModuleLoader__.load({
             event.preventDefault()
             event.stopPropagation()
             try { event.dataTransfer.dropEffect = 'move' } catch { }
-            setDrag(current => (current && current.over && current.over.kind === 'sgroup' && current.over.target === path && current.over.zone === 'into')
-              ? current
-              : (current ? { ...current, over: { kind: 'sgroup', target: path, zone: 'into' } } : current))
+            setDragOver({ kind: 'sgroup', workspaceId, target: path, zone: 'into' }, event)
             return
           }
           if (!dragMatches('sgroup') || drag.source.workspaceId !== workspaceId || zone === null) return
@@ -7187,9 +7295,7 @@ window.__ModuleLoader__.load({
           event.preventDefault()
           event.stopPropagation()
           try { event.dataTransfer.dropEffect = 'move' } catch { }
-          setDrag(current => (current && current.over && current.over.kind === 'sgroup' && current.over.target === path && current.over.zone === zone)
-            ? current
-            : (current ? { ...current, over: { kind: 'sgroup', workspaceId, target: path, zone, parentPath, anchorId: zone === 'into' ? null : path } } : current))
+          setDragOver({ kind: 'sgroup', workspaceId, target: path, zone, parentPath, anchorId: zone === 'into' ? null : path }, event)
         },
         onDrop: (event) => {
           const over = drag === null ? null : drag.over
@@ -7221,7 +7327,6 @@ window.__ModuleLoader__.load({
       // locked and the group name empty. The drag state machine is reused —
       // `over.kind === 'newgroup'` is the one non-row drop target.
 
-      const groupDropTarget = () => drag !== null && drag.over && drag.over.kind === 'newgroup'
       const groupDropEvents = {
         onDragOver: (event) => {
           if (drag === null) return
@@ -7236,20 +7341,18 @@ window.__ModuleLoader__.load({
           event.preventDefault()
           event.stopPropagation()
           try { event.dataTransfer.dropEffect = 'move' } catch { }
-          setDrag(current => (current && current.over && current.over.kind === 'newgroup')
-            ? current
-            : (current ? { ...current, over: { kind: 'newgroup' } } : current))
+          setDragOver({ kind: 'newgroup' }, event)
         },
         onDrop: (event) => {
           if (drag === null) return
           if ((drag.kind === 'workspace' && !workspaceSlash) || ((drag.kind === 'session' || drag.kind === 'sgroup') && !sessionSlash)) {
-            setDrag(null)
+            endDrag()
             return
           }
           event.preventDefault()
           event.stopPropagation()
           const source = drag.source
-          if (!source) { setDrag(null); return }
+          if (!source) { endDrag(); return }
           // A row dragged out of an open selection files the WHOLE bag, so
           // the dialog is asked about the batch, not the one row under the
           // cursor (v0.44.0, issue #29).
@@ -7262,7 +7365,7 @@ window.__ModuleLoader__.load({
               ? { kind: 'sgroup', path: source.path, title: source.path, workspaceId: source.workspaceId }
               : { kind: 'workspace', id: source.workspaceId, title: source.folderPath ? source.folderPath + '/' + source.leaf : source.leaf }
           setDialog({ kind: 'group-move', target, initial: '', groupPaths: collectGroupPaths(target.kind) })
-          setDrag(null)
+          endDrag()
         },
       }
 
@@ -7394,8 +7497,6 @@ window.__ModuleLoader__.load({
             count: countSessionTree(group),
             onToggle: () => { if (!searching) actions.setSessionGroupExpanded(key, !open) },
             onContextMenu: (e) => openCtx('sgroup', { workspaceId, path: group.path, name: group.name }, e),
-            dropInto: sgroupDropInto(workspaceId, group.path),
-            dropSlot: sgroupSlotOf(group.path),
             dragEvents: sgroupDropEvents(workspaceId, group.path),
             custStyle: rowStyleOf('group:' + group.id),
             t,
@@ -7427,7 +7528,6 @@ window.__ModuleLoader__.load({
           now,
           onOpen: (id) => open(id),
           onContextMenu: (e) => openCtx('session', session, e),
-          dropHalf: workspaceId && !session.archived ? sessDropHalf(session.id) : null,
           dragEvents: workspaceId && !session.archived ? sessionDragEvents(session, workspaceId) : undefined,
           dragActive: drag !== null,
           custStyle: rowStyleOf('session:' + session.id),
@@ -7548,8 +7648,6 @@ window.__ModuleLoader__.load({
           useContextMenuOpener,
           useContextMenuTarget,
           renderFactorySlot,
-          dropHalf: wsDropHalf(workspace.workspaceId),
-          dropInto: wsRootDropActive(workspace.workspaceId) || wsGroupIntoActive(workspace.workspaceId),
           dragEvents: workspaceDragEvents(workspace),
           custStyle: rowStyleOf('workspace:' + workspace.workspaceId),
           iconMode: (styleEntry('workspace:' + workspace.workspaceId) || {}).icon || 'solid',
@@ -7639,8 +7737,6 @@ window.__ModuleLoader__.load({
           expanded,
           onToggle: () => { if (!searching) actions.setExpanded(idPath, !expanded) },
           onContextMenu: (e) => openCtx('folder', { path: node.path, name: node.name, idPath, scope: node.scope }, e),
-          dropInto: wsDropInto(idPath),
-          dropSlot: wsFolderSlotOf(idPath),
           dragEvents: folderDropEvents(idPath, node.path, node),
           custStyle: rowStyleOf('group:' + idPath),
           iconMode: (styleEntry('group:' + idPath) || {}).icon || 'solid',
@@ -8431,6 +8527,7 @@ window.__ModuleLoader__.load({
                 onPicked: (path) => { setDialog(null); if (path) adoptDirectory(String(path)) },
                 onCancel: () => { setDialog(null) },
                 onError: (message) => { setDialog(null); fail(String(message)) },
+                ...(flowRequestPropsOf(flowEntry, dialog) || EMPTY_FOLDERS),
                 ...flowSeat,
               })
             }
@@ -8596,12 +8693,29 @@ window.__ModuleLoader__.load({
         }
         Promise.resolve(pickerCapabilityNow())
           .then((kind) => {
-            if (kind === 'browse') { setDialog({ kind: 'add-flow' }); return undefined }
+            const entry = typeof sidebarFlowEntry === 'function' ? sidebarFlowEntry() : null
+            const machineAware = flowEntrySupportsRemote(entry)
+            const inApp = !!entry && !!entry.component
+              && (flowFaceOf(entry) !== null || typeof renderFactorySlot === 'function')
+            if (kind === 'browse') {
+              setDialog(machineAware ? { kind: 'add-flow', initialTab: 'remote' } : { kind: 'add-flow' })
+              return undefined
+            }
+            // Native hosts: a machine-aware occupant (dsh-remote's DirPicker)
+            // carries local and remote hosts in one dialog, so render it on
+            // the remote tab; without one keep the native OS chooser.
+            if (machineAware && inApp) {
+              setDialog({ kind: 'add-flow', initialTab: 'remote' })
+              return undefined
+            }
             return Promise.resolve()
               .then(() => pickDirectory())
               .then((path) => (path ? adoptDirectory(String(path)) : undefined))
               .catch((reason) => {
-                if (pickerRefusal(reason)) { setDialog({ kind: 'add-flow' }); return }
+                if (pickerRefusal(reason)) {
+                  setDialog(machineAware ? { kind: 'add-flow', initialTab: 'remote' } : { kind: 'add-flow' })
+                  return
+                }
                 fail(messageOf(reason))
               })
           })
@@ -8660,7 +8774,7 @@ window.__ModuleLoader__.load({
           event.preventDefault()
           if (sgroupCouldLeaveGroup) {
             const source = drag.source
-            setDrag(null)
+            endDrag()
             commitSgroupPlace(source, '', null, 'after')
             return
           }
@@ -8718,7 +8832,8 @@ window.__ModuleLoader__.load({
           // into; the click opens the NEW-group dialog, not the move dialog.
           (workspaceSlash || sessionSlash) ? E('button', {
             type: 'button',
-            className: cls('bw-icon-btn', 'bw-newgroup-btn', groupDropTarget() && 'bw-drop-into-strong'),
+            className: cls('bw-icon-btn', 'bw-newgroup-btn'),
+            'data-bw-drop-key': 'newgroup',
             'aria-label': newGroupLabel(),
             title: newGroupLabel(),
             onClick: () => setDialog({ kind: 'group-new', layer: defaultNewGroupLayer() }),

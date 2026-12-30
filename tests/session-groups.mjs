@@ -293,7 +293,7 @@ test('v0.47.0: session group drag wiring (three bands, draggable, cycle guard)',
   // The drag arm is delayed one frame, like the workspace rows: Chromium
   // cancels a drag whose source element moves out from under the cursor.
   // The source carries the group ID; the display name is read from the store.
-  assert.match(text, /setDrag\(\{ kind: 'sgroup', source: \{ workspaceId, id: path, path, name: groupNameOf\(path\) \}, over: null \}\)/)
+  assert.match(text, /beginDrag\(\{ kind: 'sgroup', source: \{ workspaceId, id: path, path, name: groupNameOf\(path\) \}, over: null \}\)/)
   // Three bands: the outer thirds open a sibling insertion slot, the middle
   // third nests. The slot probe must read the CURRENT over, not the stale one.
   assert.match(text, /const holdingSlot = over !== null && over\.kind === 'sgroup' && over\.target === path && \(over\.zone === 'before' \|\| over\.zone === 'after'\)/)
@@ -317,9 +317,10 @@ test('v0.44.0: group rows carry the insertion slot class and its metric', () => 
   // workspace rows do...
   assert.match(text, /function SessionGroupRow\(\{ name, depth, expanded, count, onToggle, onContextMenu, dropInto, dropSlot, dragEvents, custStyle, pulse, dataRowKey, t \}\)/)
   assert.match(text, /dropSlot === 'before' && 'bw-slot-above', dropSlot === 'after' && 'bw-slot-below'/)
-  // ...and the renderer feeds it from the drag state machine.
-  assert.match(text, /dropSlot: sgroupSlotOf\(group\.path\),/)
-  assert.match(text, /const sgroupSlotOf = \(path\) => \{/)
+  // ...and the drag-over path toggles those classes directly on the row DOM
+  // (drop feedback no longer re-renders the tree through React state).
+  assert.match(text, /const key = 'sg-' \+ over\.workspaceId \+ '\|' \+ over\.target\n        if \(over\.zone === 'before'\) return \{ key, classes: \['bw-slot-above'\] \}/)
+  assert.match(text, /return \{ key, classes: \['bw-drop-into', 'bw-drop-into-strong'\] \}/)
   // Session-group rows are 32px tall (--bw-session-h), not the workspace
   // row's 34px, so the shared slot rules need their own metric here.
   const css = read('src/client.styles.js')

@@ -1248,8 +1248,9 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   // v0.15: the workspace slash toggle LEFT this menu (it lives in the settings
   // card now), so the workspace-tree-only disable rule is gone with it.
   assert.doesNotMatch(text, /id: 'workspace-slash'/, 'workspace toggle no longer rides the view menu')
-  // Recency ordering is presentational: reorder anchors suppressed.
-  assert.match(text, /if \(orderBy === 'updated'\) return null/)
+  // Recency ordering is presentational: same-container session hovers are
+  // refused instead of drawing a reorder anchor.
+  assert.match(text, /if \(orderBy === 'updated'\) \{\n            const sourceGroup = sessionDragGroupIdOf/)
   // alpha.2 retention contract: open goes through the navigation service.
   assert.match(text, /open: \(sessionId\) => \{ uiWorkspace\.openSession\(sessionId\) \}/)
   assert.match(text, /mainSessionIdOf/)
@@ -1274,8 +1275,8 @@ test('add-workspace flow: official chooser, browse Host renders the shipped dial
   // shadowing makes that unrenderable for good).
   assert.match(text, /pickerCapabilityNow\(\)/)
   assert.match(text, /const startAddFlow = \(\) => \{/)
-  assert.match(text, /if \(kind === 'browse'\) \{ setDialog\(\{ kind: 'add-flow' \}\); return undefined \}/)
-  assert.match(text, /if \(pickerRefusal\(reason\)\) \{ setDialog\(\{ kind: 'add-flow' \}\); return \}/)
+  assert.match(text, /if \(kind === 'browse'\) \{\n              setDialog\(machineAware \? \{ kind: 'add-flow', initialTab: 'remote' \} : \{ kind: 'add-flow' \}\)/)
+  assert.match(text, /if \(pickerRefusal\(reason\)\) \{\n                  setDialog\(machineAware \? \{ kind: 'add-flow', initialTab: 'remote' \} : \{ kind: 'add-flow' \}\)/)
   // The ledger read: browserInjected exposes it, the browser consumes it, and
   // the dialog branch renders the occupant with this seat's owner
   // conversation — falling back to the add-guide pointer when absent.
@@ -1649,11 +1650,11 @@ test('group move: the header "New group" button doubles as the drop slot', () =>
   assert.match(text, /\}, icon\('IconFolderOpen16', 16\)\) : null,/, 'rendered as an icon button')
   // The button exists only while at least one name layer is ON.
   assert.match(text, /\(workspaceSlash \|\| sessionSlash\) \? E\('button', \{/, 'header button follows the switches')
-  assert.match(text, /const groupDropTarget = \(\) => drag !== null && drag\.over && drag\.over\.kind === 'newgroup'/)
+  assert.match(text, /'data-bw-drop-key': 'newgroup'/, 'the header button is the imperative drop target')
   // The slot refuses rows whose layer is off — while hovering AND on drop.
   assert.match(text, /if \(drag\.kind === 'workspace' && !workspaceSlash\) return/, 'hover refused on a disk-only workspace layer')
   assert.match(text, /if \(\(drag\.kind === 'workspace' && !workspaceSlash\) \|\| \(\(drag\.kind === 'session' \|\| drag\.kind === 'sgroup'\) && !sessionSlash\)\) \{/, 'drop refused on a disabled layer (sessions and session groups share the session layer)')
-  assert.match(text, /over: \{ kind: 'newgroup' \}/, 'drag over the button marks the new-group target')
+  assert.match(text, /setDragOver\(\{ kind: 'newgroup' \}, event\)/, 'drag over the button marks the new-group target')
   // The datalist source is snapshotted when the dialog opens, never walked
   // during render: collectGroupPaths covers every workspace + session title,
   // so a render-time call would redo that walk on every store tick.
@@ -2028,9 +2029,8 @@ test('v0.47.0: leaving a group writes membership, never titles (issue #33)', () 
   assert.match(text, /commitGroupOps\(\[\{ type: 'assignSession', sessionId: source\.sessionId, workspaceId, groupId: null \}\]\)/,
     'moving out clears the membership')
   assert.match(text, /insertSessionBefore\(workspaceId, source\.sessionId\) : undefined/)
-  assert.match(text, /const wsRootDropActive = \(workspaceId\) => drag !== null && drag\.over !== null && drag\.over\.kind === 'ws-root' && drag\.over\.target === workspaceId && \(dragMatches\('session'\) \|\| dragMatches\('sgroup'\)\)/)
-  assert.match(text, /over: \{ kind: 'ws-root', target: workspace\.workspaceId \}/)
-  assert.match(text, /dropInto: wsRootDropActive\(workspace\.workspaceId\) \|\| wsGroupIntoActive\(workspace\.workspaceId\)/)
+  assert.match(text, /setDragOver\(\{ kind: 'ws-root', target: workspace\.workspaceId \}, event\)/)
+  assert.match(text, /if \(over\.kind === 'ws-root'\) \{\n        return \{ key: 'workspace:' \+ over\.target, classes: \['bw-drop-into', 'bw-drop-into-strong'\] \}/)
   assert.match(text, /dropInto && 'bw-drop-into'/)
   assert.match(text, /\{ id: 'move-out', label: t\('menu\.moveOutGroup'\)/, 'the same move is reachable from the context menu')
   // Every session verb routes through the shared dispatcher.
@@ -2199,7 +2199,7 @@ test('leading seat: every shipped occupant renders, with or without inject (v0.2
 const loadLeadingSeatLayout = () => {
   const text = read('src/client.js')
   const start = text.indexOf('    function leadingSeatLayout(')
-  const end = text.indexOf('    function SessionRow(', start)
+  const end = text.indexOf('    const SessionRow = React.memo(function SessionRow(', start)
   assert.ok(start !== -1 && end > start, 'leadingSeatLayout slice')
   return new Function(text.slice(start, end) + '\nreturn leadingSeatLayout')()
 }
@@ -2229,7 +2229,7 @@ test('leading seat: workspace-tree rows keep their title cell, including depth-z
   // child) or any deeper level (nested workspace or session group). Tree
   // membership, not depth or SessionGroupRow recursion, decides whether the
   // idle title cell stays in layout; ungrouped and flat-list rows do not.
-  assert.match(text, /function SessionRow\(\{ node, depth, reserveLeading, current, onOpen,/)
+  assert.match(text, /const SessionRow = React\.memo\(function SessionRow\(\{ node, depth, reserveLeading, current, onOpen,/)
   assert.equal(layout(true, [null], false).hasLeading, true)
   assert.equal(layout(true, [null], false).hideIfEmpty, false)
   assert.match(text, /reserveLeading: workspaceId !== undefined,/)
@@ -2930,7 +2930,7 @@ test('v0.47.0: a container workspace cannot be dropped inside its own disk subtr
 
 test('v0.47.0: a level-mate group nests, lifts and survives a resting drag', () => {
   const text = clientText()
-  assert.match(text, /setDrag\(\{ kind: 'sgroup', source: \{ workspaceId, id: path, path, name: groupNameOf\(path\) \}, over: null \}\)/)
+  assert.match(text, /beginDrag\(\{ kind: 'sgroup', source: \{ workspaceId, id: path, path, name: groupNameOf\(path\) \}, over: null \}\)/)
   assert.match(text, /if \(over\.kind === 'ws-root' && over\.target === workspaceId\) \{\n            commitSgroupPlace\(live\.source, null, null, 'after'\)/)
   assert.match(text, /commitSgroupPlace\(live\.source, groupParent\(over\.target\), over\.target, over\.zone\)/)
   assert.match(text, /commitSgroupPlace\(live\.source, over\.target, null, 'into'\)/)
@@ -3079,7 +3079,7 @@ test('issue #52: last-updated orders workspace containers and groups to the acti
   // cross-group/parent membership drops stay available like sessDropHalf.
   assert.match(text, /const recencyReorderBlocked = \(sourceContainer, targetContainer\) => orderBy === 'updated' && \(sourceContainer \|\| null\) === \(targetContainer \|\| null\)/)
   assert.equal((text.match(/recencyReorderBlocked\(/g) || []).length, 6)
-  assert.equal((text.match(/clearDragOver\(\)/g) || []).length, 2,
+  assert.equal((text.match(/clearDragOver\(\)/g) || []).length, 3,
     'a refused hover clears any previous highlight instead of leaving a stale target')
   assert.match(text, /if \(recencyReorderBlocked\(drag\.source\.groupId, workspace\.groupId\)\) \{ clearDragOver\(\); return \}/)
   assert.match(text, /if \(zone !== 'into' && recencyReorderBlocked\(groupParent\(drag\.source\.id\), groupParent\(idPath\)\)\) return/)
@@ -3864,4 +3864,136 @@ test('v0.55.0: built-in preset labels follow the 0.4.1 agent-preset display keys
   assert.equal(bundle.en.presetStandardName, 'Legacy mode')
   assert.equal(bundle.en.presetChatName, 'Chat mode')
   assert.equal(bundle.en.presetAgentName, 'Agent Mode')
+})
+
+
+test('#65: drag-over feedback stays off React state (memo, imperative classes, geometry guard)', () => {
+  const text = clientText()
+  const client = read('src/client.js')
+  const css = read('src/client.styles.js')
+
+  // SessionRow is memoized; drag state commits only at dragstart/drop/dragend.
+  assert.match(text, /const SessionRow = React\.memo\(function SessionRow\(\{ node, depth, reserveLeading, current, onOpen,/)
+  assert.match(client, /const beginDrag = \(next\) => \{/)
+  assert.match(client, /const endDrag = \(\) => \{/)
+  assert.match(client, /const setDragOver = \(nextOver, event\) => \{/)
+  assert.equal((client.match(/setDrag\(/g) || []).length, 2,
+    'setDrag is called only by beginDrag and endDrag, never per dragover')
+  assert.doesNotMatch(client, /setDrag\(current/)
+  // Render-time drop-property helpers are gone; hover classes are imperative.
+  assert.doesNotMatch(client, /sessDropHalf|wsDropHalf|wsDropInto|sgroupDropInto|sgroupSlotOf|wsFolderSlotOf|wsRootDropActive|wsGroupIntoActive|groupDropTarget/)
+  assert.match(client, /const target = over && !\(orderBy === 'updated' && over\.kind === 'session'\) \? dropVisualOf\(over\) : null/)
+  assert.match(client, /'data-bw-drop-key': 'newgroup'/)
+  // A foreign re-render during a drag re-asserts the imperative classes.
+  assert.match(client, /if \(drag !== null && drag\.over\) applyDropVisual\(null\)/)
+
+  // The row geometry fast path reads only getBoundingClientRect unless a
+  // reorder slot is open (the only source of row padding).
+  const boxStart = client.indexOf('const originalBoxOf = (el) => {')
+  const boxEnd = client.indexOf('// null = the pointer sits', boxStart)
+  assert.ok(boxStart !== -1 && boxEnd > boxStart, 'originalBoxOf slice')
+  const box = client.slice(boxStart, boxEnd)
+  assert.ok(box.indexOf('classList') !== -1 && box.indexOf('getComputedStyle') !== -1)
+  assert.ok(box.indexOf('classList') < box.indexOf('getComputedStyle'),
+    'the common hover path must skip the computed-style read')
+  assert.match(box, /if \(!classes \|\| \(!classes\.contains\('bw-slot-above'\) && !classes\.contains\('bw-slot-below'\)\)\) \{\n          return \{ top: rect\.top, bottom: rect\.bottom \}/)
+
+  // Recency order refuses same-container session hovers without letting the
+  // event bubble to the root "move out" zone, and clears any stale highlight.
+  const sessionStart = client.indexOf('const sessionDragEvents = (session, workspaceId) => ({')
+  const sessionEnd = client.indexOf('const sgroupDropEvents =', sessionStart)
+  const sessionDrag = client.slice(sessionStart, sessionEnd)
+  assert.match(sessionDrag, /if \(orderBy === 'updated'\) \{\n            const sourceGroup = sessionDragGroupIdOf\(groups, sessionSlash, drag\.source\.sessionId\) \|\| null\n            const targetGroup = sessionDragGroupIdOf\(groups, sessionSlash, session\.id\) \|\| null\n            if \(sourceGroup === targetGroup\) \{\n              event\.stopPropagation\(\)\n              clearDragOver\(\)\n              return\n            \}\n          \}/)
+  assert.match(sessionDrag, /setDragOver\(\{ kind: 'session', target: session\.id, half \}, event\)/)
+
+  // Slot open/close is immediate: no padding transition can animate layout
+  // while dragging (height transition remains for row collapse).
+  assert.match(css, /\.bw-row\{[^}]*transition:height \.15s ease-out\}/)
+  assert.doesNotMatch(css, /\.bw-row\{[^}]*padding \.15s/)
+  assert.match(css, /\.bw-slot-above\{padding-top:var\(--bw-row-h,34px\)/)
+
+  const start = client.indexOf('    const flowEntrySupportsRemote = (entry) => {')
+  const end = client.indexOf('    const pickerCapabilityNow = () => {', start)
+  assert.ok(start !== -1 && end > start, 'pure drag/remote helpers slice')
+  const helpers = new Function(client.slice(start, end) + '\nreturn { flowEntrySupportsRemote, flowRequestPropsOf, dropVisualOf }')()
+
+  assert.deepEqual(helpers.dropVisualOf({ kind: 'session', target: 's1', half: 'before' }),
+    { key: 'session:s1', classes: ['bw-drop-before'] })
+  assert.deepEqual(helpers.dropVisualOf({ kind: 'session', target: 's1', half: 'after' }),
+    { key: 'session:s1', classes: ['bw-drop-after'] })
+  assert.deepEqual(helpers.dropVisualOf({ kind: 'session', target: 's1', half: null }),
+    { key: 'session:s1', classes: [] })
+  assert.deepEqual(helpers.dropVisualOf({ kind: 'sgroup', workspaceId: 'w1', target: 'g1', zone: 'into' }),
+    { key: 'sg-w1|g1', classes: ['bw-drop-into', 'bw-drop-into-strong'] })
+  assert.deepEqual(helpers.dropVisualOf({ kind: 'sgroup', workspaceId: 'w1', target: 'g1', zone: 'before' }),
+    { key: 'sg-w1|g1', classes: ['bw-slot-above'] })
+  assert.deepEqual(helpers.dropVisualOf({ kind: 'folder', target: 'g1', zone: 'after' }),
+    { key: 'f-g1', classes: ['bw-slot-below'] })
+  assert.deepEqual(helpers.dropVisualOf({ kind: 'folder', target: 'g1', zone: 'into' }),
+    { key: 'f-g1', classes: ['bw-drop-into', 'bw-drop-into-strong'] })
+  assert.deepEqual(helpers.dropVisualOf({ kind: 'workspace', target: 'w1', half: 'before', folderLift: true }),
+    { key: 'workspace:w1', classes: ['bw-slot-above', 'bw-drop-into', 'bw-drop-into-strong'] })
+  assert.deepEqual(helpers.dropVisualOf({ kind: 'ws-root', target: 'w1' }),
+    { key: 'workspace:w1', classes: ['bw-drop-into', 'bw-drop-into-strong'] })
+  assert.deepEqual(helpers.dropVisualOf({ kind: 'newgroup' }),
+    { key: 'newgroup', attr: 'data-bw-drop-key', classes: ['bw-drop-into-strong'] })
+  assert.equal(helpers.dropVisualOf(null), null)
+})
+
+test('#64: directory-flow occupant props pass-through and native remote entry', () => {
+  const text = clientText()
+  const client = read('src/client.js')
+
+  // Native add flow prefers a machine-aware ledger occupant (remote tab) and
+  // falls back to the official OS chooser when no ledger entry can render.
+  assert.match(client, /const entry = typeof sidebarFlowEntry === 'function' \? sidebarFlowEntry\(\) : null\n            const machineAware = flowEntrySupportsRemote\(entry\)\n            const inApp = !!entry && !!entry\.component\n              && \(flowFaceOf\(entry\) !== null \|\| typeof renderFactorySlot === 'function'\)/)
+  assert.match(client, /if \(machineAware && inApp\) \{\n              setDialog\(\{ kind: 'add-flow', initialTab: 'remote' \}\)\n              return undefined\n            \}/)
+  assert.match(client, /\.then\(\(\) => pickDirectory\(\)\)/)
+  // Sidebar dialog forwards the request props to a machine-aware occupant.
+  const start = text.indexOf("if (dialog.kind === 'add-guide' || dialog.kind === 'add-flow') {")
+  const sidebar = text.slice(start, text.indexOf("if (dialog.kind === 'ws-preset')", start))
+  assert.ok(start !== -1 && sidebar.length > 0)
+  assert.match(sidebar, /\.\.\.\(flowRequestPropsOf\(flowEntry, dialog\) \|\| EMPTY_FOLDERS\),/)
+  // Hero picker footer add flow also opens on the remote tab for that occupant.
+  const hero = text.slice(text.indexOf('function HeroWorkspacePicker('), text.indexOf('function BetterBrowser('))
+  assert.match(hero, /const flowRemote = flowEntrySupportsRemote\(flowEntry\)/)
+  assert.match(hero, /setFlowRequest\(flowRemote \? \{ initialTab: 'remote' \} : null\)/)
+  assert.match(hero, /\.\.\.\(flowRequestPropsOf\(flowEntry, flowRequest\) \|\| EMPTY_FOLDERS\),/)
+  // No new exclusive directoryFlow child declarations were introduced.
+  assert.doesNotMatch(client, /'sidebar\.workspaces\.directoryFlow'\s*:\s*\{ kind/)
+  assert.doesNotMatch(client, /'conversation\.hero\.workspace\.directoryFlow'\s*:\s*\{ kind/)
+
+  const startH = client.indexOf('    const flowEntrySupportsRemote = (entry) => {')
+  const endH = client.indexOf('    const pickerCapabilityNow = () => {', startH)
+  assert.ok(startH !== -1 && endH > startH)
+  const helpers = new Function(client.slice(startH, endH) + '\nreturn { flowEntrySupportsRemote, flowRequestPropsOf }')()
+
+  const official = { component: function DirectoryFlowOutlet({ open, busy, onPicked, onCancel, onError }) { return null }, options: {} }
+  const remote = {
+    component: function DirPicker({ open, busy, onPicked, onCancel, initialMachineId, initialTab }) { return null },
+    options: { id: 'dsh-remote', priority: -100 },
+    module: 'dsh-remote',
+  }
+  assert.equal(helpers.flowEntrySupportsRemote(official), false)
+  assert.equal(helpers.flowEntrySupportsRemote({ component: ({ open }) => null }), false)
+  assert.equal(helpers.flowEntrySupportsRemote(remote), true)
+  assert.equal(helpers.flowEntrySupportsRemote({ component: ({ initialTab }) => null }), true)
+  assert.equal(helpers.flowEntrySupportsRemote({ component: () => null, options: { id: 'dsh-remote' } }), true)
+  assert.equal(helpers.flowEntrySupportsRemote(null), false)
+  assert.equal(helpers.flowRequestPropsOf(official, { initialTab: 'remote' }), null,
+    'official occupants never receive unrecognized request props')
+  assert.deepEqual(helpers.flowRequestPropsOf(remote, { initialTab: 'remote', initialMachineId: 'm1' }),
+    { initialTab: 'remote', initialMachineId: 'm1' })
+  assert.deepEqual(helpers.flowRequestPropsOf(remote, { initialMachineId: 'm1' }), { initialMachineId: 'm1' })
+  assert.equal(helpers.flowRequestPropsOf(remote, { initialTab: '' }), null)
+  assert.equal(helpers.flowRequestPropsOf(remote, null), null)
+
+  // The fallback copy no longer claims the host lacks a desktop chooser or
+  // points at the New Session page's same add flow.
+  const locales = read('src/client.locales.js')
+  assert.ok(locales.includes('No directory picker is available.'))
+  assert.ok(locales.includes('未找到可用的目录选择器'))
+  assert.doesNotMatch(locales, /This host has no desktop directory chooser/)
+  assert.doesNotMatch(locales, /此主机不提供桌面目录选择器/)
+  assert.doesNotMatch(locales, /Use the official "Add workspace" entry on the New Session page/)
 })

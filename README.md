@@ -31,7 +31,7 @@
 
 多目录工作区由官方「编辑工作区」对话框承载。侧栏悬停卡列出工作区默认环境的全部目录(主目录在前、其余目录随后);新会话页的工作区选择器在多目录时于标题下显示全部目录(以「 · 」连接,超长单行省略,`title` 保留完整路径),并用标题或默认环境的任一目录匹配搜索。官方对话框负责增删目录、调整顺序、设为主目录与保存;插件只读官方环境快照来呈现,不维护第二份目录数据。
 
-点「添加工作区」走的是 **DSH 官方的目录拾取流**(v0.12.0 起):webserver 只绑本机 loopback 且有显示会话时,弹出宿主桌面上的**原生选择器**;绑到 `0.0.0.0`(局域网访问)、SSH 转发或宿主没有可用显示会话时,自动切换为官方**应用内目录浏览器**(多栏目录、从根开始的面包屑、可编辑路径、行内新建文件夹、隐藏文件开关)——这正是 0.11.x 自绘浏览器打磨的场景,官方补齐后整体让位。选完目录即创建工作区并开始一个新会话,与官方浏览器行为一致;对话空态页的「添加工作区」用的是**同一套官方占用者**,只是入口由本插件渲染(见下)。若宿主配置了安装目录(应用更新会整体替换该目录)并以 `workspace/installation-directory` 拒绝所选文件夹,三条采纳路径(侧栏添加流、空态页选择器、官方头部动作)都会先弹出本插件的安装目录确认对话框:点「仍要添加」带 `acceptInstallationDirectory: true` 重试创建;点「重新选择」重新打开目录流(从官方头部动作发起时该按钮位置是「取消」);点「取消」结束本次采纳且不显示错误。确认期间添加交互保持忙碌,不会与其它目录交互重叠。
+点「添加工作区」走的是 **DSH 官方的目录拾取流**:webserver 只绑本机 loopback 且有显示会话时,默认弹出宿主桌面上的**原生选择器**;若 profile 中注册了机器感知的目录流占用项(如 `dsh-remote` 的 `DirPicker`),则改为渲染该占用项并默认打开其远程标签页(本机标签页仍可切回)。绑到 `0.0.0.0`(局域网访问)、SSH 转发或宿主没有可用显示会话时,自动切换为官方**应用内目录浏览器**(多栏目录、从根开始的面包屑、可编辑路径、行内新建文件夹、隐藏文件开关)。选完目录即创建工作区并开始一个新会话,与官方浏览器行为一致;对话空态页的「添加工作区」用的是**同一套目录流占用者**与读法,只是入口由本插件渲染(见下)。若宿主配置了安装目录(应用更新会整体替换该目录)并以 `workspace/installation-directory` 拒绝所选文件夹,三条采纳路径(侧栏添加流、空态页选择器、官方头部动作)都会先弹出本插件的安装目录确认对话框:点「仍要添加」带 `acceptInstallationDirectory: true` 重试创建;点「重新选择」重新打开目录流(从官方头部动作发起时该按钮位置是「取消」);点「取消」结束本次采纳且不显示错误。确认期间添加交互保持忙碌,不会与其它目录交互重叠。
 
 分组不靠添加时弹窗,也不看名字:**新建分组**、**拖拽进组**或右键**「移动到分组…」**才会建立归属;重命名工作区只改标题。
 
@@ -132,7 +132,7 @@ DSH 的侧边栏浏览区是一个公开插槽 `sidebar.workspaces`(single),官�
 
 多目录数据来自宿主 `workspaces.environments` 的响应式快照。工作区只按自身的 `defaultEnvironmentId` 关联环境,按序取 `kind: 'dir'` 的资源并去重,首项为主目录;旧宿主没有环境快照时回退 wire 的 `path`。头部动作列表接入 `sidebar.workspaces.header.action` 列表座位:按 ledger 渲染全部占用者,透传 `renderFactorySlot` 与 owner `{ busy, addWorkspace }`;占用者调用 `addWorkspace(path)` 走与插件添加流共享的单请求目录交互,成功后创建或复用工作区、启动新会话并兑现 `true`;若宿主以 `workspace/installation-directory` 拒绝,会先弹出安装目录确认对话框,等人回答后按「仍要添加」重试或按「取消」兑现 `false`;拒绝、异常或交互忙时兑现 `false` 且不 reject。搜索展开或已有查询时隐藏头部动作列表;插件本身不提供动作占用者。
 
-「添加工作区」完全交给官方:官方组合占用者(原生选择器 / 应用内浏览器)承载全部拾取交互;本插件作为 owner 只负责选完目录后的创建与新会话。**两个 directoryFlow 子洞自 v0.16.0 起都不由本插件声明**——子洞声明是独占的,接管座位的一方永远拿不到 `renderSlot` 授权(相关事故见 CHANGELOG)。侧栏添加动作先探测后端:native 直接调官方 `pickDirectory()`;browse 从 slot ledger 读出官方占用者组件(连同它自己的注入面),由本插件补上 owner 对话(open / busy / onPicked / onCancel / onError)后直接渲染。**空态页的添加动作使用同一套读法**。原生与 browse 宿主各自保留出厂交互;ledger 读不到占用项时,少的只是「添加工作区」这一项,选择器照常工作。该机制要求 dsh >= 0.2.3-alpha.4。
+「添加工作区」交给目录流占用者:官方组合占用者(原生选择器 / 应用内浏览器)或第三方机器感知占用项(如 `dsh-remote` 的 `DirPicker`)承载全部拾取交互;本插件作为 owner 只负责选完目录后的创建与新会话。**本插件不声明任何 directoryFlow 子洞**——子洞声明是独占的,接管座位的一方拿不到 `renderSlot` 授权(相关事故见 CHANGELOG)。侧栏添加动作先探测后端:browse 从 slot ledger 读出占用者组件(连同它自己的注入面或渲染器的 `renderFactorySlot` 座位),由本插件补上 owner 对话(open / busy / onPicked / onCancel / onError)后直接渲染;native 若 ledger 占用项是机器感知形状(组件接受 `initialTab` / `initialMachineId`),同样渲染该占用项并请求 `initialTab: 'remote'`,否则调官方 `pickDirectory()`。仅对支持该形状的占用项透传 `initialTab` / `initialMachineId`,官方占用项保持原有 props。**空态页的添加动作使用同一套读法**,机器感知占用项同样默认打开远程标签页。ledger 读不到可渲染的占用项时回退原有指引对话框;选择器本身照常工作。该机制要求 dsh >= 0.2.3-alpha.4。
 
 会话空态页的工作区座位(`conversation.hero.workspace`)与侧栏同理:本插件以更低优先级注册同一座位,弹层换成侧栏同源的树;该座位**不声明任何子洞**,所以官方 picker entry 的所有权不受影响。
 
@@ -149,7 +149,7 @@ DSH 的侧边栏浏览区是一个公开插槽 `sidebar.workspaces`(single),官�
 ## 版本兼容
 
 - **运行时下限:dsh >= 0.2.2-rc.1,Node.js >= 24.9.0**。引擎范围不设上界,同一份代码服务 `0.2.2-rc.x`、`0.3.0-rc.1` 与 `0.4.0-rc.1`:各代契约差异全部写成**运行时探测 + 兼容并集**,不按版本号分叉渲染,也不要求用户升级宿主。
-- **两代契约的并集**:全局标准 hook 除 `useSessionStatus` / `useSessionAccess` 外还包含 `useTheme` / `useMediaQuery` / `useMobile` / `useDocumentPortal` / `useDocumentViewport` / `useResource` 等;行内复刻的官方座位占用者会按宿主实际提供的 hook 透传(`typeof` 门控,旧代没有的键自动缺席)。会话/工作区行接入官方 `contextMenus`;会话行渲染官方 `sidebar.session.row.trailing` 与 `sidebar.session.row.leading` 座位(leading 是**列表**座位,v0.44.1 起按官方规则渲染**全部**占用者,`inject` 可选的装饰同样渲染);设置只注册官方插件面板的 `plugins.bundle.config` 座位。目录流占用者的两种形态并存:旧代占用者自带 `inject` 面,0.3.0-rc.1 的 `DirectoryFlowOutlet` 改为转发渲染器的 `renderFactorySlot` 座位;官方能力(如 `archiveAllSessions`)一律 `typeof` 探测,旧代自动不显示。
+- **两代契约的并集**:全局标准 hook 除 `useSessionStatus` / `useSessionAccess` 外还包含 `useTheme` / `useMediaQuery` / `useMobile` / `useDocumentPortal` / `useDocumentViewport` / `useResource` 等;行内复刻的官方座位占用者会按宿主实际提供的 hook 透传(`typeof` 门控,旧代没有的键自动缺席)。会话/工作区行接入官方 `contextMenus`;会话行渲染官方 `sidebar.session.row.trailing` 与 `sidebar.session.row.leading` 座位(leading 是**列表**座位,v0.44.1 起按官方规则渲染**全部**占用者,`inject` 可选的装饰同样渲染);设置只注册官方插件面板的 `plugins.bundle.config` 座位。目录流占用者的两种形态并存:旧代占用者自带 `inject` 面,0.3.0-rc.1 的 `DirectoryFlowOutlet` 改为转发渲染器的 `renderFactorySlot` 座位;机器感知占用项的 `initialTab` / `initialMachineId` 只在组件形状支持时透传;官方能力(如 `archiveAllSessions`)一律 `typeof` 探测,旧代自动不显示。
 - **多目录与环境(v0.53.0)**:`WorkspaceView.defaultEnvironmentId` / `WorkspaceBaseline.environments` 由 `workspaces.environments` 快照读取;旧宿主没有该服务时回退 wire `path`。悬浮卡展示默认环境的全部目录并区分主目录与额外目录;hero 选择器多目录时在标题下展示所有目录并参与路径搜索。官方菜单「编辑工作区…」经 `editProject` 调用宿主多目录对话框;删除继续由本地确认框完成。头部动作按 ledger 渲染 `sidebar.workspaces.header.action` 的全部占用者。Cordis 服务探测同时接受 `remote:agentPresets` / `remote.agentPresets` 与 `uiSession:sessionStatus` / `uiSession.sessionStatus`。
 - **行交互并集(v0.51.0)**:两代菜单开启状态分别发布为 `contextMenuOpener`(0.3.0-rc.1)与 `contextMenuTarget`(0.2.2-rc.x),任一命中即抑制悬浮卡;`hostInfo` 提供 home 用于路径缩写;行内菜单按钮走官方 `contextMenu.button` 工厂,没有该工厂的宿主自动不渲染;工作区选择器在 0.3.0-rc.1 用官方 `Menu` 搜索,旧代用本地搜索框;会话拖拽写 `application/x-dsh-session` 并声明 `copyMove`。
 - **会话可见性(v0.46.0)**:alpha.3 新增 `origin: 'side'`,与 `subagent` 一样不进入侧栏列表。`retainedBy.mainView` 的解析按宿主代际分支:0.2.2-rc.x 与官方旧 `currentRowSessionId` 一致,直接取首条命中行;0.3.0-rc.1 若命中行是 side / subagent,会沿 `parentId` 上溯到可见父行(`seen` 防环),与新的官方实现一致。代际用 `ctx.get` 探测 `uiSession:sessionStatus` 或旧点分名 `uiSession.sessionStatus` 是否存在,探测失败时退回旧代语义。
@@ -160,6 +160,7 @@ DSH 的侧边栏浏览区是一个公开插槽 `sidebar.workspaces`(single),官�
 ## 限制与路线图
 
 - 会话**跨工作区**拖拽仍被拒绝(会话归属工作区);同一工作区内的分组归属已随拖拽生效:拖到别组的行 = 写入成员关系,拖到自己的工作区行或组外空白 = 移出分组,右键也有「移出分组」。标题永远不被改写。
+- 远程主机目录入口由已注册的机器感知目录流占用项(如 `dsh-remote`)提供;本插件自身不实现 SSH/远程宿主浏览,没有该占用项时仍只打开本机官方选择器。
 - 宿主提供 `sessions.searchStream`（0.4.0-alpha.2+）时，搜索走本地标题/工作区匹配 + 官方流式全文搜索：正文命中显示摘要片段与高亮，支持归档筛选联动和「显示更多匹配」；没有该 API 的旧宿主回退本地标题过滤。
 - flat(平铺)视图未接管,层级树即视图。侧栏切到「单列表」时,新会话页的选择器退化为**一层完整标题**的工作区列表(仍可选,不再分组);切到「按工作区」时(v0.36.11 起),只要「工作区分组」不是「磁盘目录」,侧栏与新会话页选择器都显示**显式分组树挂顶层**的结构(组与磁盘容器平级,切换即时生效);「工作区分组」设为「磁盘目录」时保持官方的散开平铺。
 - 新会话页选择器里的分组开合是**选择器本地状态**(默认全展开):它不写侧栏的折叠状态,免得选工作区时被侧栏的折叠挡住目标。

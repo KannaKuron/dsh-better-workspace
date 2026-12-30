@@ -1292,7 +1292,8 @@ test('add-workspace flow: official chooser, browse Host renders the shipped dial
   // Native Hosts ride the SAME official host service (no custom chooser).
   assert.match(text, /pickDirectory: \(\) => uiWorkspace\.pickDirectory\(\)/)
   // The owner adopts with create + startSession; no parent-group popup.
-  assert.match(text, /createWorkspace\(\{ path: String\(path\) \}\)/)
+  assert.match(text, /createWorkspace\(workspaceCreateRequest\(path, accepted\)\)/)
+  assert.match(text, /acceptInstallationDirectory: true/)
   assert.match(text, /startSession\(workspace\.workspaceId\)/)
   assert.doesNotMatch(text, /'flow\.parent'|'flow\.picked'|initialParent/,
     'the parent-group popup must not return')
@@ -3836,4 +3837,31 @@ test('v0.54.2: current-row capsule leaves a 6px gap before the leading icon', ()
     'the settings preview mirrors the leading icon position')
   // Leading cell spans [8, 24); capsule starts at 30 — a 6px gap with the title unmoved.
   assert.equal(30 - (8 + 16), 6)
+})
+
+test('v0.55.0: built-in preset labels follow the 0.4.1 agent-preset display keys', () => {
+  const client = read('src/client.js')
+  const start = client.indexOf('const BUILT_IN_PRESET_LABEL_KEYS = {')
+  const end = client.indexOf('const presetDisplayLabel', start)
+  assert.ok(start >= 0 && end > start, 'built-in preset label table found')
+  const block = client.slice(start, end)
+  assert.match(block, /standard: 'presetStandardName'/)
+  assert.match(block, /chat: 'presetChatName'/)
+  assert.match(block, /ptc: 'presetAgentName'/)
+  assert.match(block, /minimal: 'presetMinimalName'/)
+  assert.match(block, /cordis: 'presetCordisName'/)
+  assert.doesNotMatch(block, /presetPtcName/, 'ptc now resolves through the agent-mode copy key')
+  const locales = read('src/client.locales.js')
+  for (const key of ['presetStandardName', 'presetChatName', 'presetAgentName', 'presetMinimalName', 'presetCordisName']) {
+    assert.equal((locales.match(new RegExp("'" + key + "'", 'g')) || []).length, 21, key + ' exists in all 21 dictionaries')
+  }
+  assert.ok(!/'presetPtcName'/.test(locales), 'the retired PTC copy key is gone')
+  let bundle = null
+  new Function('window', locales)({ __ModuleLoader__: { load: spec => { bundle = spec.factory() } } })
+  assert.equal(bundle.zh.presetStandardName, '传统模式')
+  assert.equal(bundle.zh.presetChatName, '聊天模式')
+  assert.equal(bundle.zh.presetAgentName, '智能体模式')
+  assert.equal(bundle.en.presetStandardName, 'Legacy mode')
+  assert.equal(bundle.en.presetChatName, 'Chat mode')
+  assert.equal(bundle.en.presetAgentName, 'Agent Mode')
 })

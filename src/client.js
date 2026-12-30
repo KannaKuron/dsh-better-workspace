@@ -41,6 +41,23 @@ window.__ModuleLoader__.load({
     const cls = (...xs) => xs.filter(Boolean).join(' ')
     const messageOf = (reason) => (reason instanceof Error ? reason.message : String(reason))
 
+    /**
+     * The Host's refusal of a Workspace whose folder lies inside its installation
+     * directory: an application update replaces that directory, so the person
+     * accepts the location before the create is repeated. Matched by error name
+     * because each client bundle carries its own copy of the error class.
+     */
+    const installationDirectoryRefusalOf = (reason) => {
+      if (!reason || typeof reason !== 'object' || reason.name !== 'WorkspaceCreateError') return null
+      const failure = reason.rpcError
+      if (!failure || failure.code !== 'workspace/installation-directory') return null
+      return failure.details && typeof failure.details.path === 'string' ? failure.details.path : ''
+    }
+    /** Request shape for Workspace creation, carrying the acceptance on a confirmed retry. */
+    const workspaceCreateRequest = (path, accepted) => (accepted === true
+      ? { path: String(path), acceptInstallationDirectory: true }
+      : { path: String(path) })
+
     const basename = (p) => {
       if (!p) return ''
       const s = String(p).replace(/[\\/]+$/, '')
@@ -2114,6 +2131,28 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Ask before adding a folder inside the Host's installation directory, which an
+     * application update replaces as a whole. Choosing again reopens the directory
+     * flow when the folder came from it; otherwise Cancel stands in its place.
+     */
+    function InstallationDirectoryDialog({ chooseAgain, flowAvailable, onProceed, onChooseAgain, onDecline, t }) {
+      return E(ui.Modal, {
+        open: true,
+        onClose: onDecline,
+        closeLabel: t('close'),
+        title: t('installationDirectory.title'),
+        footer: E('div', { className: 'bw-modal-actions' },
+          E(BTN, { variant: 'outline', onClick: onProceed }, t('installationDirectory.proceed')),
+          chooseAgain
+            ? E(BTN, { variant: 'primary', disabled: !flowAvailable, onClick: onChooseAgain }, t('installationDirectory.chooseAgain'))
+            : E(BTN, { variant: 'primary', onClick: onDecline }, t('cancel')),
+        ),
+      }, E('div', { className: 'bw-modal-body', 'data-bw-installation-directory': '' },
+        E('div', { className: 'bw-hint' }, t('installationDirectory.body')),
+      ), StyleNode())
+    }
+
+    /**
      * One picker over the official primitives Menu, used wherever this plugin
      * would otherwise reach for a native <select> / <datalist>.
      *
@@ -2359,11 +2398,13 @@ window.__ModuleLoader__.load({
      * display fold (agent-preset-registry display.ts isBuiltInPreset: built-ins
      * publish NO name) because that registry package is not on the client boot
      * graph and cannot be required here. Custom presets keep their authored
-     * name; the id itself is the last-resort fallback. Host-follow: delete this
-     * fold and require the official one once it ships on the boot graph. */
+     * name; the id itself is the last-resort fallback. `cordis` stays mapped for
+     * hosts that still ship that built-in. Host-follow: delete this fold and
+     * require the official one once it ships on the boot graph. */
     const BUILT_IN_PRESET_LABEL_KEYS = {
       standard: 'presetStandardName',
-      ptc: 'presetPtcName',
+      chat: 'presetChatName',
+      ptc: 'presetAgentName',
       minimal: 'presetMinimalName',
       cordis: 'presetCordisName',
     }
@@ -4518,6 +4559,7 @@ window.__ModuleLoader__.load({
       const [flowOpen, setFlowOpen] = React.useState(false)
       const [picking, setPicking] = React.useState(false)
       const [errorText, setErrorText] = React.useState(null)
+      const [installPrompt, setInstallPrompt] = React.useState(null)
       // The shipped chooser filters by a fuzzy title / substring path query
       // (WorkspacePicker): a long Workspace inventory is otherwise a manual
       // scan. Search only exists once there is more than one target.
@@ -4633,21 +4675,40 @@ window.__ModuleLoader__.load({
         setFlowOpen(true)
         if (typeof onClose === 'function') onClose()
       }
-      const adoptPath = (path) => {
+      const adoptPath = (path, accepted) => {
         setPicking(true)
         Promise.resolve()
-          .then(() => createWorkspace({ path: String(path) }))
+          .then(() => createWorkspace(workspaceCreateRequest(path, accepted === true)))
           .then((workspace) => {
             setFlowOpen(false)
+            setInstallPrompt(null)
             if (workspace && workspace.workspaceId !== undefined && typeof onPick === 'function') onPick(workspace.workspaceId)
+            setPicking(false)
           })
           .catch((reason) => {
-            // The picker's own error surface: the shared picker flow answers a
-            // failed adoption with a retryable notice, and so does this one.
+            if (accepted !== true && installationDirectoryRefusalOf(reason) !== null) {
+              // Keep the flow busy until the person accepts or declines the location.
+              setInstallPrompt({ path: String(path) })
+              return
+            }
+            // The picker's own error surface: a failed adoption shows a retryable notice.
             setFlowOpen(false)
+            setInstallPrompt(null)
+            setPicking(false)
             setErrorText(messageOf(reason))
           })
-          .then(() => { setPicking(false) })
+      }
+      const answerInstallPrompt = (proceed) => {
+        const prompt = installPrompt
+        if (!prompt) return
+        setInstallPrompt(null)
+        if (proceed) { adoptPath(prompt.path, true); return }
+        setPicking(false)
+      }
+      const chooseInstallAgain = () => {
+        setInstallPrompt(null)
+        setPicking(false)
+        openFlow()
       }
       const menuReady = typeof ui.Menu === 'function'
       const showSearch = menuReady && items.length > 1
@@ -4733,6 +4794,17 @@ window.__ModuleLoader__.load({
         }, menuChildren) : null,
         flowNode,
         errorNode,
+        installPrompt !== null
+          ? E(InstallationDirectoryDialog, {
+              key: 'bw-hero-install',
+              chooseAgain: true,
+              flowAvailable,
+              onProceed: () => answerInstallPrompt(true),
+              onChooseAgain: chooseInstallAgain,
+              onDecline: () => answerInstallPrompt(false),
+              t,
+            })
+          : null,
       )
     }
 
@@ -5214,6 +5286,17 @@ window.__ModuleLoader__.load({
       const [flowBusy, setFlowBusy] = React.useState(false) // createWorkspace in flight after a pick
       const addFlowActiveRef = React.useRef(false)
       const directoryAdoptionRef = React.useRef(false)
+      // The installation-directory confirmation of an in-flight adoption:
+      // { path, pickedInFlow, resolve(accept) }. The adoption stays busy and
+      // holds its single-interaction guard until the person answers.
+      const [installPrompt, setInstallPrompt] = React.useState(null)
+      const installPromptRef = React.useRef(null)
+      const reopenAfterAdoptRef = React.useRef(false)
+      React.useEffect(() => () => {
+        const pending = installPromptRef.current
+        installPromptRef.current = null
+        if (pending && typeof pending.resolve === 'function') pending.resolve(false)
+      }, [])
       // Occupancy of this surface's directory-flow hole. Since v0.16.0 the
       // occupant is the official backend's client half (native: a renderless
       // OS-chooser driver; browse: the shipped in-app browser), so this only
@@ -8401,20 +8484,34 @@ window.__ModuleLoader__.load({
         if (directoryAdoptionRef.current) return Promise.resolve(false)
         directoryAdoptionRef.current = true
         setFlowBusy(true)
-        return Promise.resolve()
-          .then(() => createWorkspace({ path: String(path) }))
+        const attempt = (accepted) => Promise.resolve()
+          .then(() => createWorkspace(workspaceCreateRequest(path, accepted)))
           .then((workspace) => {
             if (!workspace || workspace.workspaceId === undefined) return false
             if (typeof startSession === 'function') startSession(workspace.workspaceId)
             return true
           })
           .catch((reason) => {
+            if (!accepted && installationDirectoryRefusalOf(reason) !== null) {
+              // Keep the flow busy and the guard held until the person answers.
+              return new Promise((resolve) => {
+                const prompt = { path: String(path), pickedInFlow: true, resolve }
+                installPromptRef.current = prompt
+                setInstallPrompt(prompt)
+              }).then((go) => (go ? attempt(true) : false))
+            }
             fail(messageOf(reason))
             return false
           })
+        return attempt(false)
           .then((adopted) => {
             directoryAdoptionRef.current = false
             setFlowBusy(false)
+            if (reopenAfterAdoptRef.current) {
+              reopenAfterAdoptRef.current = false
+              const flow = startAddFlowRef.current
+              if (typeof flow === 'function') setTimeout(flow, 0)
+            }
             return adopted
           })
       }
@@ -8431,23 +8528,50 @@ window.__ModuleLoader__.load({
         directoryAdoptionRef.current = true
         setFlowBusy(true)
         if (typeof reportDirectoryBusy === 'function') reportDirectoryBusy(true)
-        return Promise.resolve()
-          .then(() => createWorkspace({ path: directory }))
+        const attempt = (accepted) => Promise.resolve()
+          .then(() => createWorkspace(workspaceCreateRequest(directory, accepted)))
           .then((workspace) => {
             if (!workspace || workspace.workspaceId === undefined) return false
             if (typeof startSession === 'function') startSession(workspace.workspaceId)
             return true
           })
           .catch((reason) => {
+            if (!accepted && installationDirectoryRefusalOf(reason) !== null) {
+              return new Promise((resolve) => {
+                const prompt = { path: directory, pickedInFlow: false, resolve }
+                installPromptRef.current = prompt
+                setInstallPrompt(prompt)
+              }).then((go) => (go ? attempt(true) : false))
+            }
             fail(messageOf(reason))
             return false
           })
+        return attempt(false)
           .then((adopted) => {
             directoryAdoptionRef.current = false
             setFlowBusy(false)
             if (typeof reportDirectoryBusy === 'function') reportDirectoryBusy(false)
             return adopted
           })
+      }
+
+      // Answer the installation-directory confirmation with whether the location
+      // is accepted. Choosing again declines this adoption and reopens the
+      // sidebar's directory flow once the single-interaction guard is released.
+      const answerInstallPrompt = (proceed) => {
+        const prompt = installPromptRef.current || installPrompt
+        if (!prompt) return
+        installPromptRef.current = null
+        setInstallPrompt(null)
+        prompt.resolve(proceed === true)
+      }
+      const chooseInstallAgain = () => {
+        const prompt = installPromptRef.current || installPrompt
+        if (!prompt) return
+        installPromptRef.current = null
+        setInstallPrompt(null)
+        reopenAfterAdoptRef.current = true
+        prompt.resolve(false)
       }
 
       // v0.16.0: the sidebar add affordance rides the OFFICIAL chooser only.
@@ -8751,6 +8875,17 @@ window.__ModuleLoader__.load({
           onClose: () => setCustomize(null),
           t,
         }),
+        installPrompt !== null
+          ? E(InstallationDirectoryDialog, {
+              key: 'bw-install-directory',
+              chooseAgain: installPrompt.pickedInFlow === true,
+              flowAvailable,
+              onProceed: () => answerInstallPrompt(true),
+              onChooseAgain: chooseInstallAgain,
+              onDecline: () => answerInstallPrompt(false),
+              t,
+            })
+          : null,
         E(ui.Modal, {
           open: errorText !== null,
           onClose: () => setErrorText(null),

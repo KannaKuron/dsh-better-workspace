@@ -21,6 +21,14 @@ const loadDirectoryHelpers = () => {
 
 const waitForHostCall = () => new Promise((resolve) => setImmediate(resolve))
 
+const loadInstallationDirectoryHelpers = () => {
+  const start = client.indexOf('    const installationDirectoryRefusalOf =')
+  const end = client.indexOf('    const basename =', start)
+  assert.ok(start !== -1 && end > start, 'installation-directory helper anchors')
+  return new Function(client.slice(start, end) + '\nreturn { installationDirectoryRefusalOf, workspaceCreateRequest }')()
+}
+const installationHelpers = loadInstallationDirectoryHelpers()
+
 const loadAdoption = () => {
   const start = client.indexOf('      const adoptDirectory = (path) => {')
   const end = client.indexOf('      // v0.16.0: the sidebar add affordance', start)
@@ -86,10 +94,15 @@ test('header directory adoption shares the single interaction guard and reports 
   let opened = []
   const failures = []
   const make = (overrides = {}) => bind({
+    ...installationHelpers,
     flowAvailable: true,
     directoryAdoptionRef: { current: false },
     addFlowActiveRef: { current: false },
     dialog: null,
+    installPromptRef: { current: null },
+    reopenAfterAdoptRef: { current: false },
+    setInstallPrompt: () => {},
+    startAddFlowRef: { current: null },
     setFlowBusy: (value) => events.push('busy:' + value),
     reportDirectoryBusy: (value) => busyMarks.push(value),
     createWorkspace: (input) => { attempts += 1; return new Promise((resolve) => { releaseCreate = () => resolve(input.path === '/refused' ? undefined : { workspaceId: 'ws-' + input.path }) }) },
@@ -151,10 +164,15 @@ test('header directory adoption turns an exception into a false refusal and rele
   let reject = () => { throw new Error('must be replaced') }
   let release = () => reject()
   const make = bind({
+    ...installationHelpers,
     flowAvailable: true,
     directoryAdoptionRef: { current: false },
     addFlowActiveRef: { current: false },
     dialog: null,
+    installPromptRef: { current: null },
+    reopenAfterAdoptRef: { current: false },
+    setInstallPrompt: () => {},
+    startAddFlowRef: { current: null },
     setFlowBusy: (value) => events.push(value),
     reportDirectoryBusy: (value) => busyMarks.push(value),
     createWorkspace: () => new Promise((resolve, rejectCreate) => { reject = rejectCreate; release = () => rejectCreate(new Error('cannot add')) }),
@@ -190,4 +208,195 @@ test('sidebar header action and multi-directory presentation stay wired to the i
   assert.match(client, /className: 'bw-pick-detail'/)
   assert.match(styles, /\.bw-pick-detail\{font-size:11px;line-height:15px;/)
   assert.match(styles, /\.bw-header-actions{flex:none;display:none;/)
+})
+test('installation-directory refusals are recognised by error name and code', () => {
+  const h = loadInstallationDirectoryHelpers()
+  const refusal = (name, code, details) => Object.assign(new Error('workspace create failed'), {
+    name,
+    rpcError: { code, message: 'refused', ...(details === undefined ? {} : { details }) },
+  })
+  assert.equal(h.installationDirectoryRefusalOf(refusal('WorkspaceCreateError', 'workspace/installation-directory', { path: '/dsh/app' })), '/dsh/app')
+  assert.equal(h.installationDirectoryRefusalOf(refusal('WorkspaceCreateError', 'workspace/installation-directory')), '')
+  assert.equal(h.installationDirectoryRefusalOf(refusal('WorkspaceCreateError', 'workspace/invalid-path', { path: '/dsh/app' })), null)
+  assert.equal(h.installationDirectoryRefusalOf(refusal('WorkspaceCommandError', 'workspace/installation-directory', { path: '/dsh/app' })), null)
+  assert.equal(h.installationDirectoryRefusalOf(new Error('other failure')), null)
+  assert.equal(h.installationDirectoryRefusalOf(null), null)
+  assert.deepEqual(h.workspaceCreateRequest('/projects/a', false), { path: '/projects/a' })
+  assert.deepEqual(h.workspaceCreateRequest('/projects/a', true), { path: '/projects/a', acceptInstallationDirectory: true })
+})
+
+test('sidebar adoption asks before retrying a folder inside the installation directory', async () => {
+  const bind = loadAdoption()
+  const make = (overrides = {}) => {
+    const calls = []
+    const prompts = []
+    const opened = []
+    const failures = []
+    const busy = []
+    const reopened = []
+    const refs = { reopenAfterAdoptRef: { current: false } }
+    const makeRefusal = () => Object.assign(new Error('workspace create failed'), {
+      name: 'WorkspaceCreateError',
+      rpcError: { code: 'workspace/installation-directory', message: 'inside', details: { path: '/dsh/app' } },
+    })
+    const host = bind({
+      ...installationHelpers,
+      flowAvailable: true,
+      directoryAdoptionRef: { current: false },
+      addFlowActiveRef: { current: false },
+      dialog: null,
+      installPromptRef: { current: null },
+      ...refs,
+      setInstallPrompt: (prompt) => { prompts.push(prompt) },
+      startAddFlowRef: { current: () => { reopened.push(Date.now()) } },
+      setFlowBusy: (value) => { busy.push(value) },
+      reportDirectoryBusy: () => {},
+      createWorkspace: (input) => {
+        calls.push(input)
+        if (input.acceptInstallationDirectory === true) return Promise.resolve({ workspaceId: 'ws-inside' })
+        return Promise.reject(makeRefusal())
+      },
+      startSession: (id) => { opened.push(id) },
+      fail: (message) => { failures.push(message) },
+      messageOf: (reason) => (reason instanceof Error ? reason.message : String(reason)),
+      ...overrides,
+    })
+    return { host, calls, prompts, opened, failures, busy, reopened, refs }
+  }
+
+  const accepted = make()
+  const pending = accepted.host.adoptDirectory('/dsh/app')
+  await waitForHostCall()
+  assert.deepEqual(accepted.calls, [{ path: '/dsh/app' }], 'the first request carries no acceptance')
+  assert.equal(accepted.prompts.length, 1, 'the confirmation waits for the person')
+  assert.equal(accepted.prompts[0].pickedInFlow, true)
+  assert.deepEqual(accepted.opened, [])
+  assert.deepEqual(accepted.busy, [true], 'the adoption stays busy while the dialog is open')
+  assert.equal(await accepted.host.adoptHeaderWorkspace('/dsh/other'), false, 'the single-interaction guard remains held')
+  accepted.prompts[0].resolve(true)
+  assert.equal(await pending, true)
+  assert.deepEqual(accepted.calls, [
+    { path: '/dsh/app' },
+    { path: '/dsh/app', acceptInstallationDirectory: true },
+  ])
+  assert.deepEqual(accepted.opened, ['ws-inside'])
+  assert.deepEqual(accepted.failures, [])
+  assert.deepEqual(accepted.busy, [true, false])
+
+  const declined = make()
+  const refused = declined.host.adoptDirectory('/dsh/app')
+  await waitForHostCall()
+  declined.prompts[0].resolve(false)
+  assert.equal(await refused, false)
+  assert.equal(declined.calls.length, 1, 'declining never retries the create')
+  assert.deepEqual(declined.opened, [])
+  assert.deepEqual(declined.failures, [], 'declining is not an error')
+  assert.deepEqual(declined.busy, [true, false])
+
+  const rechoose = make()
+  const rechoosing = rechoose.host.adoptDirectory('/dsh/app')
+  await waitForHostCall()
+  rechoose.refs.reopenAfterAdoptRef.current = true
+  rechoose.prompts[0].resolve(false)
+  assert.equal(await rechoosing, false)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(rechoose.reopened.length, 1, 'choosing again reopens the directory flow once the guard is released')
+})
+
+test('header action adoption confirms an installation-directory folder before retrying', async () => {
+  const bind = loadAdoption()
+  const make = () => {
+    const calls = []
+    const prompts = []
+    const opened = []
+    const failures = []
+    const busy = []
+    const reported = []
+    const host = bind({
+      ...installationHelpers,
+      flowAvailable: true,
+      directoryAdoptionRef: { current: false },
+      addFlowActiveRef: { current: false },
+      dialog: null,
+      installPromptRef: { current: null },
+      reopenAfterAdoptRef: { current: false },
+      setInstallPrompt: (prompt) => { prompts.push(prompt) },
+      startAddFlowRef: { current: null },
+      setFlowBusy: (value) => { busy.push(value) },
+      reportDirectoryBusy: (value) => { reported.push(value) },
+      createWorkspace: (input) => {
+        calls.push(input)
+        if (input.acceptInstallationDirectory === true) return Promise.resolve({ workspaceId: 'ws-header' })
+        return Promise.reject(Object.assign(new Error('refused'), {
+          name: 'WorkspaceCreateError',
+          rpcError: { code: 'workspace/installation-directory', message: 'inside', details: { path: input.path } },
+        }))
+      },
+      startSession: (id) => { opened.push(id) },
+      fail: (message) => { failures.push(message) },
+      messageOf: (reason) => (reason instanceof Error ? reason.message : String(reason)),
+    })
+    return { host, calls, prompts, opened, failures, busy, reported }
+  }
+
+  const accepted = make()
+  const pending = accepted.host.adoptHeaderWorkspace('/dsh/app')
+  await waitForHostCall()
+  assert.equal(accepted.prompts.length, 1)
+  assert.equal(accepted.prompts[0].pickedInFlow, false, 'the header action offers Cancel instead of reopening a flow')
+  assert.deepEqual(accepted.reported, [true], 'the host stays busy while the person answers')
+  accepted.prompts[0].resolve(true)
+  assert.equal(await pending, true)
+  assert.deepEqual(accepted.calls, [
+    { path: '/dsh/app' },
+    { path: '/dsh/app', acceptInstallationDirectory: true },
+  ])
+  assert.deepEqual(accepted.opened, ['ws-header'])
+  assert.deepEqual(accepted.busy, [true, false])
+  assert.deepEqual(accepted.reported, [true, false])
+  assert.deepEqual(accepted.failures, [])
+
+  const declined = make()
+  const refusal = declined.host.adoptHeaderWorkspace('/dsh/app')
+  await waitForHostCall()
+  declined.prompts[0].resolve(false)
+  assert.equal(await refusal, false)
+  assert.equal(declined.calls.length, 1)
+  assert.deepEqual(declined.opened, [])
+  assert.deepEqual(declined.failures, [], 'declining the location settles false without an error dialog')
+  assert.deepEqual(declined.reported, [true, false])
+  const retried = declined.host.adoptHeaderWorkspace('/elsewhere')
+  await waitForHostCall()
+  assert.equal(declined.prompts.length, 2, 'a declined adoption releases the single-interaction guard')
+  declined.prompts[1].resolve(false)
+  assert.equal(await retried, false)
+})
+
+test('installation-directory confirmation is wired into every adoption path', () => {
+  assert.match(client, /function InstallationDirectoryDialog\(/)
+  assert.match(client, /'data-bw-installation-directory': ''/)
+  const heroStart = client.indexOf('function HeroWorkspacePicker')
+  const heroEnd = client.indexOf('/* ============================= browser', heroStart)
+  assert.ok(heroStart !== -1 && heroEnd > heroStart)
+  const hero = client.slice(heroStart, heroEnd)
+  assert.match(hero, /installationDirectoryRefusalOf\(reason\) !== null/)
+  assert.match(hero, /createWorkspace\(workspaceCreateRequest\(path, accepted === true\)\)/)
+  assert.match(hero, /E\(InstallationDirectoryDialog/)
+  const sidebarStart = client.indexOf('const adoptDirectory = (path) => {')
+  const sidebar = client.slice(sidebarStart, client.indexOf('// v0.16.0: the sidebar add affordance', sidebarStart))
+  assert.match(sidebar, /createWorkspace\(workspaceCreateRequest\(path, accepted\)\)/)
+  assert.match(sidebar, /createWorkspace\(workspaceCreateRequest\(directory, accepted\)\)/)
+  assert.equal((sidebar.match(/installationDirectoryRefusalOf\(reason\) !== null/g) || []).length, 2)
+  const dialogStart = client.indexOf('function InstallationDirectoryDialog(')
+  const dialog = client.slice(dialogStart, client.indexOf('\n    /**', dialogStart))
+  assert.match(dialog, /ui\.Modal/)
+  assert.match(dialog, /variant: 'outline'/)
+  assert.match(dialog, /'installationDirectory\.title'/)
+  assert.match(dialog, /'installationDirectory\.body'/)
+  assert.match(dialog, /'installationDirectory\.proceed'/)
+  assert.match(dialog, /'installationDirectory\.chooseAgain'/)
+  const locales = read('src/client.locales.js')
+  for (const key of ['installationDirectory.title', 'installationDirectory.body', 'installationDirectory.proceed', 'installationDirectory.chooseAgain']) {
+    assert.equal((locales.match(new RegExp("'" + key.replace('.', '\\.') + "'", 'g')) || []).length, 21, key + ' exists in all 21 dictionaries')
+  }
 })

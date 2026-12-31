@@ -49,7 +49,7 @@ try {
 export const Config = Schema === null
   ? undefined
   : Schema.object({
-    statusPulse: Schema.boolean().default(true).volatile(),
+    statusPulse: Schema.boolean().default(false).volatile(),
     styling: Schema.dict(Schema.any()).default({}).volatile(),
     appearance: Schema.dict(Schema.any()).default({}).volatile(),
   })

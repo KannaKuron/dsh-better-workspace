@@ -294,11 +294,8 @@ test('v0.47.0: session group drag wiring (three bands, draggable, cycle guard)',
   // cancels a drag whose source element moves out from under the cursor.
   // The source carries the group ID; the display name is read from the store.
   assert.match(text, /beginDrag\(\{ kind: 'sgroup', source: \{ workspaceId, id: path, path, name: groupNameOf\(path\) \}, over: null \}\)/)
-  // Three bands: the outer thirds open a sibling insertion slot, the middle
-  // third nests. The slot probe must read the CURRENT over, not the stale one.
-  assert.match(text, /const holdingSlot = over !== null && over\.kind === 'sgroup' && over\.target === path && \(over\.zone === 'before' \|\| over\.zone === 'after'\)/)
-  assert.match(text, /const zone = holdingSlot \? \(pointerInRowBox\(event\) \? rowZone\(event\) : rowHalf\(event\)\) : rowZone\(event\)/)
-  // A group can never be dropped inside itself or one of its own children.
+  // Edges reorder and the center nests, regardless of the last highlight.
+  assert.match(text.slice(text.indexOf('const sgroupDropEvents =')), /const zone = rowZone\(event\)/)
   // A group can never be dropped inside itself or one of its own children —
   // the guard walks parentId links, not the name text.
   assert.match(text, /if \(parentPath === source\.id \|\| isGroupDescendant\(parentPath, source\.id\)\) \{\s*\n\s*clearOver\('sgroup', path\)/)
@@ -321,11 +318,10 @@ test('v0.44.0: group rows carry the insertion slot class and its metric', () => 
   // (drop feedback no longer re-renders the tree through React state).
   assert.match(text, /const key = 'sg-' \+ over\.workspaceId \+ '\|' \+ over\.target\n        if \(over\.zone === 'before'\) return \{ key, classes: \['bw-slot-above'\] \}/)
   assert.match(text, /return \{ key, classes: \['bw-drop-into', 'bw-drop-into-strong'\] \}/)
-  // Session-group rows are 32px tall (--bw-session-h), not the workspace
-  // row's 34px, so the shared slot rules need their own metric here.
   const css = read('src/client.styles.js')
-  assert.match(css, /\.bw-sgroup-row\.bw-slot-above\{padding-top:var\(--bw-session-h,32px\)/)
-  assert.match(css, /\.bw-sgroup-row\.bw-slot-below\{padding-bottom:var\(--bw-session-h,32px\)/)
+  assert.match(css, /[.]bw-slot-above::before[{]content:/)
+  assert.match(css, /[.]bw-slot-below::after[{]content:/)
+  assert.doesNotMatch(css, /[.]bw-slot-(above|below)[{][^}]*padding/)
 })
 
 test('v0.47.0: committing a group move writes ids, never titles', () => {

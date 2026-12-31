@@ -18,12 +18,21 @@ disk layer (paths, automatic)         explicit groups (host records)
 
 ## Features & preview
 
-<table>
-<tr>
-<td align="center" width="58%"><img src="docs/screenshots/1-workspace-tree.png" alt="Hierarchical workspace tree"/></td>
-<td valign="top"><b>Hierarchical tree</b><br/>Disk nesting is automatic; groups are explicit records you create, drag rows into, rename without touching titles, nest, reorder or delete. Because records live in the host (`groups.json`), every window sees the same structure, and a title may contain `/` freely without creating a folder.
-</tr>
-</table>
+### Workspace tabs and status filters
+
+**Workspace group tabs** is on by default. Turn it off in **Settings → Plugins → Better Workspaces → Tree & list** to hide both the tabs and the quick filters.
+
+<table><tr><th>Tree · All workspaces</th><th>Flat · Pending</th></tr>
+<tr><td valign="top"><img width="288" src="docs/screenshots/7-workspace-tabs.png" alt="Workspace tabs, nested workspaces and session indicators"/></td>
+<td valign="top"><img width="288" src="docs/screenshots/8-workspace-status.png" alt="Flat list of sessions waiting for approval, an answer or a plan review"/>
+<p>The menu on the right filters by the primary indicator shown on each row:</p>
+<ul><li><b>All</b>: any status.</li><li><b>Unread</b>: a green dot for an unread success.</li><li><b>Pending</b>: an amber dot for an approval, question or plan review.</li><li><b>Running</b>: an active session or subagent.</li><li><b>Failed</b>: a red dot for an unread failure.</li></ul>
+<p>For example, choose a group, then select Flat and Pending to see just the sessions that need your input.</p></td></tr></table>
+
+- **Scope:** tabs wrap across lines and represent top-level workspace groups. With no visible groups, only the layout and status controls appear. Ungrouped includes workspaces outside root groups and their descendants, not sessions with no workspace.
+- **Layout:** switch between Tree and Flat without losing the group or status filter. Filtering temporarily expands matching paths without changing saved disclosure states. Search looks across groups and statuses; closing it restores the selection.
+- **Move:** drag a workspace onto a group tab, or onto Ungrouped to remove membership. This never edits titles or filesystem nesting. All is not a drop target. Insertion lines leave adjacent rows in place.
+- **Appearance:** workspace and session rows default to 32px, with DSH indicators and hover styling. Text outlines, status glow and enhanced highlighting are opt-in. Customize density, colors and outlines under Appearance. Explicit settings take precedence.
 
 ### Add workspace: the official directory flow
 
@@ -50,7 +59,7 @@ Grouping is explicit: create a group from the section header, drag workspaces on
 <table>
 <tr>
 <td align="center" width="58%"><img src="docs/screenshots/3-appearance-dialog.png" alt="Appearance dialog with live preview"/></td>
-<td valign="top"><b>Appearance customization</b><br/>Right-click any row (workspace folder / workspace / session / session group) → Customize: color (swatches + picker + RGB), glow strength (0–14 slider, text only), font weight, font shadow, a <b>text outline</b> (toggle + 0.5–4px width, <b>off by default on fresh installs</b> — on a clean theme the rim reads as embossed noise, so turn it on when a background image needs it; its color is gray by default, with black / white / any-color picker and an Auto mode that derives the contrasting pole from the row's font color — light text gets a black rim, dark text a white one — following the theme or a background plugin's light/dark switch. Upgraded installs keep the outline they had), an icon grid (69 icons from the dsh primitives family or any emoji, split into Default / Emoji tabs; workspace &amp; folder rows only), with a live preview at the bottom. Reset returns to default in one click.</td>
+<td valign="top"><b>Appearance</b><br/>Right-click a workspace, group or session to customize color, text glow, weight, shadow and outline (0.5–2px) with a live preview. Use a fixed outline color or automatic contrast. Workspaces and workspace groups also accept DSH icons and emoji. Clear a row override to inherit the default appearance.</td>
 </tr>
 <tr>
 <td align="center" width="58%"><img src="docs/screenshots/2-customized-tree.png" alt="Custom appearance result"/></td>
@@ -67,8 +76,8 @@ Grouping is explicit: create a group from the section header, drag workspaces on
 
 <table>
 <tr>
-<td align="center" width="58%"><img src="docs/screenshots/4-settings-card.png" alt="Settings card"/></td>
-<td valign="top"><b>Settings page</b><br/>Settings → Plugins → Better Workspaces is organized as three tabs — <b>Tree &amp; list / Session interaction / Appearance</b>; each setting is its own row block with a short description directly underneath.<br/><b>Tree &amp; list</b>: group by (workspace / workspace tree / single list), workspace group hierarchy (disk folders / disk + groups / groups only, available when grouping by workspace), session groups toggle, sessions shown when expanded (all / 5 / 10 / 25 / custom 0–500) with count active sessions towards the limit (enabled once a numeric cap is set), and Hide sessions not updated for (off / 3 / 7 / 14 / 30 days, pure view filter); <b>Session interaction</b>: sort order (manual / recently updated), session position (before / after nested workspaces), archived filter, and session row hover actions; <b>Appearance</b>: <b>current-session highlight</b> toggle (<b>off by default</b>; when off, only a minimal neutral fill is shown, with no left bar and no ancestor tint) with four styles when enabled — default (accent fill + 2px left bar) / short bar / tint only / fine outline (greyed out when off) and a <b>live preview</b> that reuses the sidebar row styles; plus status pulse, row density, session count badge, auto color + icon for new items, and <b>default appearance</b>. Highlight preferences are stored only in the current browser.</td>
+<td align="center" width="58%"><img src="docs/screenshots/9-tree-settings.png" alt="Tree and list settings, showing workspace tabs and automatic grouping"/></td>
+<td valign="top"><b>Settings</b><br/>Tree &amp; list controls group tabs, hierarchy, automatic grouping, preview limits and age filters. Session interaction covers ordering, placement, archived sessions and hover actions. Appearance includes current-session highlighting, status glow, density, counts, automatic colors and default text styles.</td>
 </tr>
 </table>
 
@@ -122,13 +131,13 @@ Same `dsh-better-*` family, zero overlap: [dsh-better-sidebar](https://github.co
 - **Session visibility (v0.46.0)**: alpha.3 adds `origin: 'side'`, which stays out of the sidebar list exactly like `subagent`. Resolving `retainedBy.mainView` is generation-dependent: on `0.2.2-rc.x` the first hit is returned directly, matching that generation's `currentRowSessionId`; on `0.3.0-rc.1` a side/subagent hit walks `parentId` up to the visible parent row (`seen` breaks malformed cycles), matching the newer shipped implementation. The generation is detected by probing for the `uiSession:sessionStatus` service or its legacy dotted name `uiSession.sessionStatus`; when detection fails the older semantics win.
 - **Popover positioning**: the newer `Menu` contract uses `anchorRef` (element anchor) and `anchorPoint` (coordinate anchor), while the older one reads a `getAnchorRect` predicate. Both popovers send **both** old and new anchors; each generation ignores the prop it does not know, so do not stop sending the old field just because the newer contract no longer documents it. The `openWorkspaceMenu` / `openSessionMenu` injections removed from `ui-workspace` were never used here.
 - **Settings persistence**: the plugin Config exposes only three volatile fields — `statusPulse` / `styling` / `appearance`; other view preferences stay in the browser-local store and are never written to the host. Manual cross-device sync is gone with the shared `settings.yaml` era.
-- **User-data migration**: old snapshots with `workspaceTitleSlash`, a missing `stroke` key, or retired icon names are still read with per-era defaults, so upgrading never changes existing grouping or appearance. Since v0.45.0 the workspace default preset stored on legacy blank sessions' `agentPreset` projection (falling back to the header when absent) is imported once (see “Workspace default preset inherits down the disk hierarchy” above). Since v0.47.0 legacy title levels, declared empty groups, sibling order and old appearance keys (`folder:` / `sgroup:`) are migrated once into explicit records and rewritten to `group:<id>`; the marker makes it a one-shot, and afterwards a `/` in a title is ordinary text. The migration never rewrites a title: while the row's live group names still equal its title prefix segment by segment, the tree shows only the last segment (the full title stays in the tooltip and rename dialog), so legacy prefixes do not repeat inside the group; renaming a group or moving the row restores the full title. This compatibility covers **this plugin's own old data only**, not old hosts.
+- **Migration**: the plugin reads `workspaceTitleSlash`, retired icon names and previous preset choices. A missing `stroke` value means no outline. Title hierarchies, empty groups, sibling order and row styles migrate once. Titles are never rewritten. When the full group path matches the title prefix, only the last segment is shown; hover or rename to see the full title.
 
 ## Limitations / roadmap
 
 - Dragging a session **across workspaces** is still refused (a session belongs to its workspace); inside one workspace the group follows the drop — another group's row writes membership, the workspace row or non-group space removes it, and the context menu offers “Move out of group”. Titles are never rewritten.
 - When the host provides `sessions.searchStream` (0.4.0-alpha.2+), search combines local title/workspace matching with official streaming full-text search: content hits show highlighted excerpts, respect the archive filter, and offer “Show more matches”; older hosts without that API fall back to local title filtering.
-- The flat view is not taken over; the hierarchical tree is the view.
+- Tabs and session status filters affect only the sidebar. The New Session picker still lists every workspace, using full titles in Flat mode.
 - Adding, removing, reordering or setting the main directory of a multi-directory workspace belongs to the host’s official Edit workspace dialog; the plugin only presents the official environment snapshot and supplies the entry point. On a host without that service the workspace shows its single default path. The sidebar.workspaces.header.action list renders only occupants already registered by the host or a third party. Remote-host directory entries come from a registered machine-aware directory-flow occupant (such as dsh-remote); this plugin implements no SSH/remote browsing itself, and without such an occupant the add flow opens only the local official chooser.
 
 ## Develop

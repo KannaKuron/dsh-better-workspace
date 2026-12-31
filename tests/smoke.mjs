@@ -672,7 +672,7 @@ test('title cache: persisted key, batch learning, debounced save, bounded evicti
  * never picked by hand: it is the pole that contrasts with the label color, so
  * it survives a theme or background-plugin light/dark flip.
  */
-test('appearance: stroke ships OFF (v0.31.0, legacy ON preserved), gray color default, field-by-field merge (0.10.0)', () => {
+test('appearance: native stroke default, gray color and field-by-field overrides', () => {
   const text = clientText()
   const start = text.indexOf('const colorToRgb =')
   const end = text.indexOf('function FolderRow(')
@@ -680,19 +680,14 @@ test('appearance: stroke ships OFF (v0.31.0, legacy ON preserved), gray color de
   const loaded = new Function(text.slice(start, end) +
     '\nreturn { DEFAULT_APPEARANCE, readAppearance, mergeAppearance, contrastStrokeColor, parseCssColor, strokeStyleOf }')()
   const { DEFAULT_APPEARANCE, readAppearance, mergeAppearance, contrastStrokeColor, parseCssColor, strokeStyleOf } = loaded
-  // The outline ships OFF for fresh installs (v0.31.0): on a clean theme the
-  // rim reads as embossed noise, and only a background image ever needed it.
+  // Native labels have no outline unless explicitly enabled.
   assert.equal(DEFAULT_APPEARANCE.stroke, false)
   assert.equal(DEFAULT_APPEARANCE.strokeWidth, 1)
   assert.equal(DEFAULT_APPEARANCE.color, '')
   assert.equal(DEFAULT_APPEARANCE.strokeColor, '#808080', 'the outline defaults to gray')
   // Hydration replaces state wholesale: every read tolerates missing keys.
-  // Upgrade semantics follow workspaceSlashOf: a hydrated snapshot WITHOUT an
-  // appearance record predates the flip and keeps the legacy ON outline; the
-  // shipped OFF reaches users only through init's baked record (asserted at
-  // the end of this test) or through an explicit value.
-  assert.deepEqual(readAppearance(undefined), { color: '', glow: 0, weight: 0, shadow: false, stroke: true, strokeWidth: 1, strokeColor: '#808080' }, 'missing keys fall back, stroke to the LEGACY on')
-  assert.equal(readAppearance({}).stroke, true, 'a missing stroke key keeps the legacy outline')
+  assert.deepEqual(readAppearance(undefined), DEFAULT_APPEARANCE)
+  assert.equal(readAppearance({}).stroke, false, 'a missing stroke key follows the native default')
   assert.equal(readAppearance({}).strokeColor, '#808080', 'a missing color key keeps the gray default')
   assert.equal(readAppearance({ stroke: true }).stroke, true, 'an explicit on survives')
   assert.equal(readAppearance({ stroke: false }).stroke, false, 'an explicit off survives')
@@ -703,7 +698,7 @@ test('appearance: stroke ships OFF (v0.31.0, legacy ON preserved), gray color de
   const merged = mergeAppearance(readAppearance(undefined), { color: '#f85149', glow: 6 })
   assert.equal(merged.color, '#f85149')
   assert.equal(merged.glow, 6)
-  assert.equal(merged.stroke, true, 'older entries inherit the legacy outline')
+  assert.equal(merged.stroke, false, 'row entries inherit the default when stroke is absent')
   assert.equal(merged.strokeWidth, 1)
   assert.equal(mergeAppearance(DEFAULT_APPEARANCE, { color: '#f85149' }).stroke, false, 'fresh installs inherit OFF')
   assert.equal(mergeAppearance(DEFAULT_APPEARANCE, { stroke: false }).stroke, false, 'a row can turn it off')
@@ -1108,7 +1103,7 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   assert.match(text, /setWorkspaceGroupMode: \(d, value\)/)
   assert.match(text, /setUngroupedOpen: \(d, value\)/)
   // v0.31.0: init bakes prefs.appearance (stroke ships OFF) for fresh installs.
-  assert.match(text, /prefs: \{ sessionLimit: 0, sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true \}/)
+  assert.match(text, /prefs: \{ sessionLimit: 0, sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true, workspaceTabs: true \}/)
   assert.match(text, /useStore\(s => s\.ungroupedOpen\) !== false/)
   for (const action of ['setGroupBy', 'setOrderBy', 'setSessionTitleSlash', 'setWorkspaceTitleSlash']) {
     assert.ok(text.includes(action + ': (d, value)'), 'store action ' + action)
@@ -1418,7 +1413,7 @@ test('official mirror: pin/archive surface, archived filter, gates, status migra
   assert.match(text, /useSessions, useSessionStatus, useWorkspaces,/)
   assert.match(text, /statusMap = typeof useSessionStatus === 'function' \? useSessionStatus\(s => s\) : null/)
   assert.match(text, /pending: visiblePendingKind\(st && st\.pendingInteraction && st\.pendingInteraction\.kind\)/)
-  assert.match(text, /completed: summary\.completed === true \|\| \(st && st\.completionUnread === true\)/)
+  assert.equal((text.match(/completed: unreadOf[(]statusMap, st, summary[)]/g) || []).length, 3)
   // Pin/unpin/unarchive reach the injected face feature-probed; archive
   // passes the stopActivity hop through for the confirmation flow.
   assert.match(text, /pinSession: typeof uiWorkspace\.pinSession === 'function'/)
@@ -1520,7 +1515,7 @@ test('issue round: exports fix, icon pick, ungrouped fold, tri-state, quota (v0.
   assert.match(text, /icon: patch\.icon \|\| prev\.icon \|\| 'solid'/)
   assert.doesNotMatch(text, /icon: prev\.icon \|\| 'solid'/)
   // #6: the Ungrouped bucket folds like a group row; search keeps it open.
-  assert.match(text, /const open = searching \|\| ungroupedOpen/)
+  assert.match(text, /const open = searching \|\| filtering \|\| ungroupedOpen/)
   assert.match(text, /setUngroupedOpen\(!open\)/)
   // #7: the menu section and the settings segmented control write the ONE
   // store key through the same action; buildTree speaks all three modes and
@@ -1540,7 +1535,7 @@ test('issue round: exports fix, icon pick, ungrouped fold, tri-state, quota (v0.
   assert.match(text, /row\.blank \|\| row\.running \|\| row\.subagents > 0 \|\| row\.pinned/)
   assert.match(text, /const SESSION_ATTENTION_WINDOW = 50/)
   assert.match(text, /row\.pending \|\| row\.completed \|\| row\.id === currentId/)
-  assert.match(text, /limitSessionsForRender\(full, sessionLimit, searching \|\| extra === Infinity, currentId, extra, countActive\)/)
+  assert.match(text, /limitSessionsForRender\(full, sessionLimit, searching \|\| filtering \|\| extra === Infinity, currentId, extra, countActive\)/)
   assert.match(text, /t\('sessions\.expand', \{ n: limited\.hidden \}\)/)
 })
 
@@ -1561,7 +1556,7 @@ test('workspace overflow progressively shows five rows, then offers one local re
   }
   const hasActiveQuota = source.includes('countActive, extra = 0')
   const render = new Function('state', 'workspace', 'options', `
-    const { countActive, searching, sessionLimit } = options;
+    const { countActive, searching, filtering = false, sessionLimit } = options;
     const currentId = undefined, normalizedQuery = 'history';
     const limitLifted = state.lifted;
     const setLimitLifted = apply => { state.lifted = apply(state.lifted) };
@@ -1852,7 +1847,7 @@ test('group dialog dropdowns: primitives Menu, native control only as the Menu-l
   // Native controls survive ONLY as the fallback: one select per dialog that
   // hosts a picker (group-move since v0.16, workspace-preset since v0.32),
   // and the datalist is gone for good (its popup could not be styled at all).
-  assert.equal((text.match(/E\('select', \{/g) || []).length, 2, 'native selects left, as the fallbacks only')
+  assert.equal((text.match(/E\('select', \{/g) || []).length, 3, 'only two dialog and one status picker fallback')
   assert.doesNotMatch(text, /E\('datalist'/, 'the datalist is gone')
   assert.doesNotMatch(text, /list: 'bw-group-paths'/, 'no field is wired to a native suggestion list')
 })
@@ -1972,7 +1967,7 @@ test('v0.47.0: new-group dialog picks a parent id and writes one group record', 
     'the dialog follows the live view mode')
   assert.match(text, /if \(treeView\) return \{ hint: t\('group\.new\.pickWorkspace'\), nodes: sessNodesOf\(rawTree\) \}/,
     'tree view: session layer walks the tree')
-  assert.match(text, /const rawTree = React\.useMemo\(\(\) => \{\n        const built = buildTree\(\n          items,\n          groupBy === 'workspace' && workspaceGroupMode !== 'disk' \? 'slash' : workspaceGroupMode,\n          wsFolders,\n          folderOrderMap,\n          groups,\n        \)\n        return orderBy === 'updated' \? orderWorkspaceTreeByRecency\(built, \(id\) => workspaceActivityAt\.get\(id\)\) : built/,
+  assert.match(text, /const rawTree = tree\b/,
     'the dialog walks the uncompressed tree with the persisted groups and the shared last-updated order')
   assert.match(text, /const folderLabelOf = \(node\) => String\(node\.name \|\| \(Array\.isArray\(node\.segs\)/, 'labels survive a node shape that carries segs but no name')
   assert.match(text, /const sessNodesOf = \(node\) => \{/, 'the recursive walk exists')
@@ -2094,7 +2089,7 @@ test('rc.2 archived-only view drops Workspaces without archived Sessions (v0.23.
   assert.match(text, /if \(!workspaceVisible\(workspace\)\) return \[\]/)
   // A name group emptied by the filter goes with its members, disk sub-levels
   // included (official re-parents a survivor onto the nearest rendered one).
-  assert.match(text, /if \(archivedOnly && countVisibleAt\(node\) === 0\) return \[\]/)
+  assert.match(text, /if \(\(archivedOnly \|\| filtering\) && countVisibleAt\(node\) === 0\) return \[\]/)
   assert.match(text, /const countVisibleAt = \(level\) => \{/)
   // The empty body names the mode and offers the way back (official
   // EmptySessions: empty.noneArchived + empty.viewOthers).
@@ -2450,8 +2445,8 @@ test('current session highlight: toggleable effect, 4 configurable styles, and c
   }
   // Title-edge highlight trim leaves tree indent and leading status/spacer cell
   // outside the capsule with a gap before the capsule edge.
-  assert.match(styles, /\.bw-tree \.bw-session-row\.bw-row-current\{margin-inline-start:var\(--bw-indent,0px\);padding-inline-start:8px\}/)
-  assert.match(styles, /\.bw-tree \.bw-session-row\.bw-row-current:not\(\.bw-selecting\):has\(> \.bw-row-icon:not\(\.bw-leading-seat\)\)/)
+  assert.ok(styles.includes('margin-inline-start:calc(var(--bw-indent,0px) + 33px);padding-inline-start:0}'))
+  assert.ok(styles.includes('.bw-tree:not([data-bw-current-highlight="minimal"]) .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon:not(.bw-leading-seat))'))
   assert.match(styles, /position:absolute;inset-inline-start:-22px;top:0;bottom:0;margin-block:auto/)
   // The pill bar sits ahead of a title-trimmed capsule rather than on the title glyphs.
   assert.match(styles, /\.bw-tree\[data-bw-current-highlight="pill"\] \.bw-session-row\.bw-row-current:not\(\.bw-selecting\):has\(> \.bw-row-icon:not\(\.bw-leading-seat\)\)::before/)
@@ -2952,8 +2947,8 @@ test('flat last-updated order is global, preserving blank and pinned sections', 
   const flatStart = source.indexOf('      const renderFlatRows = (')
   const flatEnd = source.indexOf('      const renderUngroupedBlock = ', flatStart)
   assert.ok(helperStart !== -1 && helperEnd > helperStart && flatStart !== -1 && flatEnd > flatStart)
-  const render = new Function('items', 'sessionsOf', 'ungrouped', 'orderBy', 'currentId', 'renderSessionRow',
-    source.slice(helperStart, helperEnd) + '\n' + source.slice(flatStart, flatEnd) + '\nreturn renderFlatRows()')
+  const render = new Function('items', 'visibleSessionsOf', 'ungrouped', 'orderBy', 'currentId', 'renderSessionRow',
+    'const sessionAgeDays = 0, searching = false;\n' + source.slice(helperStart, helperEnd) + '\n' + source.slice(flatStart, flatEnd) + '\nreturn renderFlatRows({ids:null}, ungrouped)')
 
   const workspaces = [{ workspaceId: 'a' }, { workspaceId: 'b' }]
   const sessions = {
@@ -3071,9 +3066,10 @@ test('issue #52: last-updated orders workspace containers and groups to the acti
 
   assert.match(text, /if \(orderBy !== 'updated' \|\| !list \|\| !list\.byId\) return latestById/)
   assert.match(text, /if \(!sessionVisible\(summary, currentId, archivedSet, filter\)\) continue\n            \/\/ The same age filter as visibleSessionsOf/)
-  assert.equal((text.match(/orderWorkspaceTreeByRecency\(built, \(id\) => workspaceActivityAt\.get\(id\)\)/g) || []).length, 2,
-    'both the rendered tree and the new-group dialog tree use the shared recency order')
-  assert.match(text, /const flatWorkspaces = orderBy === 'updated'\n            \? orderWorkspaceListByRecency\(items, \(id\) => workspaceActivityAt\.get\(id\)\)\n            : \(items \|\| \[\]\)/)
+  assert.equal((text.match(/orderWorkspaceTreeByRecency\(built, id => workspaceActivityAt\.get\(id\)\)/g) || []).length, 1,
+    'calculate recency once, then share the ordered tree')
+  assert.match(text, /const rawTree = tree\b/)
+  assert.match(text, /const flatWorkspaces = orderBy === 'updated'\s+\? orderWorkspaceListByRecency\(items, id => workspaceActivityAt\.get\(id\)\)\s+: \(items \|\| \[\]\)/)
   // A recency sort owns the order within a container: a same-container drop
   // would only write the hidden manual order. Such anchors are refused;
   // cross-group/parent membership drops stay available like sessDropHalf.
@@ -3114,8 +3110,8 @@ test('v0.36.13: every tree-shaped surface shares ONE view rule (no per-surface d
   // view or 'flat' collapses.
   const rule = /groupBy === 'workspace' && workspaceGroupMode !==? 'disk'/
   const surfaces = [
-    ['sidebar tree memo', /const treeMode = groupBy === 'workspace' && workspaceGroupMode !== 'disk'\s*\n\s*\? 'slash'\s*:\s*workspaceGroupMode/],
-    ['sidebar rawTree', /groupBy === 'workspace' && workspaceGroupMode !== 'disk' \? 'slash' : workspaceGroupMode,/],
+    ['sidebar tree memo', /const mode = branchLayout === 'workspace' && workspaceGroupMode !== 'disk' \? 'slash' : workspaceGroupMode/],
+    ['sidebar rawTree', /const rawTree = tree\b/],
     ['new-group chooser treeView', /const treeView = groupBy === 'workspace-tree'\s*\n\s*\|\| \(groupBy === 'workspace' && workspaceGroupMode !== 'disk'\)/],
     ['session picker flatMode', /const flatMode = groupBy === 'flat'\s*\n\s*\|\| \(groupBy === 'workspace' && groupMode === 'disk'\)/],
   ]
@@ -3236,7 +3232,8 @@ test('session age filter hides old rows without archiving them', () => {
   assert.doesNotMatch(settings, /prefsMap/)
   assert.match(text, /const rawAgeDays = Math\.floor\(Number\(prefsMap\.sessionAgeDays\)\)/)
   assert.match(text, /const sessionAgeDays = Number\.isFinite\(rawAgeDays\)/)
-  assert.match(text, /const visibleSessionsOf = \(workspace\) => filterSessionsByAge\(sessionsOf\(workspace\), sessionAgeDays, currentId, searching\)/)
+  assert.match(text, /const ageVisible = workspace => filterSessionsByAge\(sessionsOf\(workspace\), sessionAgeDays, currentId, searching\)/)
+  assert.match(text, /const visibleSessionsOf = workspace => filteredRows .* : ageVisible\(workspace\)/)
   assert.match(text, /const full = visibleSessionsOf\(workspace\)/)
   assert.match(text, /const count = countSessionTree\(buildSessionTree\(visibleSessionsOf\(workspace\)/)
   assert.match(text, /if \(Array\.isArray\(workspace\.sessionIds\) && visibleSessionsOf\(workspace\)\.length > 0\) return true/)
@@ -3292,6 +3289,7 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     return source.slice(from, to)
   }
   const render = new Function('state', 'searching', 'workspace', `
+    const filtering = false
     const E = (type, props, ...children) => ({ type, props, children })
     const WorkspaceRow = 'workspace', workspaceVisible = () => true
     const visibleSessionsOf = entry => entry.sessions
@@ -3375,6 +3373,7 @@ test('v0.48.0: session position places own sessions before or after nested works
     return source.slice(from, to)
   }
   const render = new Function('position', 'workspace', 'searching', `
+    const filtering = false
     const E = (type, props, ...children) => ({ type, props, children })
     const WorkspaceRow = 'workspace', workspaceVisible = () => true
     const visibleSessionsOf = entry => entry.sessions
@@ -3825,10 +3824,10 @@ test('v0.54.2: session-row quick actions sit inside a display:contents wrapper',
 
 test('v0.54.2: current-row capsule leaves a 6px gap before the leading icon', () => {
   const styles = read('src/client.styles.js')
-  const withIcon = '.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon:not(.bw-leading-seat)),.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon.bw-leading-seat:not(:empty))'
-  assert.ok(styles.includes(withIcon + '{margin-inline-start:calc(var(--bw-indent,0px) + 30px);padding-inline-start:0}'),
-    'the current capsule starts at the ordinary title edge (indent + 30px)')
-  const iconRule = '.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting) > .bw-row-icon:not(.bw-leading-seat),.bw-tree .bw-session-row.bw-row-current:not(.bw-selecting) > .bw-row-icon.bw-leading-seat:not(:empty)'
+  const withIcon = '.bw-tree:not([data-bw-current-highlight="minimal"]) .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon:not(.bw-leading-seat)),.bw-tree:not([data-bw-current-highlight="minimal"]) .bw-session-row.bw-row-current:not(.bw-selecting):has(> .bw-row-icon.bw-leading-seat:not(:empty))'
+  assert.ok(styles.includes(withIcon + '{margin-inline-start:calc(var(--bw-indent,0px) + 33px);padding-inline-start:0}'),
+    'the current capsule starts at the ordinary title edge (indent + 33px)')
+  const iconRule = '.bw-tree:not([data-bw-current-highlight="minimal"]) .bw-session-row.bw-row-current:not(.bw-selecting) > .bw-row-icon:not(.bw-leading-seat),.bw-tree:not([data-bw-current-highlight="minimal"]) .bw-session-row.bw-row-current:not(.bw-selecting) > .bw-row-icon.bw-leading-seat:not(:empty)'
   assert.ok(styles.includes(iconRule + '{position:absolute;inset-inline-start:-22px;top:0;bottom:0;margin-block:auto}'),
     'the leading icon keeps its ordinary indent + 8px position outside the capsule')
   assert.ok(styles.includes('.bw-highlight-preview-tree .bw-session-row{position:relative;margin-inline-start:30px;padding-inline-start:0;'),
@@ -3887,16 +3886,15 @@ test('#65: drag-over feedback stays off React state (memo, imperative classes, g
   // A foreign re-render during a drag re-asserts the imperative classes.
   assert.match(client, /if \(drag !== null && drag\.over\) applyDropVisual\(null\)/)
 
-  // The row geometry fast path reads only getBoundingClientRect unless a
-  // reorder slot is open (the only source of row padding).
-  const boxStart = client.indexOf('const originalBoxOf = (el) => {')
-  const boxEnd = client.indexOf('// null = the pointer sits', boxStart)
-  assert.ok(boxStart !== -1 && boxEnd > boxStart, 'originalBoxOf slice')
-  const box = client.slice(boxStart, boxEnd)
-  assert.ok(box.indexOf('classList') !== -1 && box.indexOf('getComputedStyle') !== -1)
-  assert.ok(box.indexOf('classList') < box.indexOf('getComputedStyle'),
-    'the common hover path must skip the computed-style read')
-  assert.match(box, /if \(!classes \|\| \(!classes\.contains\('bw-slot-above'\) && !classes\.contains\('bw-slot-below'\)\)\) \{\n          return \{ top: rect\.top, bottom: rect\.bottom \}/)
+  // A stationary pointer sees the same bands before and after the insertion line appears.
+  const geo = client.slice(client.indexOf('const rowHalf = (event)'), client.indexOf('const dragMatches = (kind)'))
+  const { rowHalf, rowZone } = new Function(geo + '\nreturn { rowHalf, rowZone }')()
+  const currentTarget = { getBoundingClientRect: () => ({ top: 100, bottom: 132 }) }
+  for (const [y, want] of [[99, null], [102, 'before'], [116, 'into'], [131, 'after']]) {
+    assert.equal(rowZone({ currentTarget, clientY: y }), want)
+  }
+  assert.equal(rowHalf({currentTarget, clientY: 110}), 'before')
+  assert.equal(rowHalf({currentTarget, clientY: 120}), 'after')
 
   // Recency order refuses same-container session hovers without letting the
   // event bubble to the root "move out" zone, and clears any stale highlight.
@@ -3906,11 +3904,8 @@ test('#65: drag-over feedback stays off React state (memo, imperative classes, g
   assert.match(sessionDrag, /if \(orderBy === 'updated'\) \{\n            const sourceGroup = sessionDragGroupIdOf\(groups, sessionSlash, drag\.source\.sessionId\) \|\| null\n            const targetGroup = sessionDragGroupIdOf\(groups, sessionSlash, session\.id\) \|\| null\n            if \(sourceGroup === targetGroup\) \{\n              event\.stopPropagation\(\)\n              clearDragOver\(\)\n              return\n            \}\n          \}/)
   assert.match(sessionDrag, /setDragOver\(\{ kind: 'session', target: session\.id, half \}, event\)/)
 
-  // Slot open/close is immediate: no padding transition can animate layout
-  // while dragging (height transition remains for row collapse).
-  assert.match(css, /\.bw-row\{[^}]*transition:height \.15s ease-out\}/)
-  assert.doesNotMatch(css, /\.bw-row\{[^}]*padding \.15s/)
-  assert.match(css, /\.bw-slot-above\{padding-top:var\(--bw-row-h,34px\)/)
+  assert.doesNotMatch(css, /[.]bw-slot-(above|below)[{][^}]*padding/)
+  assert.match(css, /[.]bw-slot-above::before[{][^}]*position:absolute/)
 
   const start = client.indexOf('    const flowEntrySupportsRemote = (entry) => {')
   const end = client.indexOf('    const pickerCapabilityNow = () => {', start)

@@ -480,6 +480,10 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // Only hosts without a status channel use summary completion as an unread signal.
+    const unreadOf = (statusMap, status, summary) => statusMap == null
+      ? summary.completed === true : status?.completionUnread === true
+
     // Official visiblePendingKind: only the three
     // navigation kinds light the warning lamp; anything else a domain
     // publishes stays off the sidebar.
@@ -1417,15 +1421,8 @@ window.__ModuleLoader__.load({
       .split('/').map((s) => s.trim()).filter((s) => s !== '').join('/')
 
     const createViewStore = () => storeKit.defineStore({
-      // prefs.appearance bakes the shipped default (stroke OFF) so a
-      // fresh install — which never hydrates — starts outline-free, while a
-      // hydrated snapshot without an appearance record keeps the legacy ON
-      // default through readAppearance (see DEFAULT_APPEARANCE for the full
-      // workspaceSlashOf-style three-population story). The record is a
-      // LITERAL, not a spread of DEFAULT_APPEARANCE: init() is eval-harness
-      // friendly (no cross-section reference), and the smoke suite asserts the
-      // two stay in lockstep field by field.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      // Hydration replaces this record, so selectors also supply missing defaults.
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true }, treeLayout: 'workspace-tree', styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       // NOTE: hydration REPLACES the state with the persisted whole value —
       // init defaults never merge. Every action must tolerate a missing key
       // (states persisted by older plugin versions lack sessionGroups), and
@@ -1446,11 +1443,10 @@ window.__ModuleLoader__.load({
           if (!Array.isArray(order) || order.length === 0) delete d.sessionOrder[workspaceId]
           else d.sessionOrder[workspaceId] = order.slice()
         },
-        // View options (v0.13): mirror the official browser's group/order
-        // menu plus the two slash-grouping toggles. groupBy mirrors the
-        // official literal set; the bw defaults keep the founding behaviour
-        // (tree + both slash layers on + manual host order).
-        setGroupBy: (d, value) => { d.groupBy = value },
+        setGroupBy: (d, value) => {
+          if (value === 'flat' && d.groupBy !== 'flat') d.treeLayout = d.groupBy
+          d.groupBy = value
+        },
         setOrderBy: (d, value) => { d.orderBy = value },
         // Issue #34: whether a workspace's own sessions render above or below
         // its disk-nested child workspaces. Absent on older snapshots means the
@@ -2162,6 +2158,7 @@ window.__ModuleLoader__.load({
       if (over.kind === 'ws-root') {
         return { key: 'workspace:' + over.target, classes: ['bw-drop-into', 'bw-drop-into-strong'] }
       }
+      if (over.kind === 'tab') return { key: 'tab:' + over.target, attr: 'data-bw-drop-key', classes: ['bw-drop-into-strong'] }
       if (over.kind === 'newgroup') {
         return { key: 'newgroup', attr: 'data-bw-drop-key', classes: ['bw-drop-into-strong'] }
       }
@@ -2893,13 +2890,10 @@ window.__ModuleLoader__.load({
     // The outline color defaults to a plain gray: it reads on light and dark
     // backgrounds alike without shouting like pure black/white. "auto" derives
     // the contrasting pole from the font color instead.
-    // Since v0.31.0 the outline SHIPS OFF: on a clean theme it reads as
-    // embossed noise, and only a background image ever needed it. The legacy
-    // ON default survives for existing installs through readAppearance (the
-    // workspaceSlashOf pattern: hydration runs only when a snapshot exists,
-    // so a missing appearance record means "this browser predates the flip"
-    // and keeps the outline it was built with). Fresh installs never hydrate;
-    // createViewStore's init bakes this default into prefs.appearance.
+    // Native default: no outline. An absent or pre-stroke appearance record
+    // reads as stroke OFF; only an explicit stroke: true turns it on (see
+    // readAppearance). createViewStore's init bakes this default into
+    // prefs.appearance.
     const DEFAULT_APPEARANCE = { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }
     const APPEARANCE_FIELDS = ['color', 'glow', 'weight', 'shadow', 'stroke', 'strokeWidth', 'strokeColor']
     const clampStrokeWidth = (raw) => {
@@ -2908,11 +2902,9 @@ window.__ModuleLoader__.load({
       return Math.min(STROKE_MAX, Math.max(0.5, Math.round(n * 2) / 2))
     }
     // Persisted values arrive from older plugin versions and from the other
-    // surface: every read tolerates missing keys and falls back to the default
-    // (hydration replaces state wholesale — the 0.9.x hard rule). For stroke
-    // the fallback is the LEGACY ON, not DEFAULT_APPEARANCE.stroke: a missing
-    // key means a snapshot from before v0.31.0, and those builds shipped the
-    // outline enabled — an upgrade must not silently restyle an existing tree.
+    // surface: every read tolerates missing keys and falls back to the native
+    // default (hydration replaces state wholesale). Only an explicit
+    // stroke: true enables the outline; an absent stroke key is native OFF.
     const readAppearance = (raw) => {
       const src = raw && typeof raw === 'object' ? raw : {}
       return {
@@ -2920,15 +2912,14 @@ window.__ModuleLoader__.load({
         glow: Math.max(0, Number(src.glow) || 0),
         weight: Number(src.weight) || 0,
         shadow: src.shadow === true,
-        stroke: src.stroke !== false,
+        stroke: src.stroke === true,
         strokeWidth: src.strokeWidth === undefined ? DEFAULT_APPEARANCE.strokeWidth : clampStrokeWidth(src.strokeWidth),
         strokeColor: typeof src.strokeColor === 'string' && src.strokeColor !== '' ? src.strokeColor : DEFAULT_APPEARANCE.strokeColor,
       }
     }
-    // A row's own entry overrides the default appearance FIELD BY FIELD, so a
-    // row customized before this version (no stroke key) still inherits the
-    // effective base — the legacy ON on upgraded installs, the shipped OFF on
-    // fresh ones — instead of being reset to a different era's look.
+    // A row's own entry overrides the default appearance FIELD BY FIELD: an
+    // entry without a stroke key inherits the effective base (native OFF unless
+    // the base explicitly enabled it) while keeping its own color/glow/width.
     const mergeAppearance = (base, entry) => {
       if (!entry || typeof entry !== 'object') return readAppearance(base)
       const merged = { ...base }
@@ -2976,21 +2967,13 @@ window.__ModuleLoader__.load({
       }
       return colorToRgb(picked) ? picked : DEFAULT_APPEARANCE.strokeColor
     }
-    // paint-order keeps the stroke UNDER the fill so the glyph does not thin out
-    // — the whole point of an outer outline. The price is half the band:
-    // -webkit-text-stroke centres it on the outline and the fill covers the inner
-    // half, so the painted width must be TWICE the rim the slider promises.
-    // Painting the configured value (0.10.x) left a 0.5px rim that antialiasing
-    // blended away into a pale, uneven edge.
-    //
-    // 0.11.1 replaced this with eight offset glyph copies. It measured better and
-    // looked worse: eight directions are only four diagonal samples, so every
-    // slope and curve came out as a string of detached blocks instead of a filled
-    // rim. A geometric stroke is continuous by construction — it really is a path
-    // stroke — so the answer is to give it enough width to survive antialiasing,
-    // not to fake it out of copies.
+    // paint-order keeps the stroke UNDER the fill so the glyph does not thin out.
+    // -webkit-text-stroke centres the band on the glyph outline and the fill
+    // covers the inner half, so the painted width is TWICE the rim the slider
+    // promises; a geometric stroke gives a continuous edge around curves.
+    // Only an explicit stroke: true renders a stroke.
     const strokeStyleOf = (appearance) => {
-      if (!appearance || appearance.stroke === false) return null
+      if (!appearance || appearance.stroke !== true) return null
       return {
         WebkitTextStrokeWidth: clampStrokeWidth(appearance.strokeWidth) * 2 + 'px',
         WebkitTextStrokeColor: strokeColorOf(appearance),
@@ -3024,10 +3007,7 @@ window.__ModuleLoader__.load({
         ? E(PulseGlow, { state: pulse }, iconEl || (typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null))
         : iconEl
       return E('div', {
-        // v0.36.4: an edge band opens the EMPTY reorder slot immediately —
-        // the row grows by one row height on the dropped side, so the
-        // insertion point is a real gap the block slides into (the user
-        // report: a thin line is not "撑开让位").
+        // The edge marker paints over the boundary without changing row geometry.
         className: cls('bw-row', 'bw-container-row',
           dropSlot === 'before' && 'bw-slot-above',
           dropSlot === 'after' && 'bw-slot-below',
@@ -3123,7 +3103,7 @@ window.__ModuleLoader__.load({
             'aria-keyshortcuts': newSessionAria,
             title: newSessionLabel || t('session.new'),
             onClick: (e) => { e.stopPropagation(); onStart() },
-          }, icon('IconNewChatOutline16')),
+          }, icon('IconNewChatOutline16', 14)),
         ),
       )
       // Official workspace hover card: full label, abbreviated path, created
@@ -3180,13 +3160,12 @@ window.__ModuleLoader__.load({
     const primaryStatusOf = (statuses) => (statuses && statuses[0]) || null
 
     /**
-     * Status breathing light (preference-controlled, default ON): status dots
+     * Status breathing light (opt-in): status dots
      * hidden by a collapse bubble outward to the nearest visible container
      * row. Workspace/folder rows breathe on their icon (drop-shadow glow in
      * the status color; a hidden/no icon falls back to the official StateDot);
      * session-group rows carry a breathing StateDot in front of the label.
-     * Colors mirror the official dots: warning amber > ongoing blue > done
-     * green, so the glow always matches the lamp it relays.
+     * Running rings stay on their own session rows.
      */
     const PULSE_RANK = { warning: 4, error: 3, ongoing: 2, done: 1 }
     const PULSE_COLORS = { warning: '#d29922', error: '#f85149', ongoing: '#5b8def', done: '#3fb950' }
@@ -3199,13 +3178,11 @@ window.__ModuleLoader__.load({
       }, children)
     }
 
-    // RUNNING deliberately stays on the session row itself (its official ring
-    // breathes blue there) and does NOT bubble outward — the user found the
-    // ongoing relay noisy. Only pending-amber and done-green propagate.
+    // Relay pending, failed and unread indicators to a collapsed parent.
     const relayStateOf = (row) => {
       // Pulse relay runs outside any renderer seat, so it has no translator:
       // the label falls back to the official key and only the state matters.
-      const primary = primaryStatusOf(sessionStatusesOf(row))
+      const primary = primaryStatusOf(sessionStatusesOf(row.archived ? { ...row, completed: false } : row))
       const s = primary && primary.state !== 'idle' ? primary.state : null
       return s === 'ongoing' ? null : s
     }
@@ -3501,7 +3478,7 @@ window.__ModuleLoader__.load({
       // a blank row copies nothing.
       const hoverCard = typeof ui.HoverCard === 'function' && sessionActions && typeof sessionActions.hoverBody === 'function'
       let row = E('div', {
-        className: cls('bw-row', 'bw-session-row', 'bw-sessionRow', current && 'bw-row-current',
+        className: cls('bw-row', 'bw-session-row', 'bw-sessionRow', current && 'bw-row-current', menuOpen && 'menu-open',
           node.archived && 'bw-row-archived',
           selecting && 'bw-selecting', selected && 'bw-row-selected',
           excerpt ? 'bw-session-with-excerpt' : null,
@@ -3566,7 +3543,7 @@ window.__ModuleLoader__.load({
             ? E('span', { 'aria-hidden': true }, primary.trailingLabel)
             : timeLabel(node.updatedAt, now, t)) : null,
         trailingNode,
-        !node.blank && node.pinned ? E('span', { className: 'bw-pin-indicator', role: 'img', 'aria-label': pinnedTitle || undefined, title: pinnedTitle || undefined }, icon('IconPinFillRegular', 13)) : null,
+        !node.blank && node.pinned ? E('span', { className: 'bw-pin-indicator', role: 'img', 'aria-label': pinnedTitle || undefined, title: pinnedTitle || undefined }, icon('IconPinFillRegular', 14)) : null,
         strip,
         excerpt || null,
       )
@@ -3664,13 +3641,13 @@ window.__ModuleLoader__.load({
         onClose: () => { setOpen(false) },
         items: [
           { type: 'label', id: 'bw-group-by', text: t('viewOptions.groupBy') },
-          { id: 'workspace', label: t('viewOptions.byWorkspace') },
-          { id: 'workspace-tree', label: t('viewOptions.byWorkspaceTree') },
-          { id: 'flat', label: t('viewOptions.flat') },
+          { id: 'workspace', label: t('viewOptions.byWorkspace'), icon: icon('IconFolderCloseRegular', 16) },
+          { id: 'workspace-tree', label: t('viewOptions.byWorkspaceTree'), icon: icon('IconWorkspaceTreeOutlineRegular', 16) },
+          { id: 'flat', label: t('viewOptions.flat'), icon: icon('IconFlatListOutlineRegular', 16) },
           { type: 'separator', id: 'bw-order-sep' },
           { type: 'label', id: 'bw-order-by', text: t('viewOptions.orderBy') },
-          { id: 'manual', label: t('viewOptions.manualOrder') },
-          { id: 'updated', label: t('viewOptions.updatedOrder') },
+          { id: 'manual', label: t('viewOptions.manualOrder'), icon: icon('IconChevronsUpDownOutlineRegular', 16) },
+          { id: 'updated', label: t('viewOptions.updatedOrder'), icon: icon('IconClockOutlineRegular', 16) },
           ...(hasFilter ? [
             { type: 'separator', id: 'bw-filter-sep' },
             { type: 'label', id: 'bw-filter-by', text: filterLabel },
@@ -3719,13 +3696,14 @@ window.__ModuleLoader__.load({
         align: 'end',
         dense: true,
         portal: true,
+        listClassName: 'bw-view-options-menu',
         anchor: E('button', {
           type: 'button',
           className: 'bw-icon-btn',
           'aria-label': t('viewOptions.label'),
           title: t('viewOptions.label'),
           onClick: () => { setOpen(v => !v) },
-        }, icon('IconPersonalizationOutline16')),
+        }, icon('IconSlidersTwoOutlineRegular', 16)),
       })
     }
 
@@ -4299,6 +4277,116 @@ window.__ModuleLoader__.load({
         : anchor
     }
 
+    // Select by the same primary indicator as the row; live work wins over completion.
+    const statusFilters = { all: null, unread: 'done', pending: 'warning', running: 'ongoing', failed: 'error' }
+    const matchesSessionStatus = (row, filter) => {
+      if (filter === 'all') return true
+      const displayed = row.archived ? { ...row, completed: false } : row
+      return primaryStatusOf(sessionStatusesOf(displayed)).state === statusFilters[filter]
+    }
+
+    // A tab projects one root level. Its disk descendants and nested groups stay intact.
+    const workspaceScope = (tree, tab) => {
+      if (tab === 'all') return { level: tree, ids: null }
+      const level = tab === 'ungrouped'
+        ? { ...tree, folders: [], seq: tree.seq.filter(item => item.kind === 'ws') }
+        : tree.folders.find(node => node.id === tab)
+      if (!level) return { level: tree, ids: null }
+      const ids = new Set()
+      const walk = node => {
+        for (const entry of node.workspaces) {
+          ids.add(entry.workspaceId)
+          if (entry.sub) walk(entry.sub)
+        }
+        for (const folder of node.folders) walk(folder)
+      }
+      walk(level)
+      return { level, ids }
+    }
+
+    // Index matching rows once and keep the ancestry needed to reach them.
+    const statusProjection = (root, visibleRows, filter) => {
+      const rows = new Map()
+      const visit = level => {
+        let found = false
+        for (const entry of level.workspaces) {
+          const own = visibleRows(entry).filter(row => matchesSessionStatus(row, filter))
+          if ((entry.sub && visit(entry.sub)) || own.length > 0) {
+            rows.set(entry.workspaceId, own)
+            found = true
+          }
+        }
+        for (const folder of level.folders) if (visit(folder)) found = true
+        return found
+      }
+      visit(root)
+      return rows
+    }
+
+    const tabMoveOf = (tree, source, target) => {
+      if (!source || target === 'all') return null
+      const groupId = target === 'ungrouped' ? null : target
+      if ((source.groupId || null) === groupId) return null
+      if (groupId && !tree.folders.some(node => node.id === groupId)) return null
+      // A workspace nested under a disk parent belongs to another scope.
+      const level = source.groupId ? findWorkspaceGroup(tree, source.groupId) : tree
+      if (!level || !level.workspaces.some(entry => entry.workspaceId === source.workspaceId)) return null
+      return { type: 'assignWorkspace', workspaceId: source.workspaceId, groupId }
+    }
+    const findWorkspaceGroup = (level, id) => {
+      for (const child of level.folders) {
+        if (child.id === id) return child
+        const match = findWorkspaceGroup(child, id)
+        if (match) return match
+      }
+      return null
+    }
+
+    function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, setStatus, panelId, clearOver }) {
+      const [open, setOpen] = React.useState(false)
+      const statusLabel = key => t('tabs.' + key)
+      const dot = key => statusFilters[key] && typeof ui.StateDot === 'function'
+        ? E(ui.StateDot, { state: statusFilters[key] }) : null
+      const modes = ['tree', 'flat'].map(value => ({
+        value, id: panelId + '-' + value, panelId,
+        label: E('span', { className: 'bw-layout-label', title: statusLabel(value) },
+          icon(value === 'tree' ? 'IconWorkspaceTreeOutlineRegular' : 'IconFlatListOutlineRegular', 14),
+          E('span', null, statusLabel(value))),
+      }))
+      const value = flat ? 'flat' : 'tree'
+      const statusName = t('tabs.status') + ': ' + statusLabel(status)
+      const statusOptions = Object.keys(statusFilters)
+      const change = id => { setOpen(false); setStatus(id) }
+      return E('div', { className: 'bw-filters',
+        onDragOver: event => { event.stopPropagation(); clearOver() },
+        onDrop: event => { event.preventDefault(); event.stopPropagation(); clearOver() },
+      },
+        tabs.length ? E('div', { className: 'bw-tabs', role: 'group', 'aria-label': t('tabs.groups') },
+          tabs.map(({ id, name }) => {
+            const active = id === current
+            return E(ui.Pill || 'button', {
+              key: id, className: 'bw-tab', title: name, 'aria-pressed': active,
+              ...(ui.Pill ? { active } : { type: 'button' }),
+              onClick: () => select(id), ...dropProps(id, name),
+            }, E('span', null, name))
+          })) : null,
+        E('div', { className: 'bw-view-switch' },
+          typeof ui.SegmentedTabs === 'function'
+            ? E(ui.SegmentedTabs, { label: t('tabs.layout'), className: 'bw-layout', items: modes, size: 'sm', value, onChange: layout })
+            : E(SegGroup, { label: t('tabs.layout'), value, options: modes.map(m => [m.value, m.label]), onPick: layout }),
+          typeof ui.Menu === 'function' ? E(ui.Menu, {
+            open, onClose: () => setOpen(false), selectedId: status, onSelect: change,
+            items: statusOptions.map(id => ({ id, label: statusLabel(id), icon: dot(id) })),
+            align: 'end', dense: true, portal: true, className: 'bw-status-menu',
+            anchor: E('button', { type: 'button', className: 'bw-status-filter', title: statusName,
+              'aria-label': statusName, 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(v => !v),
+            }, dot(status), E('span', null, statusLabel(status)), icon('IconChevronDownOutline14', 12)),
+          }) : E('select', { value: status, 'aria-label': t('tabs.status'), onChange: e => change(e.target.value) },
+            statusOptions.map(id => E('option', { key: id, value: id }, statusLabel(id)))),
+        ),
+      )
+    }
+
     function SettingsTabList({ value, onChange, t }) {
       const items = SETTINGS_TABS.map(([tabValue, labelKey]) => ({
         value: tabValue,
@@ -4426,7 +4514,7 @@ window.__ModuleLoader__.load({
       const workspaceGroupMode = workspaceGroupModeOf(wsGroupModeRaw, wsTitleSlashRaw)
       const flatGroup = groupBy === 'flat'
 
-      const statusPulse = prefs.statusPulse !== false
+      const statusPulse = prefs.statusPulse === true
       const rowActions = prefs.rowActions !== false
       const autoStyle = prefs.autoStyle === true
       // Progressive listing quota: 0 = unlimited.
@@ -4482,6 +4570,8 @@ window.__ModuleLoader__.load({
         setting(label, E(SegGroup, { label, value, options, onPick, disabled: !!disabled }), hint)
 
       const treePanel = E(React.Fragment, null,
+        toggleSetting(t('settings.workspaceTabs'), prefs.workspaceTabs !== false,
+          value => setPref('workspaceTabs', value), t('settings.workspaceTabs.hint')),
         segSetting(t('settings.groupBy'), groupBy, [
           ['workspace', t('viewOptions.byWorkspace')],
           ['workspace-tree', t('viewOptions.byWorkspaceTree')],
@@ -5133,7 +5223,12 @@ window.__ModuleLoader__.load({
       // The name layer carries the EXPLICIT workspace groups; 'disk' keeps the
       // official folder-only view and hides that layer (the group button too).
       const workspaceSlash = workspaceGroupMode !== 'disk'
-      // Collapsible Ungrouped block (v0.21.0, issue #6); default open.
+      const tabsEnabled = prefsMap.workspaceTabs !== false
+      const previousLayout = useStore ? useStore(s => s.treeLayout) : undefined
+      const [workspaceTab, setWorkspaceTab] = React.useState('all')
+      const [statusFilter, setStatusFilter] = React.useState('all')
+      const panelId = React.useId()
+      const branchLayout = groupBy === 'flat' ? (previousLayout || 'workspace-tree') : groupBy
       const ungroupedOpen = useStore ? (useStore(s => s.ungroupedOpen) !== false) : true
       // Progressive listing (v0.21.0, issue #8): 0 means unlimited (default).
       const sessionLimit = normalizeSessionLimit(prefsMap.sessionLimit)
@@ -5151,7 +5246,7 @@ window.__ModuleLoader__.load({
       // store (immediate echo + fallback) AND, for the four Config fields, the
       // current profile's ConfigForm. Computed from the CURRENT rendered values.
       const shared = makeSharedWrites(actions, stylingMap)
-      const statusPulse = prefsMap.statusPulse !== false
+      const statusPulse = prefsMap.statusPulse === true
       // Session-action surface gate (v0.20.0): the hover quick buttons. The
       // right-click ctx menu is always on since the in-row "..." triggers
       // retired (session row v0.35.0, workspace row v0.35.1).
@@ -5539,32 +5634,17 @@ window.__ModuleLoader__.load({
       // lazily: sessionsOf is declared further down (no TDZ in a component
       // body, where everything above runs in declaration order).
       const liveSelectionIdsOf = () => {
-        if (!selection) return []
+        if (!selection || (scoped.ids && !scoped.ids.has(selection.workspaceId))) return []
         const workspace = (items || []).find((w) => w.workspaceId === selection.workspaceId)
         if (!workspace) return []
-        const live = sessionsOf(workspace).map((s) => s.id)
+        const live = visibleSessionsOf(workspace).map((s) => s.id)
         return selection.ids.filter((id) => live.indexOf(id) !== -1)
       }
       React.useEffect(() => {
-        const onKey = (event) => { if (event.key === 'Escape') dragCancelledRef.current = true }
+        const onKey = (event) => { if (event.key === 'Escape' && dragStateRef.current) dragCancelledRef.current = true }
         window.addEventListener('keydown', onKey, true)
         return () => window.removeEventListener('keydown', onKey, true)
       }, [])
-      // (v0.36.3) The 600ms group-hover auto-expand is retired: it kept
-      // opening groups under a passing cursor ("变下级会被撑开"). The
-      // deterministic reveal now lives in commitFolderMoveInto — the target
-      // group opens when the members actually land.
-      // (v0.36.4) The hover-intent arming is retired. It made the reorder
-      // slot appear only after a ~200ms rest on the band, so a normal drag
-      // across a group row showed the thin insert line and never the empty
-      // slot — the user report "还是一条蓝线,没拨开让我插入". The edge bands
-      // are 30% wide and geometrically judged, so they can answer at once.
-      // Title provenance is host-recorded: the summary projection above paints
-      // source.kind ('fallback' | 'provider' | 'user') onto every list row, so
-      // a user rename needs no local bookkeeping — the next snapshot marks it
-      // 'user' and only then does a "/" title form groups. No synthetic user
-      // title and no 20s stabilization window: rewriting the host title would
-      // pin an automatic name before its LLM replacement lands.
       const renameByUser = (sessionId, title) => {
         // A manual rename is authoritative: forget any grafted display so
         // the fresh wire title stands verbatim (no prefix re-applied).
@@ -5787,7 +5867,7 @@ window.__ModuleLoader__.load({
             leaf: rowTitleOf(id, summary),
             blank: !!summary.blank,
             running: (st && st.running !== undefined ? st.running : summary.running) === true,
-            completed: summary.completed === true || (st && st.completionUnread === true),
+            completed: unreadOf(statusMap, st, summary),
             failed: !!(st && st.completionFailed === true),
             cwd: sessionDirectoryOf(list, id),
             subagents: subCounts.get(id) || 0,
@@ -5821,7 +5901,7 @@ window.__ModuleLoader__.load({
               id,
               blank: !!summary.blank,
               running: (st && st.running !== undefined ? st.running : summary.running) === true,
-              completed: summary.completed === true || (st && st.completionUnread === true),
+              completed: unreadOf(statusMap, st, summary),
               failed: !!(st && st.completionFailed === true),
               subagents: subCounts.get(id) || 0,
               updatedAt: Number(summary.updatedAt) || 0,
@@ -5837,39 +5917,13 @@ window.__ModuleLoader__.load({
         return latestById
       }, [orderBy, items, list, currentId, archivedSet, archivedFilter, workspaceArchivedFilters, sessionAgeDays, normalizedQuery, pinnedSet, subCounts, statusMap])
 
-      // v0.47.0: every explicit group renders its OWN row. Chain compression
-      // belonged to the title-projection era, where intermediate folders were
-      // synthetic; on explicit groups it hid the parent (and with it rename /
-      // delete / move), so the merge and its preference are gone. The tree is
-      // rebuilt only from the official registry order, the group records, and
-      // the view mode.
+      // Keep the same disk ancestry when switching between tree and flat views.
       const tree = React.useMemo(() => {
-        // v0.36.11: "workspaces" (groupBy === 'workspace') turns OFF disk
-        // nesting — official semantics — but the explicit group layer stays
-        // on when the user enabled one (workspaceGroupMode !== 'disk'). A
-        // plain buildTree mode of 'slash' expresses exactly that: groups at
-        // the root, every workspace at the top, entry.sub always null.
-        const treeMode = groupBy === 'workspace' && workspaceGroupMode !== 'disk'
-          ? 'slash'
-          : workspaceGroupMode
-        const built = buildTree(items, treeMode, wsFolders, folderOrderMap, groups)
-        return orderBy === 'updated' ? orderWorkspaceTreeByRecency(built, (id) => workspaceActivityAt.get(id)) : built
-      }, [items, groupBy, workspaceGroupMode, wsFolders, folderOrderMap, groups, orderBy, workspaceActivityAt])
-      // Tree for the new-group dialog. Since v0.47.0 every group owns its
-      // row, so this is the rendered hierarchy — kept as its own memo because
-      // the dialog also needs the container nodes the sidebar folds away.
-      // Same groupBy-aware mode as the rendered tree.
-      const rawTree = React.useMemo(() => {
-        const built = buildTree(
-          items,
-          groupBy === 'workspace' && workspaceGroupMode !== 'disk' ? 'slash' : workspaceGroupMode,
-          wsFolders,
-          folderOrderMap,
-          groups,
-        )
-        return orderBy === 'updated' ? orderWorkspaceTreeByRecency(built, (id) => workspaceActivityAt.get(id)) : built
-      }, [items, groupBy, workspaceGroupMode, wsFolders, folderOrderMap, groups, orderBy, workspaceActivityAt])
-      // Disk-layer ancestry for drag semantics (same derivation as buildTree).
+        const mode = branchLayout === 'workspace' && workspaceGroupMode !== 'disk' ? 'slash' : workspaceGroupMode
+        const built = buildTree(items, mode, wsFolders, folderOrderMap, groups)
+        return orderBy === 'updated' ? orderWorkspaceTreeByRecency(built, id => workspaceActivityAt.get(id)) : built
+      }, [items, branchLayout, workspaceGroupMode, wsFolders, folderOrderMap, groups, orderBy, workspaceActivityAt])
+      const rawTree = tree
       const diskParentMap = React.useMemo(() => diskParentMapOf(items), [items])
 
       /** Browser-local flat session order for one workspace (fallback channel). */
@@ -5892,7 +5946,7 @@ window.__ModuleLoader__.load({
             leaf: rowTitleOf(id, summary),
             blank: !!summary.blank,
             running: (st && st.running !== undefined ? st.running : summary.running) === true,
-            completed: summary.completed === true || (st && st.completionUnread === true),
+            completed: unreadOf(statusMap, st, summary),
             failed: !!(st && st.completionFailed === true),
             cwd: sessionDirectoryOf(list, id),
             subagents: subCounts.get(id) || 0,
@@ -6138,9 +6192,30 @@ window.__ModuleLoader__.load({
         }
       }
       const searching = normalizedQuery !== ''
-      // Age-filtered view of a workspace: the single source shared by the row
-      // list, its count badge and the "only archived" visibility test.
-      const visibleSessionsOf = (workspace) => filterSessionsByAge(sessionsOf(workspace), sessionAgeDays, currentId, searching)
+      const showFilters = tabsEnabled && !searchOpen && query === ''
+      const hasTabs = workspaceSlash && tree.folders.length > 0
+      const tabs = hasTabs ? [
+        { id: 'all', name: t('tabs.all') },
+        ...tree.folders.map(node => ({ id: node.id, name: folderLabelOf(node) })),
+        { id: 'ungrouped', name: t('tabs.ungrouped') },
+      ] : []
+      const selectedTab = hasTabs && tabs.some(tab => tab.id === workspaceTab) ? workspaceTab : 'all'
+      const activeTab = showFilters ? selectedTab : 'all'
+      const activeStatus = showFilters ? statusFilter : 'all'
+      const filtering = activeStatus !== 'all'
+      const scoped = React.useMemo(() => workspaceScope(tree, activeTab), [tree, activeTab])
+      const ageVisible = workspace => filterSessionsByAge(sessionsOf(workspace), sessionAgeDays, currentId, searching)
+      const filteredRows = filtering ? statusProjection(scoped.level, ageVisible, activeStatus) : null
+      const visibleSessionsOf = workspace => filteredRows ? (filteredRows.get(workspace.workspaceId) || []) : ageVisible(workspace)
+      const visibleLoose = scoped.ids ? [] : ungrouped.filter(row => matchesSessionStatus(row, activeStatus))
+      const resetFilters = () => { clearSelection(); setWorkspaceTab('all'); setStatusFilter('all') }
+      React.useEffect(() => {
+        if (!tabsEnabled) { setWorkspaceTab('all'); setStatusFilter('all') }
+        else if (selectedTab !== workspaceTab) setWorkspaceTab(selectedTab)
+      }, [tabsEnabled, selectedTab, workspaceTab])
+      React.useLayoutEffect(() => {
+        if (treeRef.current) treeRef.current.scrollTop = 0
+      }, [activeTab, activeStatus, groupBy])
 
       /* --------------------- status breathing relay -------------------- */
 
@@ -6191,9 +6266,9 @@ window.__ModuleLoader__.load({
         return best
       }
 
-      const folderExpanded = (path) => (expandedMap ? expandedMap[path] !== false : true)
-      const sessionsOpenOf = (workspaceId) => (sessionsExpandedMap ? sessionsExpandedMap[workspaceId] !== false : true)
-      const sessionGroupOpen = (key) => (sessionGroupsMap ? sessionGroupsMap[key] !== false : true)
+      const folderExpanded = (path) => filtering || (expandedMap ? expandedMap[path] !== false : true)
+      const sessionsOpenOf = (workspaceId) => filtering || (sessionsExpandedMap ? sessionsExpandedMap[workspaceId] !== false : true)
+      const sessionGroupOpen = (key) => filtering || (sessionGroupsMap ? sessionGroupsMap[key] !== false : true)
 
       // Keyboard triggers carry clientX/clientY = 0. Mirror the shared menu's
       // own trigger: (0,0) anchors the popup at the focused row's bottom-left
@@ -6671,6 +6746,8 @@ window.__ModuleLoader__.load({
       })
       const beginDrag = (next) => {
         clearDropVisual()
+        dragCancelledRef.current = false
+        dragDroppedRef.current = false
         dragStateRef.current = next
         setDrag(next)
       }
@@ -6714,41 +6791,7 @@ window.__ModuleLoader__.load({
         }
       }, [drag === null])
 
-      // Geometry helpers shared by both reorder targets. v0.36.4 judges in
-      // v0.36.4 geometry: an open reorder slot (bw-slot-above / -below) pads
-      // the row open by one logical row (padding, so the box grows to two
-      // rows). Judge the pointer against the row's ORIGINAL position, not the
-      // padded box: the original position is the half its content did NOT
-      // slide into — the pad above for a before-slot, the remaining content
-      // box for an after-slot. Judging there keeps a still pointer from
-      // flipping the slot the moment it opens (the reported "抽搐"), while
-      // still letting the pointer cross the original midpoint to switch
-      // direction — the padded half answers null instead of a stale band.
-      const originalBoxOf = (el) => {
-        const rect = el.getBoundingClientRect()
-        const classes = el.classList
-        // Padding only exists while a reorder slot is open; the common hover
-        // path needs no computed-style read at all.
-        if (!classes || (!classes.contains('bw-slot-above') && !classes.contains('bw-slot-below'))) {
-          return { top: rect.top, bottom: rect.bottom }
-        }
-        const style = getComputedStyle(el)
-        const padTop = parseFloat(style.paddingTop) || 0
-        const padBottom = parseFloat(style.paddingBottom) || 0
-        if (padTop > 0) return { top: rect.top, bottom: rect.top + padTop }
-        if (padBottom > 0) return { top: rect.top, bottom: rect.bottom - padBottom }
-        return { top: rect.top, bottom: rect.bottom }
-      }
-      // null = the pointer sits in the half the open slot vacated: the caller
-      // keeps its current drop target instead of re-deciding on geometry that
-      // only exists because of that slot.
-      // v0.36.5 MIXED LEVEL SEQUENCE. buildTree attaches a `seq` to every
-      // level (group rows and BARE workspace rows interleaved by the
-      // persisted folderOrder, whose tokens may be a group name or
-      // "w:<workspaceId>"); chain-compressed nodes carry no seq and keep the
-      // historical folders-then-workspaces order. Both the renderer and the
-      // reorder commit read the SAME sequence, so what the user sees is what
-      // the drop edits.
+      // The rendered and sortable order must agree on mixed workspace/group levels.
       const levelSeqOf = (level) => (level && Array.isArray(level.seq))
         ? level.seq
         : [
@@ -6757,20 +6800,14 @@ window.__ModuleLoader__.load({
         ]
       const levelTokenOf = (item) => item.kind === 'ws' ? 'w:' + item.entry.workspaceId : item.node.name
       const rowHalf = (event) => {
-        const box = originalBoxOf(event.currentTarget)
+        const box = event.currentTarget.getBoundingClientRect()
         const y = event.clientY
         if (y < box.top || y > box.bottom) return null
         return y < (box.top + box.bottom) / 2 ? 'before' : 'after'
       }
-      // Three-band targeting for group rows (react-arborist style): the
-      // outer 30% of the CONTENT means "reorder against this group", the
-      // middle 40% means "drop into" — so move-into (the framed highlight)
-      // is easy to hit and reorder never swallows the pointer. v0.36.3
-      // widened the bands from a quarter: at 25% they were 8.5px on a 34px
-      // row and practically unhittable (every drop landed "into" instead
-      // of reordering beside).
+      // Group edges reorder; the middle 40% assigns membership without moving the target.
       const rowZone = (event) => {
-        const box = originalBoxOf(event.currentTarget)
+        const box = event.currentTarget.getBoundingClientRect()
         const y = event.clientY
         if (y < box.top || y > box.bottom) return null
         const h = box.bottom - box.top
@@ -6779,18 +6816,6 @@ window.__ModuleLoader__.load({
         if (rel < 0.3) return 'before'
         if (rel > 0.7) return 'after'
         return 'into'
-      }
-      // v0.36.10: TRUE when the pointer sits in the row's ORIGINAL content
-      // box (a possibly-open slot's padding excluded). While this row holds
-      // a reorder slot the padding band keeps the slot verdict, and the
-      // content box re-judges the three bands — that is what keeps the
-      // INTO middle reachable after a slot opened. The old slotOpen lock
-      // answered before/after forever, so a pointer that entered through an
-      // edge band could never reach the middle: "拖到另一个下面(嵌套)" was
-      // unreachable through the natural approach path.
-      const pointerInRowBox = (event) => {
-        const box = originalBoxOf(event.currentTarget)
-        return event.clientY >= box.top && event.clientY <= box.bottom
       }
       const dragMatches = (kind) => drag !== null && drag.kind === kind
       const canDragWorkspace = typeof insertWorkspaceBefore === 'function'
@@ -7046,10 +7071,7 @@ window.__ModuleLoader__.load({
           }
         },
         onDragOver: (event) => {
-          const slotOpen = drag !== null && drag.over !== null && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after')
-          const zone = slotOpen
-            ? (pointerInRowBox(event) ? rowZone(event) : rowHalf(event))
-            : rowZone(event)
+          const zone = rowZone(event)
           const isFolder = dragMatches('folder')
           const isWorkspace = dragMatches('workspace')
           if (isFolder) {
@@ -7068,14 +7090,7 @@ window.__ModuleLoader__.load({
           if (zone !== 'into' && zone !== null && (isFolder
             ? recencyReorderBlocked(groupParent(drag.source.id), groupParent(idPath))
             : recencyReorderBlocked(drag.source.groupId, groupParent(idPath)))) { clearDragOver(); return }
-          if (zone === null) {
-            if (drag.over && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after')) {
-              event.preventDefault()
-              event.stopPropagation()
-              try { event.dataTransfer.dropEffect = 'move' } catch { }
-            }
-            return
-          }
+          if (zone === null) { clearOver('folder', idPath); return }
           event.preventDefault()
           event.stopPropagation()
           try { event.dataTransfer.dropEffect = 'move' } catch { }
@@ -7387,9 +7402,7 @@ window.__ModuleLoader__.load({
           }
         },
         onDragOver: (event) => {
-          const over = drag === null ? null : drag.over
-          const holdingSlot = over !== null && over.kind === 'sgroup' && over.target === path && (over.zone === 'before' || over.zone === 'after')
-          const zone = holdingSlot ? (pointerInRowBox(event) ? rowZone(event) : rowHalf(event)) : rowZone(event)
+          const zone = rowZone(event)
           if (dragMatches('session')) {
             if (!sessionSlash || drag.source.workspaceId !== workspaceId || zone === null) return
             event.preventDefault()
@@ -7435,10 +7448,32 @@ window.__ModuleLoader__.load({
       })
 
       /* ---------------------- group drop target ----------------------- */
-      // The header's "New group" button doubles as a drop zone: dropping a
-      // workspace/session row on it opens the move dialog with that row
-      // locked and the group name empty. The drag state machine is reused —
-      // `over.kind === 'newgroup'` is the one non-row drop target.
+      const tabDropProps = (id, name) => ({
+        'data-bw-drop-key': 'tab:' + id,
+        onDragOver: event => {
+          if (!dragMatches('workspace') || !tabMoveOf(tree, drag.source, id)) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+          setDragOver({ kind: 'tab', target: id }, event)
+        },
+        onDragLeave: event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) clearOver('tab', id)
+        },
+        onDrop: event => {
+          if (!dragMatches('workspace') || dragCancelledRef.current) return
+          const op = tabMoveOf(tree, drag.source, id)
+          if (!op) return
+          event.preventDefault()
+          event.stopPropagation()
+          dragDroppedRef.current = true
+          endDrag()
+          commitGroupOps([op]).then(ok => {
+            if (!ok) { setErrorText(t('group.saveFailed')); return }
+            setCopyNotice(prev => ({ seq: (prev?.seq || 0) + 1, ok: true, text: t('tabs.moved', { name }) }))
+          }).catch(fail)
+        },
+      })
 
       const groupDropEvents = {
         onDragOver: (event) => {
@@ -7547,7 +7582,7 @@ window.__ModuleLoader__.load({
         // row keeps its count badge); an open one shows the full session tree.
         if (!searching && !sessionsOpenOf(workspace.workspaceId)) return []
         const full = visibleSessionsOf(workspace)
-        if (full.length === 0 && sessionGroupsOf(getGroupState(), workspace.workspaceId).length === 0) return []
+        if (full.length === 0 && (filtering || sessionGroupsOf(getGroupState(), workspace.workspaceId).length === 0)) return []
         // Issue #8 progressive listing, two independent axes on top of the
         // quota: "extra" is this workspace's progressive reveal (every "Show
         // more" adds SESSION_PREVIEW_STEP rows; Infinity = everything, the
@@ -7555,8 +7590,8 @@ window.__ModuleLoader__.load({
         // total quota. Search and an exhausted reveal both bypass the quota.
         const id = workspace.workspaceId
         const extra = limitLifted[id] ?? 0
-        const limited = limitSessionsForRender(full, sessionLimit, searching || extra === Infinity, currentId, extra, countActive)
-        const showLess = !searching && extra > 0 && limited.hidden === 0
+        const limited = limitSessionsForRender(full, sessionLimit, searching || filtering || extra === Infinity, currentId, extra, countActive)
+        const showLess = !searching && !filtering && extra > 0 && limited.hidden === 0
           && limitSessionsForRender(full, sessionLimit, false, currentId, 0, countActive).hidden > 0
         const fullTree = buildSessionTree(full, sessionSlash, sessFolders, id, sessionGroupOrderMap)
         const limitedTree = buildSessionTree(limited.rows, sessionSlash, sessFolders, id, sessionGroupOrderMap)
@@ -7598,6 +7633,7 @@ window.__ModuleLoader__.load({
         if (!view) return []
         const out = []
         for (const group of view.groups) {
+          if (filtering && !countSessionTree(group)) continue
           const key = workspaceId + '|' + group.path
           const open = searching || sessionGroupOpen(key)
           const groupDepth = depth + 1
@@ -7608,7 +7644,7 @@ window.__ModuleLoader__.load({
             expanded: open,
             pulse: (statusPulse && !open) ? nodePulseOf(group) : null,
             count: countSessionTree(group),
-            onToggle: () => { if (!searching) actions.setSessionGroupExpanded(key, !open) },
+            onToggle: () => { if (!searching && !filtering) actions.setSessionGroupExpanded(key, !open) },
             onContextMenu: (e) => openCtx('sgroup', { workspaceId, path: group.path, name: group.name }, e),
             dragEvents: sgroupDropEvents(workspaceId, group.path),
             custStyle: rowStyleOf('group:' + group.id),
@@ -7673,6 +7709,7 @@ window.__ModuleLoader__.load({
       const archivedOnly = archivedFilter === 'only'
       const workspaceVisible = (workspace) => {
         if (!workspace) return false
+        if (filtering) return filteredRows.has(workspace.workspaceId)
         if (effectiveArchivedFilterOf(workspace) !== 'only') return true
         if (Array.isArray(workspace.sessionIds) && visibleSessionsOf(workspace).length > 0) return true
         // Keep an EMPTY workspace that carries its own "only archived"
@@ -7737,7 +7774,7 @@ window.__ModuleLoader__.load({
           sessionsOpen: searching ? true : sessionsOpenOf(workspace.workspaceId),
           currentInside: wsHasCurrent(workspace),
           onToggle: () => {
-            if (searching) return
+            if (searching || filtering) return
             const open = sessionsOpenOf(workspace.workspaceId)
             if (open) clearBranchSessionLimits(workspace)
             actions.setSessionsExpanded(workspace.workspaceId, !open)
@@ -7838,7 +7875,7 @@ window.__ModuleLoader__.load({
         if (node.kind === 'ws') return renderWorkspaceEntry({ workspace: node.workspace }, depth, wsPulseOf(node.workspace))
         // Archived-only view: a group whose Workspaces all lost their archived
         // Sessions is as empty as they are (see countVisibleAt).
-        if (archivedOnly && countVisibleAt(node) === 0) return []
+        if ((archivedOnly || filtering) && countVisibleAt(node) === 0) return []
         // idPath disambiguates same-named name groups living in different
         // disk levels; path stays the semantic key (rename prefix logic).
         const idPath = node.idPath || node.path
@@ -7848,7 +7885,7 @@ window.__ModuleLoader__.load({
           node,
           depth,
           expanded,
-          onToggle: () => { if (!searching) actions.setExpanded(idPath, !expanded) },
+          onToggle: () => { if (!searching && !filtering) actions.setExpanded(idPath, !expanded) },
           onContextMenu: (e) => openCtx('folder', { path: node.path, name: node.name, idPath, scope: node.scope }, e),
           dragEvents: folderDropEvents(idPath, node.path, node),
           custStyle: rowStyleOf('group:' + idPath),
@@ -7872,13 +7909,13 @@ window.__ModuleLoader__.load({
       // account — as one depth-0 list. Rows keep their FULL title (no leaf
       // split, no levels), and render through the workspaceId-less path,
       // which carries no drag anchors by construction.
-      const renderFlatRows = (sessionAgeDays = 0, searching = false) => {
+      const renderFlatRows = (scope, loose) => {
         const rows = []
-        for (const workspace of items || []) rows.push(...sessionsOf(workspace))
-        rows.push(...ungrouped)
-        // sessionsOf() sorts inside one workspace; flat mode needs one global
-        // recency sort, including the Ungrouped bucket (not per-workspace runs).
-        const visible = filterSessionsByAge(rows, sessionAgeDays, currentId, searching)
+        for (const workspace of items || []) {
+          if (!scope.ids || scope.ids.has(workspace.workspaceId)) rows.push(...visibleSessionsOf(workspace))
+        }
+        rows.push(...filterSessionsByAge(loose, sessionAgeDays, currentId, searching))
+        const visible = rows
         const ordered = orderBy === 'updated' ? orderSessionsByRecency(visible, currentId) : visible
         // A flat row has no reorder scope, but a batch pick still belongs to
         // the workspace that OWNS the session — the checkbox and the hit target
@@ -7893,16 +7930,16 @@ window.__ModuleLoader__.load({
       }
       const renderUngroupedBlock = () => {
         const rows = []
-        const visible = filterSessionsByAge(ungrouped, sessionAgeDays, currentId, searching)
+        const visible = filterSessionsByAge(visibleLoose, sessionAgeDays, currentId, searching)
         if (visible.length > 0) {
           // Issue #6: the Ungrouped bucket folds like every other group row
           // (chevron + live count); search keeps it expanded.
-          const open = searching || ungroupedOpen
+          const open = searching || filtering || ungroupedOpen
           rows.push(E('div', {
             key: 'ungrouped-label',
             className: 'bw-row bw-sgroup-row',
             style: { '--bw-indent': '0px' },
-            onClick: () => { if (!searching && actions && typeof actions.setUngroupedOpen === 'function') actions.setUngroupedOpen(!open) },
+            onClick: () => { if (!searching && !filtering && actions && typeof actions.setUngroupedOpen === 'function') actions.setUngroupedOpen(!open) },
             role: 'treeitem',
             'aria-expanded': open,
           },
@@ -7953,48 +7990,26 @@ window.__ModuleLoader__.load({
             }, t('search.showMoreContent')))
           }
         }
-      } else if (groupBy === 'flat') {        bodyRows.push(...renderFlatRows(sessionAgeDays, searching))
-      } else if (groupBy === 'workspace') {
-        if (workspaceGroupMode === 'disk') {
-          // Official 'workspace' mode (v0.13): one level — every workspace at
-          // the root, no name groups, no disk nesting, no chain compression.
-          // Session rows keep the slash toggle; disk-nested children do not
-          // recurse here because raw items carry no .sub level.
-          // flatWorkspaceEntry, never the raw item: see its note — the raw
-          // one has no `leaf` and the row would render nameless.
-          const flatWorkspaces = orderBy === 'updated'
-            ? orderWorkspaceListByRecency(items, (id) => workspaceActivityAt.get(id))
-            : (items || [])
-          for (const workspace of flatWorkspaces) {
-            bodyRows.push(...renderWorkspaceEntry({ workspace: flatWorkspaceEntry(workspace) }, 0, wsPulseOf(workspace)))
-          }
-        } else {
-          // v0.36.11: with a NAME layer enabled (disk-slash / slash), the
-          // official scatter contradicts the user's mental model — the name
-          // tree the sidebar has been rendering all along should stay a tree,
-          // just lifted to the root (disk nesting OFF = 'slash' mode in the
-          // tree memo above). Same render loop as the tree branch below:
-          // mixed sequence, drag events, ungrouped block all apply.
-          for (const item of levelSeqOf(tree)) {
-            bodyRows.push(...(item.kind === 'ws'
-              ? renderWorkspaceEntry({ workspace: item.entry }, 0, wsPulseOf(item.entry))
-              : renderPlainFolder(item.node, 0)))
-          }
+      } else if (groupBy === 'flat') {
+        bodyRows.push(...renderFlatRows(scoped, visibleLoose))
+      } else if (groupBy === 'workspace' && workspaceGroupMode === 'disk') {
+        const flatWorkspaces = orderBy === 'updated'
+          ? orderWorkspaceListByRecency(items, id => workspaceActivityAt.get(id))
+          : (items || [])
+        for (const workspace of flatWorkspaces) {
+          bodyRows.push(...renderWorkspaceEntry({ workspace: flatWorkspaceEntry(workspace) }, 0, wsPulseOf(workspace)))
         }
         bodyRows.push(...renderUngroupedBlock())
       } else {
-        for (const item of levelSeqOf(tree)) {
-          bodyRows.push(...(item.kind === 'ws'
-            ? renderWorkspaceEntry({ workspace: item.entry }, 0, wsPulseOf(item.entry))
-            : renderPlainFolder(item.node, 0)))
-        }
-        bodyRows.push(...renderUngroupedBlock())
+        bodyRows.push(...renderLevelRows(scoped.level, 0), ...renderUngroupedBlock())
       }
       const isEmpty = bodyRows.length === 0
-      if (isEmpty) {
-        // rc.2 names the archived-only state and offers the way back
-        // (official EmptySessions): the filter is a mode the user can get
-        // stuck in, so the empty body explains it and leaves in one click.
+      if (isEmpty && (filtering || scoped.ids)) {
+        bodyRows = [E('div', { key: 'empty', className: 'bw-empty' },
+          E('div', null, t('tabs.empty')),
+          E('button', { type: 'button', className: 'bw-empty-action', onClick: resetFilters }, t('tabs.reset')),
+        )]
+      } else if (isEmpty) {
         bodyRows = archivedOnly && !searching
           ? [E('div', { key: 'empty', className: 'bw-empty' },
               E('div', null, shippedText('empty.noneArchived', t('empty.noneArchived'))),
@@ -8015,7 +8030,7 @@ window.__ModuleLoader__.load({
         if (!el || typeof el !== 'object') return el
         const rowKey = el.key != null ? String(el.key) : 'row-' + index
         bodyRowKeys.push(rowKey)
-        return React.cloneElement(el, { 'data-row-key': rowKey, dataRowKey: rowKey })
+        return React.cloneElement(el, typeof el.type === 'string' ? { 'data-row-key': rowKey } : { dataRowKey: rowKey })
       })
 
       /* ------------------------- context menu ------------------------ */
@@ -8937,86 +8952,110 @@ window.__ModuleLoader__.load({
                 }, icon('IconCloseOutline16', 12)),
               )
             : null,
-        E('div', { className: 'bw-header' },
+        E('div', { className: cls('bw-header', (searchOpen || query !== '') && 'bw-header-searching'), 'data-sidebar-workspace-header': '' },
           E('div', { className: 'bw-header-title' }, t('title')),
-          // Group discoverability: an ICON entry point (v0.17.0 — it used to be
-          // a text button, which crowded the header) that doubles as the row-drop
-          // zone. Its tooltip names the layer(s) the button can actually create
-          // into; the click opens the NEW-group dialog, not the move dialog.
-          (workspaceSlash || sessionSlash) ? E('button', {
-            type: 'button',
-            className: cls('bw-icon-btn', 'bw-newgroup-btn'),
-            'data-bw-drop-key': 'newgroup',
-            'aria-label': newGroupLabel(),
-            title: newGroupLabel(),
-            onClick: () => setDialog({ kind: 'group-new', layer: defaultNewGroupLayer() }),
-            ...groupDropEvents,
-          }, icon('IconFolderOpen16', 16)) : null,
-          (searchOpen || query !== '') ? E('input', {
-            ref: searchInputRef,
-            className: 'bw-input',
-            style: { width: 130, flex: 'none' },
-            value: query,
-            autoFocus: true,
-            placeholder: t('search.placeholder'),
-            onChange: (e) => setQuery(e.target.value),
-            onKeyDown: (e) => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false) } },
-            onBlur: () => { if (query === '') setSearchOpen(false) },
-          }) : null,
-          E(ViewOptionsMenu, {
-            groupBy,
-            orderBy,
-            sessionSlash,
-            sessionPosition,
-            archivedFilter,
-            workspaceGroupMode,
-            onPick: (kind, value) => { if (kind === 'groupBy') actions.setGroupBy(value); else actions.setOrderBy(value) },
-            onSessionPositionPick: (value) => { if (actions && typeof actions.setSessionPosition === 'function') actions.setSessionPosition(value) },
-            onFilterPick: (value) => { if (actions && typeof actions.setArchivedFilter === 'function') actions.setArchivedFilter(value) },
-            onWsGroupPick: (value) => { if (actions && typeof actions.setWorkspaceGroupMode === 'function') actions.setWorkspaceGroupMode(value) },
-            ot: officialT,
-            onToggle: (key, value) => { if (key === 'sessionTitleSlash') actions.setSessionTitleSlash(value) },
-            t,
-          }),
-          E('button', {
-            type: 'button',
-            className: 'bw-icon-btn',
-            'aria-label': shortcutLabel(t('search.placeholder'), 'session.search'),
-            'aria-keyshortcuts': shortcutAria('session.search'),
-            title: shortcutLabel(t('search.placeholder'), 'session.search'),
-            onClick: () => setSearchOpen(v => !v),
-          }, icon('IconSearchOutline16')),
-          flowAvailable ? E('button', {
-            type: 'button',
-            className: 'bw-icon-btn',
-            'aria-label': shortcutLabel(t('add'), 'workspace.add'),
-            'aria-keyshortcuts': shortcutAria('workspace.add'),
-            title: shortcutLabel(t('add'), 'workspace.add'),
-            onClick: startAddFlow,
-            disabled: flowBusy || !!(shortcutStateOf && shortcutStateOf.directoryBusy),
-          }, icon('IconProjectAddOutline16')) : null,
-          headerActionSeats.length > 0 && !(searchOpen || query !== '') ? E('div', {
-            className: 'bw-header-actions',
-            'data-slot': 'sidebar.workspaces.header.action',
-            style: { '--bw-header-action-count': String(Math.max(headerActionSeats.length, Number(headerActionCount) || 0)) },
-          }, headerActionSeats.map((seat, index) => E(QuietBoundary, { key: 'header-action-' + index }, E('div', {
-            'data-slot-item': '',
-            'data-plugin': seat.module || '',
-            style: { display: 'contents' },
-          }, E(ShippedSeatOccupant, {
-            seat,
-            ownerProps: {
-              busy: flowBusy || !!(dialog && dialog.kind === 'add-flow') || !!(shortcutStateOf && shortcutStateOf.directoryBusy),
-              addWorkspace: adoptHeaderWorkspace,
-            },
-            standardProps: typeof renderFactorySlot === 'function' ? { renderFactorySlot } : null,
-            t: seat.t,
-          }))))) : null,
+          // Official inline search: expanding takes the whole toolbar row and
+          // hides the title and the trailing action cluster.
+          (searchOpen || query !== '') ? E('div', { className: 'bw-search' },
+            E('button', {
+              type: 'button',
+              className: 'bw-search-btn',
+              'aria-label': shortcutLabel(t('search.placeholder'), 'session.search'),
+              'aria-keyshortcuts': shortcutAria('session.search'),
+              title: shortcutLabel(t('search.placeholder'), 'session.search'),
+              onClick: () => { setFocusPending(true) },
+            }, icon('IconSearchOutlineRegular', 11)),
+            E('input', {
+              ref: searchInputRef,
+              className: 'bw-search-input',
+              type: 'text',
+              value: query,
+              autoFocus: true,
+              placeholder: t('search.placeholder'),
+              onChange: (e) => setQuery(e.target.value),
+              onKeyDown: (e) => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false) } },
+              onBlur: () => { if (query === '') setSearchOpen(false) },
+            }),
+            E('button', {
+              type: 'button',
+              className: 'bw-search-clear',
+              'aria-label': t('close'),
+              title: t('close'),
+              onClick: () => { setQuery(''); setSearchOpen(false) },
+            }, icon('IconCloseFillRegular', 14)),
+          ) : null,
+          E('div', { className: 'bw-header-tools' },
+            // Group discoverability: an ICON entry point (v0.17.0 — it used to be
+            // a text button, which crowded the header) that doubles as the row-drop
+            // zone. Its tooltip names the layer(s) the button can actually create
+            // into; the click opens the NEW-group dialog, not the move dialog.
+            (workspaceSlash || sessionSlash) ? E('button', {
+              type: 'button',
+              className: cls('bw-icon-btn', 'bw-newgroup-btn'),
+              'data-bw-drop-key': 'newgroup',
+              'aria-label': newGroupLabel(),
+              title: newGroupLabel(),
+              onClick: () => setDialog({ kind: 'group-new', layer: defaultNewGroupLayer() }),
+              ...groupDropEvents,
+            }, icon('IconFolderOpen16', 16)) : null,
+            (searchOpen || query !== '') ? null : E('button', {
+              type: 'button',
+              className: 'bw-icon-btn',
+              'aria-label': shortcutLabel(t('search.placeholder'), 'session.search'),
+              'aria-keyshortcuts': shortcutAria('session.search'),
+              title: shortcutLabel(t('search.placeholder'), 'session.search'),
+              onClick: () => { setSearchOpen(true); setFocusPending(true) },
+            }, icon('IconSearchOutlineRegular', 14)),
+            E(ViewOptionsMenu, {
+              groupBy,
+              orderBy,
+              sessionSlash,
+              sessionPosition,
+              archivedFilter,
+              workspaceGroupMode,
+              onPick: (kind, value) => { if (kind === 'groupBy') actions.setGroupBy(value); else actions.setOrderBy(value) },
+              onSessionPositionPick: (value) => { if (actions && typeof actions.setSessionPosition === 'function') actions.setSessionPosition(value) },
+              onFilterPick: (value) => { if (actions && typeof actions.setArchivedFilter === 'function') actions.setArchivedFilter(value) },
+              onWsGroupPick: (value) => { if (actions && typeof actions.setWorkspaceGroupMode === 'function') actions.setWorkspaceGroupMode(value) },
+              ot: officialT,
+              onToggle: (key, value) => { if (key === 'sessionTitleSlash') actions.setSessionTitleSlash(value) },
+              t,
+            }),
+            flowAvailable ? E('button', {
+              type: 'button',
+              className: 'bw-icon-btn',
+              'aria-label': shortcutLabel(t('add'), 'workspace.add'),
+              'aria-keyshortcuts': shortcutAria('workspace.add'),
+              title: shortcutLabel(t('add'), 'workspace.add'),
+              onClick: startAddFlow,
+              disabled: flowBusy || !!(shortcutStateOf && shortcutStateOf.directoryBusy),
+            }, icon('IconProjectAddOutline16')) : null,
+            headerActionSeats.length > 0 && !(searchOpen || query !== '') ? E('div', {
+              className: 'bw-header-actions',
+              'data-slot': 'sidebar.workspaces.header.action',
+              style: { '--bw-header-action-count': String(Math.max(headerActionSeats.length, Number(headerActionCount) || 0)) },
+            }, headerActionSeats.map((seat, index) => E(QuietBoundary, { key: 'header-action-' + index }, E('div', {
+              'data-slot-item': '',
+              'data-plugin': seat.module || '',
+              style: { display: 'contents' },
+            }, E(ShippedSeatOccupant, {
+              seat,
+              ownerProps: {
+                busy: flowBusy || !!(dialog && dialog.kind === 'add-flow') || !!(shortcutStateOf && shortcutStateOf.directoryBusy),
+                addWorkspace: adoptHeaderWorkspace,
+              },
+              standardProps: typeof renderFactorySlot === 'function' ? { renderFactorySlot } : null,
+              t: seat.t,
+            }))))) : null,
+          ),
         ),
-        // Batch bar (v0.44.0, issue #29): the selection gesture's console. It
-        // only exists while rows are picked up, and it names the count plus
-        // the two verbs that make the gesture worth doing — file them into a
-        // group, or put them back down.
+        showFilters ? E(WorkspaceFilters, {
+          t, tabs, current: activeTab, panelId, flat: groupBy === 'flat', status: activeStatus,
+          select: id => { if (id !== activeTab) { clearSelection(); setWorkspaceTab(id) } },
+          layout: mode => actions.setGroupBy(mode === 'flat' ? 'flat' : branchLayout),
+          setStatus: value => { clearSelection(); setStatusFilter(value) },
+          dropProps: tabDropProps, clearOver: clearDragOver,
+        }) : null,
         batchCount > 0 ? E('div', { className: 'bw-batch-bar', role: 'region', 'aria-label': t('batch.title') },
           E('span', { className: 'bw-batch-count' }, t('batch.count', { n: batchCount })),
           E('button', {
@@ -9043,9 +9082,9 @@ window.__ModuleLoader__.load({
           ready: drag === null,
           // View-replacing switches (search, filter, density, count) settle
           // instead of gliding — official resetKey semantics.
-          resetKey: JSON.stringify([density, showCount, searching, archivedOnly, normalizedQuery]),
+          resetKey: JSON.stringify([density, showCount, searching, archivedOnly, normalizedQuery, activeTab, activeStatus, groupBy]),
           innerRef: treeRef,
-          attrs: { 'data-bw-density': density, ...(showCount ? { 'data-bw-count': '' } : {}), ...(currentHighlightAttr ? { 'data-bw-current-highlight': currentHighlightAttr } : {}) },
+          attrs: { id: panelId, 'data-bw-density': density, ...(showCount ? { 'data-bw-count': '' } : {}), ...(currentHighlightAttr ? { 'data-bw-current-highlight': currentHighlightAttr } : {}) },
         }, bodyRows),
         dialogElement,
         (ctx !== null && typeof ui.Menu === 'function') ? E(ui.Menu, {

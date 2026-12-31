@@ -4197,12 +4197,40 @@ window.__ModuleLoader__.load({
       return primaryStatusOf(sessionStatusesOf(displayed)).state
     }
 
-    // A tab projects one root level. Its disk descendants and nested groups stay intact.
-    const workspaceScope = (tree, tab) => {
+    const workspaceTabPrefix = 'workspace:'
+    const groupHasMembers = group => group.workspaces.length > 0 || group.folders.some(groupHasMembers)
+    const workspaceTabsOf = (tree, parents, t) => {
+      const all = { id: 'all', name: t('tabs.all') }
+      if (tree.folders.some(groupHasMembers)) {
+        return [all,
+          ...tree.folders.map(node => ({ id: node.id, name: folderLabelOf(node), drop: true })),
+          { id: 'ungrouped', name: t('tabs.ungrouped'), drop: true },
+        ]
+      }
+      const roots = tree.workspaces.filter(entry => parents.get(entry.workspaceId) === undefined)
+      return roots.length ? [all, ...roots.map(entry => ({
+        id: workspaceTabPrefix + entry.workspaceId, name: entry.title || entry.leaf, path: entry.path,
+      }))] : []
+    }
+
+    // A workspace tab follows disk ancestry even when the list hides directory nesting.
+    const inDiskSubtree = (parents, id, root) => {
+      for (let cursor = id; cursor; cursor = parents.get(cursor)) {
+        if (cursor === root) return true
+      }
+      return false
+    }
+    const workspaceScope = (tree, tab, parents) => {
       if (tab === 'all') return { level: tree, ids: null }
-      const level = tab === 'ungrouped'
-        ? { ...tree, folders: [], seq: tree.seq.filter(item => item.kind === 'ws') }
-        : tree.folders.find(node => node.id === tab)
+      let level
+      if (tab === 'ungrouped' || tab.startsWith(workspaceTabPrefix)) {
+        const root = tab === 'ungrouped' ? null : tab.slice(workspaceTabPrefix.length)
+        const seq = tree.seq.filter(item => item.kind === 'ws' && (!root || inDiskSubtree(parents, item.entry.workspaceId, root)))
+        if (root && !seq.length) return { level: tree, ids: null }
+        level = { ...tree, folders: [], workspaces: seq.map(item => item.entry), seq }
+      } else {
+        level = tree.folders.find(node => node.id === tab)
+      }
       if (!level) return { level: tree, ids: null }
       const ids = new Set()
       const walk = node => {
@@ -4278,6 +4306,7 @@ window.__ModuleLoader__.load({
         }
       })
       const value = flat ? 'flat' : 'tree'
+      const byWorkspace = tabs.some(tab => tab.id.startsWith(workspaceTabPrefix))
       const statusOptions = Object.keys(statusFilters)
       const walkStatus = (event, index) => {
         const count = statusOptions.length
@@ -4299,14 +4328,18 @@ window.__ModuleLoader__.load({
         onDragOver: event => { event.stopPropagation(); clearOver() },
         onDrop: event => { event.preventDefault(); event.stopPropagation(); clearOver() },
       },
-        tabs.length ? E('div', { className: 'bw-tabs', role: 'group', 'aria-label': t('tabs.groups') },
-          tabs.map(({ id, name }) => {
+        tabs.length ? E('div', { className: 'bw-tabs', role: 'group', 'aria-label': byWorkspace ? t('title') : t('tabs.groups') },
+          tabs.map(({ id, name, path, drop }) => {
             const active = id === current
+            const hint = path ? name + '\n' + path : name
             return E(ui.Pill || 'button', {
-              key: id, className: 'bw-tab', title: name, 'aria-pressed': active,
+              key: id, className: 'bw-tab', 'aria-pressed': active, 'aria-description': path || undefined,
+              title: typeof ui.Tooltip === 'function' ? undefined : hint,
               ...(ui.Pill ? { active } : { type: 'button' }),
-              onClick: () => select(id), ...dropProps(id, name),
-            }, E('span', null, name))
+              onClick: () => select(id), ...(drop ? dropProps(id, name) : {}),
+            }, typeof ui.Tooltip === 'function'
+              ? toolbarHint(hint, E('span', null, name), { onlyWhenClipped: !path })
+              : E('span', null, name))
           })) : null,
         E('div', { className: 'bw-view-switch' },
           typeof ui.SegmentedTabs === 'function'
@@ -6140,17 +6173,12 @@ window.__ModuleLoader__.load({
       }
       const searching = normalizedQuery !== ''
       const showFilters = tabsEnabled && !searchOpen && query === ''
-      const hasTabs = workspaceSlash && tree.folders.length > 0
-      const tabs = hasTabs ? [
-        { id: 'all', name: t('tabs.all') },
-        ...tree.folders.map(node => ({ id: node.id, name: folderLabelOf(node) })),
-        { id: 'ungrouped', name: t('tabs.ungrouped') },
-      ] : []
-      const selectedTab = hasTabs && tabs.some(tab => tab.id === workspaceTab) ? workspaceTab : 'all'
+      const tabs = React.useMemo(() => tabsEnabled ? workspaceTabsOf(tree, diskParentMap, t) : [], [tabsEnabled, tree, diskParentMap, t])
+      const selectedTab = tabs.some(tab => tab.id === workspaceTab) ? workspaceTab : 'all'
       const activeTab = showFilters ? selectedTab : 'all'
       const activeStatus = showFilters ? statusFilter : 'all'
       const filtering = activeStatus !== 'all'
-      const scoped = React.useMemo(() => workspaceScope(tree, activeTab), [tree, activeTab])
+      const scoped = React.useMemo(() => workspaceScope(tree, activeTab, diskParentMap), [tree, activeTab, diskParentMap])
       const ageVisible = workspace => filterSessionsByAge(sessionsOf(workspace), sessionAgeDays, currentId, searching)
       const loose = filterSessionsByAge(ungrouped, sessionAgeDays, currentId, searching)
       const projection = showFilters ? statusProjection(scoped, ageVisible, activeStatus, loose) : null
@@ -6943,12 +6971,7 @@ window.__ModuleLoader__.load({
         return scope && diskParentMap.has(scope) ? scope : null
       }
       const isOwnDescendantScope = (diskScope, workspaceId) => {
-        let current = diskScope || ''
-        while (current !== '') {
-          if (current === workspaceId) return true
-          current = diskParentMap.get(current) || ''
-        }
-        return false
+        return inDiskSubtree(diskParentMap, diskScope, workspaceId)
       }
       // Group commit: one host write, one visible consequence. Returns the
       // promise so callers can chain host order edits after it.
@@ -7944,6 +7967,7 @@ window.__ModuleLoader__.load({
           ? orderWorkspaceListByRecency(items, id => workspaceActivityAt.get(id))
           : (items || [])
         for (const workspace of flatWorkspaces) {
+          if (scoped.ids && !scoped.ids.has(workspace.workspaceId)) continue
           bodyRows.push(...renderWorkspaceEntry({ workspace: flatWorkspaceEntry(workspace) }, 0, wsPulseOf(workspace)))
         }
         bodyRows.push(...renderUngroupedBlock())

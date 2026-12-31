@@ -19,7 +19,7 @@ const logic = new Function('storeKit', [
   block('const shellText =', 'const officialLabel ='),
   block('const sessionStatusLabels =', 'const PULSE_RANK ='),
   block('const statusFilters =', 'function WorkspaceFilters('),
-  'return { buildTree, workspaceScope, statusProjection, tabMoveOf, createViewStore }',
+  'return { buildTree, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore }',
 ].join('\n'))({ defineStore: x => x })
 const { buildTree, workspaceScope, statusProjection, tabMoveOf } = logic
 
@@ -33,6 +33,81 @@ const state = applyGroupOps(emptyGroupStore(), [
 ])
 const render = groups => buildTree(items, 'disk-slash', {}, {}, groups)
 const tree = render(state)
+
+const parents = logic.diskParentMapOf(items)
+const tabsFor = level => logic.workspaceTabsOf(level, parents, key => key)
+const tabIds = level => tabsFor(level).map(tab => tab.id)
+const roots = ['all', 'workspace:a', 'workspace:b', 'workspace:c']
+
+test('only live root group members switch workspace tabs to group tabs and back', () => {
+  const empty = applyGroupOps(emptyGroupStore(), [create('wg_p'), create('wg_sub', 'wg_p')])
+  assert.deepEqual(tabIds(render(empty)), roots)
+  const grouped = applyGroupOps(empty, [put('a', 'wg_sub')])
+  assert.deepEqual(tabIds(render(grouped)), ['all', 'wg_p', 'ungrouped'])
+  assert.deepEqual(tabIds(render(applyGroupOps(grouped, [put('a', null)]))), roots)
+  assert.deepEqual(tabIds(buildTree(items.slice(3), 'disk-slash', {}, {}, grouped)), ['all', 'workspace:b', 'workspace:c'])
+  assert.deepEqual(tabIds(buildTree([], 'disk-slash', {}, {}, empty)), [])
+  assert.deepEqual(tabIds(buildTree(items, 'disk', {}, {}, grouped)), roots)
+  const nested = applyGroupOps(empty, [create('wg_disk', null, 'a'), put('child', 'wg_disk')])
+  assert.deepEqual(tabIds(render(nested)), roots)
+  assert.deepEqual([...workspaceScope(render(nested), 'workspace:a', parents).ids], ['a', 'child', 'grand'])
+})
+
+test('renames update workspace labels without changing selection or splitting slashes', () => {
+  const names = title => {
+    const renamed = items.map(row => row.workspaceId === 'a' ? { ...row, title } : row)
+    return tabsFor(buildTree(renamed, 'disk-slash', {}, {}, emptyGroupStore()))
+  }
+  const before = names('')
+  assert.equal(before[1].name, 'a')
+  const renamed = names('客户端 / 独立项目')
+  assert.equal(renamed[1].id, before[1].id)
+  assert.equal(renamed[1].name, '客户端 / 独立项目')
+  const duplicate = names('b/title')
+  assert.notEqual(duplicate[1].id, duplicate[2].id)
+  const { groups, changes } = renderFilters({ tabs: duplicate, current: before[1].id })
+  const pills = groups.children[0]
+  assert.equal(groups.props['aria-label'], 'title')
+  assert.equal(pills[1].props['aria-pressed'], true)
+  assert.equal(pills[1].props.title, 'b/title\n/a')
+  assert.equal(pills[2].props.title, 'b/title\n/b')
+  assert.ok(pills.every(pill => !pill.props.onDrop))
+  pills[2].props.onClick()
+  assert.deepEqual(changes, [['scope', 'workspace:b']])
+  assert.ok(renderFilters({ tabs: tabsFor(tree) }).groups.children[0].slice(1).every(pill => pill.props.onDrop))
+})
+
+test('disk descendants stay in scope and drive lights in nested and single-level views', () => {
+  for (const mode of ['disk', 'disk-slash', 'slash']) {
+    const level = buildTree(items, mode, {}, {}, emptyGroupStore())
+    assert.deepEqual(tabIds(level), roots)
+    const scope = workspaceScope(level, 'workspace:a', parents)
+    assert.deepEqual([...scope.ids], ['a', 'child', 'grand'])
+    const top = mode === 'slash' ? ['a', 'child', 'grand'] : ['a']
+    assert.deepEqual(scope.level.seq.map(item => item.entry.workspaceId), top)
+    const rows = w => w.workspaceId === 'a' ? [] : w.workspaceId === 'grand' ? [{ completed: true }] : [{ pending: 'question' }]
+    const view = statusProjection(scope, rows, 'pending', [{ completed: true }])
+    assert.deepEqual(view.counts, { unread: 1, pending: 1 })
+    assert.deepEqual(view.unowned, [])
+    assert.deepEqual(view.rows.get('child'), [{ pending: 'question' }])
+    assert.ok(!view.rows.has('b'))
+  }
+})
+
+test('flat sessions and plain workspace lists both apply the root tab selection', () => {
+  const scope = workspaceScope(render(emptyGroupStore()), 'workspace:a', parents)
+  const run = new Function('items', 'scoped', 'groupBy', [
+    "const orderBy = 'manual', workspaceGroupMode = 'disk', bodyRows = [], visibleLoose = []",
+    'const visibleSessionsOf = w => [{ id: w.workspaceId }], renderSessionRow = row => row.id',
+    'const renderWorkspaceEntry = ({ workspace }) => [workspace.workspaceId], wsPulseOf = () => null',
+    'const flatWorkspaceEntry = w => w, renderUngroupedBlock = () => []',
+    block('const renderFlatRows =', 'const renderUngroupedBlock ='),
+    'if (false) {',
+    block("} else if (groupBy === 'flat') {\n        bodyRows.push(...renderFlatRows", 'const isEmpty = bodyRows.length'),
+    'return bodyRows',
+  ].join('\n'))
+  for (const layout of ['workspace', 'flat']) assert.deepEqual(run(items, scope, layout), ['a', 'child', 'grand'])
+})
 
 test('tabs partition root workspaces once with all descendants and preserve tree order', () => {
   const nested = workspaceScope(tree, 'wg_p')
@@ -111,13 +186,14 @@ test('layout switch remembers tree variant; opt-out persists without changing di
   assert.deepEqual(d.expanded, { wg_q: false })
 })
 
-function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [], counts } = {}) {
+function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [], counts, current = 'all' } = {}) {
   const E = (type, props, ...children) => ({ type, props, children })
   const component = new Function('E', 'ui', 'icon', 'SegGroup', 'toolbarHint',
     block('const statusFilters =', 'function SettingsTabList(') + '\nreturn WorkspaceFilters'
   )(E, ui, name => E(name, {}), 'SegGroup', (label, element) => element)
   const changes = []
-  const root = component({ t: key => key, tabs, flat, status, counts, panelId: 'list', dropProps: () => ({}),
+  const root = component({ t: key => key, tabs, current, flat, status, counts, panelId: 'list',
+    dropProps: () => ({ onDrop() {} }), select: id => changes.push(['scope', id]),
     layout: value => changes.push(['layout', value]), setStatus: value => changes.push(['status', value]) })
   const [groups, row] = root.children
   const [layout, choices] = row.children

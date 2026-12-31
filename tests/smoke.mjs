@@ -2225,7 +2225,7 @@ test('leading seat: workspace-tree rows keep their title cell, including depth-z
   assert.equal(layout(true, [null], false).hideIfEmpty, false)
   assert.match(text, /reserveLeading: workspaceId !== undefined,/)
   assert.match(text, /const renderSessionRow = \(session, depth, workspaceId, selectScopeId\) => \{/)
-  assert.match(text, /const renderSessionNode = \(node, workspaceId, depth\) => \{/)
+  assert.match(text, /const renderSessionNode = \(view, workspaceId, depth\) => \{/)
   assert.match(text, /if \(open\) out\.push\(\.\.\.renderSessionNode\(group, workspaceId, groupDepth\)\)/)
   assert.match(text, /for \(const s of view\.sessions\) out\.push\(renderSessionRow\(s, depth, workspaceId\)\)/)
   assert.match(text, /const out = renderSessionNode\(hideFilteredSessionGroups\(limitedTree, fullTree, getGroupState\(\), id, workspace\.sessionIds\), id, depth\)/)
@@ -3780,7 +3780,7 @@ test('v0.54.1: sidebar search streams host content hits through sessions.searchS
   assert.ok(!client.includes('const searchSessions ='), 'the dead wrapper is removed')
   assert.match(client, /search\.contentSearching/)
   assert.match(client, /bw-search-excerpt/)
-  assert.match(client, /contentShownIds\.has\(s\.id\)/)
+  assert.ok(client.includes('search.hits.has(row.id)'))
 })
 
 test('v0.54.1: searchExcerptSpans turns host highlight ranges into marked segments', () => {

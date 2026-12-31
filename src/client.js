@@ -4244,26 +4244,33 @@ window.__ModuleLoader__.load({
       return { level, ids }
     }
 
-    // Count attention before applying the selected status. Collapsed branches still contribute.
-    const statusProjection = (scope, visibleRows, filter, loose = []) => {
+    // Match within the tab, count attention across statuses, then page only visible content hits.
+    const statusProjection = (scope, visibleRows, filter, loose = [], search) => {
       const rows = new Map()
       const counts = { unread: 0, pending: 0 }
-      const select = sessions => {
+      let contentCount = 0
+      const select = (sessions, workspace) => {
         const all = filter === 'all'
-        const result = all ? sessions : []
+        const result = all && !search ? sessions : []
+        const workspaceHit = search && workspace && [workspace.title, workspace.leaf]
+          .some(name => name && name.toLowerCase().includes(search.query))
         for (const row of sessions) {
-          if (all && !row.pending && !row.completed) continue
+          const contentOnly = search && !workspaceHit && !row.title.toLowerCase().includes(search.query)
+          if (contentOnly && !search.hits.has(row.id)) continue
+          if (!search && all && !row.pending && !row.completed) continue
           const state = filterStateOf(row)
           if (state === statusFilters.unread) counts.unread++
           if (state === statusFilters.pending) counts.pending++
-          if (!all && state === statusFilters[filter]) result.push(row)
+          if (!all && state !== statusFilters[filter]) continue
+          if (contentOnly && ++contentCount > search.limit) continue
+          if (search || !all) result.push(row)
         }
         return result
       }
       const visit = level => {
         let found = false
         for (const entry of level.workspaces) {
-          const own = select(visibleRows(entry))
+          const own = select(visibleRows(entry), entry)
           if ((entry.sub && visit(entry.sub)) || own.length > 0) {
             rows.set(entry.workspaceId, own)
             found = true
@@ -4274,7 +4281,7 @@ window.__ModuleLoader__.load({
       }
       visit(scope.level)
       const unowned = scope.ids ? [] : select(loose)
-      return { rows, counts, unowned }
+      return { rows, counts, unowned, contentCount }
     }
 
     const tabMoveOf = (tree, source, target) => {
@@ -4296,7 +4303,7 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, counts = {}, setStatus, panelId, clearOver }) {
+    function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, counts = {}, setStatus, panelId, filterRef, clearOver }) {
       const modes = ['tree', 'flat'].map(value => {
         const name = t('tabs.' + value)
         const glyph = icon(value === 'tree' ? 'IconWorkspaceTreeOutlineRegular' : 'IconFlatListOutlineRegular', 16)
@@ -4324,7 +4331,7 @@ window.__ModuleLoader__.load({
         if (next !== index) setStatus(statusOptions[next])
       }
 
-      return E('div', { className: 'bw-filters',
+      return E('div', { className: 'bw-filters', ref: filterRef,
         onDragOver: event => { event.stopPropagation(); clearOver() },
         onDrop: event => { event.preventDefault(); event.stopPropagation(); clearOver() },
       },
@@ -5626,6 +5633,7 @@ window.__ModuleLoader__.load({
       // The host shortcut channel and toolbar open the same mounted search field.
       const searchExpanded = searchOpen || query !== ''
       const searchRoot = React.useRef(null)
+      const filterRef = React.useRef(null)
       const closeSearch = () => {
         searchInputRef.current?.blur()
         setQuery('')
@@ -5635,6 +5643,7 @@ window.__ModuleLoader__.load({
         if (!wide || !searchExpanded) return
         const outside = event => {
           if (searchRoot.current?.contains(event.target)) return
+          if (filterRef.current?.contains(event.target)) return
           searchInputRef.current?.blur()
           if (!query.trim()) closeSearch()
         }
@@ -5686,20 +5695,16 @@ window.__ModuleLoader__.load({
       // debounce and bounded backoff while the host index is still building.
       const CONTENT_SEARCH_PAGE = 20
       const contentSearchFn = typeof contentSearch === 'function' ? contentSearch : null
-      const archivedSearchParam = archivedFilter === 'show' ? 'include' : (archivedFilter === 'only' ? 'only' : 'exclude')
+      // Mixed archive overrides require both sets; sessionsOf enforces each workspace's choice.
+      const mixedArchives = (items || []).some(w => effectiveArchivedFilterOf(w) !== archivedFilter)
+      const archivedSearchParam = mixedArchives || archivedFilter === 'show' ? 'include' : (archivedFilter === 'only' ? 'only' : 'exclude')
       const searchScope = normalizedQuery + '\n' + archivedSearchParam
       const [searchPage, setSearchPage] = React.useState({ scope: searchScope, limit: CONTENT_SEARCH_PAGE, before: undefined })
       if (searchPage.scope !== searchScope) setSearchPage({ scope: searchScope, limit: CONTENT_SEARCH_PAGE, before: undefined })
-      const [remoteSearch, setRemoteSearch] = React.useState({ query: '', status: 'idle', items: [], hasMore: false, complete: true })
+      const [stream, setRemoteSearch] = React.useState({})
+      const remoteSearch = stream.scope === searchScope ? stream
+        : { status: 'loading', items: [], hasMore: false, complete: true }
       const searchBefore = searchPage.before
-      const showMoreSearchResults = () => {
-        const fetchNext = remoteSearch.hasMore && remoteSearch.items.length <= searchPage.limit
-        setSearchPage({
-          scope: searchScope,
-          limit: searchPage.limit + CONTENT_SEARCH_PAGE,
-          before: fetchNext ? remoteSearch.items : searchBefore,
-        })
-      }
       React.useEffect(() => {
         if (normalizedQuery === '' || contentSearchFn === null) {
           setRemoteSearch({ query: '', status: 'idle', items: [], hasMore: false, complete: true })
@@ -5711,9 +5716,9 @@ window.__ModuleLoader__.load({
         const seen = expanding ? searchBefore.map((item) => item.sessionId) : undefined
         setRemoteSearch((previous) => expanding
           ? { ...previous, status: 'loading' }
-          : { query: base.query, status: 'loading', items: [], hasMore: false, complete: true })
-        const fresh = new Map()
+          : { scope: searchScope, status: 'loading', items: [], hasMore: false, complete: true })
         const run = async (refresh) => {
+          const fresh = new Map((searchBefore || []).map(item => [item.sessionId, item]))
           const frames = await Promise.resolve(contentSearchFn({
             ...base,
             archived: archivedSearchParam,
@@ -5728,18 +5733,18 @@ window.__ModuleLoader__.load({
                 if (item && item.sessionId) fresh.set(item.sessionId, item)
               }
               if (!refresh && !expanding) {
-                setRemoteSearch({ query: base.query, status: 'loading', items: [...fresh.values()], hasMore: false, complete: true })
+                setRemoteSearch({ scope: searchScope, status: 'loading', items: [...fresh.values()], hasMore: false, complete: true })
               }
             } else if (frame.type === 'done') {
               const items = [...fresh.values()]
               setRemoteSearch({
-                query: base.query,
+                scope: searchScope,
                 status: frame.available === false ? 'unavailable' : 'ready',
                 items,
-                hasMore: frame.hasMore === true && items.length > 0,
+                hasMore: frame.hasMore === true && items.length > (searchBefore?.length || 0),
                 complete: frame.complete !== false,
               })
-              return frame.complete !== false
+              return frame.complete !== false || (frame.progress && frame.progress.state !== 'indexing')
             }
           }
           return true
@@ -5764,7 +5769,7 @@ window.__ModuleLoader__.load({
           clearTimeout(timer)
           controller.abort()
         }
-      }, [normalizedQuery, archivedSearchParam, contentSearchFn, searchBefore])
+      }, [normalizedQuery, archivedSearchParam, contentSearchFn, searchScope, searchBefore])
 
       // v0.36.4: no setFlowOpen here. flowOpen belongs to the PICKER component
       // (WorkspacePicker), not to this browser: referencing it from here threw
@@ -6107,82 +6112,34 @@ window.__ModuleLoader__.load({
         legacyStyleMigratedRef.current = true
       }, [groups, stylingMap])
 
-      // Search flattens BOTH layers depth-first: every workspace (top level,
-      // name groups, disk-nested levels alike) becomes an independent
-      // candidate row; matches render at the top level. The name-group
-      // structure is a display aid, not a search dimension.
-      const searchCandidates = []
-      {
-        const collect = (node) => {
-          for (const folder of node.folders) collect(folder)
-          for (const w of node.workspaces) {
-            searchCandidates.push(w)
-            if (w.sub) collect(w.sub)
-          }
-        }
-        collect(tree)
-      }
-      const contentHitMap = new Map()
-      if (normalizedQuery && Array.isArray(remoteSearch.items)) {
-        const ownerFilter = new Map()
-        for (const workspace of items || []) {
-          const wf = effectiveArchivedFilterOf(workspace)
-          for (const id of workspace.sessionIds || []) if (!ownerFilter.has(id)) ownerFilter.set(id, wf)
-        }
-        for (const item of remoteSearch.items) {
-          if (!item || contentHitMap.has(item.sessionId)) continue
-          const summary = list && list.byId ? list.byId[item.sessionId] : undefined
-          if (!summary) continue
-          const filter = ownerFilter.has(item.sessionId) ? ownerFilter.get(item.sessionId) : archivedFilter
-          if (!sessionVisible(summary, currentId, archivedSet, filter)) continue
-          contentHitMap.set(item.sessionId, item)
-        }
-      }
-      // A session that already matches by title needs no extra budget slot; the
-      // remaining content-only hits fill one page's budget and overflow drives
-      // the "show more" button.
-      const contentShownIds = new Set()
-      let contentOverflow = 0
-      if (normalizedQuery) {
-        const candidates = []
-        const collectSearchCandidates = (node) => {
-          for (const folder of node.folders) collectSearchCandidates(folder)
-          for (const w of node.workspaces) {
-            for (const s of sessionsOf(w)) candidates.push(s)
-            if (w.sub) collectSearchCandidates(w.sub)
-          }
-        }
-        collectSearchCandidates(tree)
-        for (const s of ungrouped) candidates.push(s)
-        for (const s of candidates) {
-          if (!contentHitMap.has(s.id) || contentShownIds.has(s.id)) continue
-          if (s.title.toLowerCase().includes(normalizedQuery)) continue
-          if (contentShownIds.size < searchPage.limit) contentShownIds.add(s.id)
-          else contentOverflow += 1
-        }
-      }
-      const searched = []
-      if (normalizedQuery) {
-        for (const w of searchCandidates) {
-          const sessions = sessionsOf(w)
-          const wsHit = w.leaf.toLowerCase().includes(normalizedQuery) || w.title.toLowerCase().includes(normalizedQuery)
-          if (wsHit || sessions.some((s) => s.title.toLowerCase().includes(normalizedQuery) || contentShownIds.has(s.id))) {
-            searched.push({ workspace: w })
-          }
-        }
-      }
       const searching = normalizedQuery !== ''
-      const showFilters = tabsEnabled && !searchOpen && query === ''
+      const showFilters = tabsEnabled
       const tabs = React.useMemo(() => tabsEnabled ? workspaceTabsOf(tree, diskParentMap, t) : [], [tabsEnabled, tree, diskParentMap, t])
       const selectedTab = tabs.some(tab => tab.id === workspaceTab) ? workspaceTab : 'all'
       const activeTab = showFilters ? selectedTab : 'all'
       const activeStatus = showFilters ? statusFilter : 'all'
-      const filtering = activeStatus !== 'all'
+      const filtering = searching || activeStatus !== 'all'
       const scoped = React.useMemo(() => workspaceScope(tree, activeTab, diskParentMap), [tree, activeTab, diskParentMap])
       const ageVisible = workspace => filterSessionsByAge(sessionsOf(workspace), sessionAgeDays, currentId, searching)
       const loose = filterSessionsByAge(ungrouped, sessionAgeDays, currentId, searching)
-      const projection = showFilters ? statusProjection(scoped, ageVisible, activeStatus, loose) : null
+      const contentHitMap = new Map(remoteSearch.items.map(item => [item.sessionId, item]))
+      const search = searching ? { query: normalizedQuery, hits: contentHitMap, limit: searchPage.limit } : null
+      const projection = showFilters || searching ? statusProjection(scoped, ageVisible, activeStatus, loose, search) : null
       const filteredRows = projection?.rows
+      const contentOverflow = searching && projection.contentCount > searchPage.limit
+      const showMoreSearchResults = () => setSearchPage({
+        scope: searchScope, limit: searchPage.limit + CONTENT_SEARCH_PAGE,
+        before: remoteSearch.hasMore && !contentOverflow ? remoteSearch.items : searchBefore,
+      })
+      // The host only searches globally. Try one larger window automatically for a narrow tab,
+      // then let the user request further windows rather than sweeping an unbounded history.
+      React.useEffect(() => {
+        if (!searching || (!scoped.ids && activeStatus === 'all') || searchBefore || !remoteSearch.hasMore) return
+        if (remoteSearch.status !== 'ready' || projection.contentCount >= searchPage.limit) return
+        setSearchPage({ ...searchPage, before: remoteSearch.items })
+      }, [searching, scoped.ids, activeStatus, searchBefore, searchPage, remoteSearch, projection?.contentCount])
+      const searchLabel = activeTab === 'all' ? t('search.all')
+        : t('search.inScope').replace('{name}', () => tabs.find(tab => tab.id === activeTab).name)
       const visibleSessionsOf = workspace => filteredRows ? (filteredRows.get(workspace.workspaceId) || []) : ageVisible(workspace)
       const visibleLoose = projection ? projection.unowned : loose
       const resetFilters = () => { clearSelection(); setWorkspaceTab('all'); setStatusFilter('all') }
@@ -6192,7 +6149,7 @@ window.__ModuleLoader__.load({
       }, [tabsEnabled, selectedTab, workspaceTab])
       React.useLayoutEffect(() => {
         if (treeRef.current) treeRef.current.scrollTop = 0
-      }, [activeTab, activeStatus, groupBy])
+      }, [activeTab, activeStatus, groupBy, normalizedQuery])
 
       /* --------------------- status breathing relay -------------------- */
 
@@ -7589,19 +7546,7 @@ window.__ModuleLoader__.load({
         }
         return out
       }
-      const searchSessionNode = (node) => {
-        const groups = []
-        for (const group of node.groups) {
-          const hit = searchSessionNode(group)
-          if (hit) groups.push(hit)
-        }
-        const sessions = node.sessions.filter(s => ((s.leaf || s.title) + ' ' + s.title).toLowerCase().includes(normalizedQuery) || contentShownIds.has(s.id))
-        if (groups.length === 0 && sessions.length === 0) return null
-        return { path: node.path, name: node.name, groups, sessions }
-      }
-      const renderSessionNode = (node, workspaceId, depth) => {
-        const view = searching ? searchSessionNode(node) : node
-        if (!view) return []
+      const renderSessionNode = (view, workspaceId, depth) => {
         const out = []
         for (const group of view.groups) {
           if (filtering && !countSessionTree(group)) continue
@@ -7779,12 +7724,8 @@ window.__ModuleLoader__.load({
           t,
           ot: officialT,
         })]
-        // Disk-nested child workspaces render under the SAME expansion
-        // toggle as this row — the nesting is a filesystem fact; the sessions
-        // still belong to this row. Search views are flattened, so sub levels
-        // never render there. Issue #34: the user picks whether this row's own
-        // sessions sit above or below those nested child workspaces.
-        const nestedRows = workspace.sub && !searching && sessionsOpenOf(workspace.workspaceId)
+        // Filtering opens matching paths without changing saved expansion.
+        const nestedRows = workspace.sub && sessionsOpenOf(workspace.workspaceId)
           ? renderLevelRows(workspace.sub, depth + 1)
           : []
         // Sessions sit in their workspace's folder column; session groups add
@@ -7926,41 +7867,7 @@ window.__ModuleLoader__.load({
         return rows
       }
       let bodyRows = []
-      if (searching) {
-        for (const entry of searched) bodyRows.push(...renderWorkspaceEntry(entry, 0))
-        const searchUngrouped = ungrouped.filter(s => s.title.toLowerCase().includes(normalizedQuery) || contentShownIds.has(s.id))
-        if (searchUngrouped.length > 0) {
-          bodyRows.push(E('div', {
-            key: 'ungrouped-label',
-            className: 'bw-row bw-sgroup-row',
-            style: { '--bw-indent': '0px' },
-            role: 'treeitem',
-            'aria-expanded': true,
-          },
-            E('span', { className: cls('bw-chevron', 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
-            E('span', { className: 'bw-row-label' }, t('group.ungrouped')),
-            E('span', { className: 'bw-row-count' }, String(searchUngrouped.length)),
-          ))
-          for (const s of searchUngrouped) bodyRows.push(renderSessionRow(s, 0))
-        }
-        if (contentSearchFn !== null) {
-          if (remoteSearch.status === 'loading' && remoteSearch.items.length === 0) {
-            bodyRows.push(E('div', { key: 'bw-search-note', className: 'bw-search-note', role: 'status' }, t('search.contentSearching')))
-          } else if (remoteSearch.status === 'ready' && !remoteSearch.complete) {
-            bodyRows.push(E('div', { key: 'bw-search-note', className: 'bw-search-note', role: 'status' }, t('search.contentIndexing')))
-          } else if (remoteSearch.status === 'error') {
-            bodyRows.push(E('div', { key: 'bw-search-note', className: 'bw-search-note', role: 'status' }, t('search.contentError')))
-          }
-          if (contentOverflow > 0 || remoteSearch.hasMore) {
-            bodyRows.push(E('button', {
-              key: 'bw-search-more',
-              type: 'button',
-              className: 'bw-row bw-overflow-row',
-              onClick: showMoreSearchResults,
-            }, t('search.showMoreContent')))
-          }
-        }
-      } else if (groupBy === 'flat') {
+      if (groupBy === 'flat') {
         bodyRows.push(...renderFlatRows(scoped, visibleLoose))
       } else if (groupBy === 'workspace' && workspaceGroupMode === 'disk') {
         const flatWorkspaces = orderBy === 'updated'
@@ -7974,11 +7881,31 @@ window.__ModuleLoader__.load({
       } else {
         bodyRows.push(...renderLevelRows(scoped.level, 0), ...renderUngroupedBlock())
       }
+      if (searching && contentSearchFn !== null) {
+        if (remoteSearch.status === 'loading') {
+          bodyRows.push(E('div', { key: 'bw-search-note', className: 'bw-search-note', role: 'status' }, t('search.contentSearching')))
+        } else if (remoteSearch.status === 'ready' && !remoteSearch.complete) {
+          bodyRows.push(E('div', { key: 'bw-search-note', className: 'bw-search-note', role: 'status' }, t('search.contentIndexing')))
+        } else if (remoteSearch.status === 'error') {
+          bodyRows.push(E('div', { key: 'bw-search-note', className: 'bw-search-note', role: 'status' }, t('search.contentError')))
+        }
+        if (remoteSearch.status !== 'loading' && (contentOverflow || remoteSearch.hasMore)) {
+          bodyRows.push(E('button', {
+            key: 'bw-search-more',
+            type: 'button',
+            className: 'bw-row bw-overflow-row',
+            onClick: showMoreSearchResults,
+          }, t('search.showMoreContent')))
+        }
+      }
       const isEmpty = bodyRows.length === 0
-      if (isEmpty && (filtering || scoped.ids)) {
+      if (isEmpty && (activeStatus !== 'all' || scoped.ids)) {
+        const widen = searching && scoped.ids
         bodyRows = [E('div', { key: 'empty', className: 'bw-empty' },
-          E('div', null, t('tabs.empty')),
-          E('button', { type: 'button', className: 'bw-empty-action', onClick: resetFilters }, t('tabs.reset')),
+          E('div', null, searching ? t('empty.search') : t('tabs.empty')),
+          E('button', { type: 'button', className: 'bw-empty-action',
+            onClick: widen ? () => { clearSelection(); setWorkspaceTab('all') } : resetFilters,
+          }, widen ? t('search.all') : t('tabs.reset')),
         )]
       } else if (isEmpty) {
         bodyRows = archivedOnly && !searching
@@ -8928,8 +8855,8 @@ window.__ModuleLoader__.load({
             { shortcutKeys: shortcutRowOf('session.search')?.keys, disabled: searchExpanded }),
             E('input', {
               ref: searchInputRef, className: 'bw-search-input', type: 'text', value: query,
-              placeholder: shippedText('search.placeholder', t('search.placeholder')),
-              'aria-label': shippedText('search.sessions.aria', t('search.placeholder')),
+              placeholder: showFilters ? searchLabel : shippedText('search.placeholder', t('search.placeholder')),
+              'aria-label': showFilters ? searchLabel : shippedText('search.sessions.aria', t('search.placeholder')),
               maxLength: SEARCH_QUERY_MAX_CODE_UNITS, tabIndex: searchExpanded ? 0 : -1,
               'aria-hidden': !searchExpanded,
               onChange: event => setQuery(sanitizeSearchQuery(event.target.value)),
@@ -8986,7 +8913,7 @@ window.__ModuleLoader__.load({
           ),
         ),
         showFilters ? E(WorkspaceFilters, {
-          t, tabs, current: activeTab, panelId, flat: groupBy === 'flat', status: activeStatus, counts: projection.counts,
+          t, tabs, filterRef, current: activeTab, panelId, flat: groupBy === 'flat', status: activeStatus, counts: projection.counts,
           select: id => { if (id !== activeTab) { clearSelection(); setWorkspaceTab(id) } },
           layout: mode => actions.setGroupBy(mode === 'flat' ? 'flat' : branchLayout),
           setStatus: value => { clearSelection(); setStatusFilter(value) },

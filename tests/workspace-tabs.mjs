@@ -102,11 +102,40 @@ test('flat sessions and plain workspace lists both apply the root tab selection'
     'const renderWorkspaceEntry = ({ workspace }) => [workspace.workspaceId], wsPulseOf = () => null',
     'const flatWorkspaceEntry = w => w, renderUngroupedBlock = () => []',
     block('const renderFlatRows =', 'const renderUngroupedBlock ='),
-    'if (false) {',
-    block("} else if (groupBy === 'flat') {\n        bodyRows.push(...renderFlatRows", 'const isEmpty = bodyRows.length'),
+    'const searching = false',
+    block("if (groupBy === 'flat') {\n        bodyRows.push(...renderFlatRows", 'const isEmpty = bodyRows.length'),
     'return bodyRows',
   ].join('\n'))
   for (const layout of ['workspace', 'flat']) assert.deepEqual(run(items, scope, layout), ['a', 'child', 'grand'])
+})
+
+test('search keeps the selected disk subtree, status and content budget in tree and flat views', () => {
+  const root = render(emptyGroupStore())
+  const query = { query: 'needle', hits: new Map(['b', 'other', 'body', 'later'].map(id => [id, true])), limit: 1 }
+  const rows = {
+    a: [{ id: 'other', title: 'other', completed: true }, { id: 'miss', title: 'other', pending: 'question' }],
+    child: [{ id: 'body', title: 'child', pending: 'approval' }, { id: 'later', title: 'later', pending: 'question' }],
+    grand: [{ id: 'title', title: 'Needle', pending: 'question' }],
+    b: [{ id: 'b', title: 'b', pending: 'approval' }],
+  }
+  const loose = [{ id: 'loose', title: 'needle', pending: 'question' }]
+  const run = (tab, search) => statusProjection(workspaceScope(root, tab, parents),
+    entry => rows[entry.workspaceId] || [], 'pending', loose, search)
+  const narrow = run('workspace:a', query)
+  assert.deepEqual(narrow.rows.get('a'), [])
+  assert.deepEqual(narrow.rows.get('child'), [rows.child[0]])
+  assert.deepEqual(narrow.rows.get('grand'), rows.grand)
+  assert.equal(narrow.rows.has('b'), false)
+  assert.deepEqual(narrow.unowned, [])
+  assert.deepEqual(narrow.counts, { unread: 1, pending: 3 })
+  assert.equal(narrow.contentCount, 2)
+  const all = run('all', { ...query, limit: 20 })
+  assert.deepEqual(all.rows.get('b'), rows.b)
+  assert.deepEqual(all.unowned, loose)
+  assert.deepEqual(run('workspace:a', null).rows.get('a'), [rows.a[1]])
+  assert.ok(source.includes('const showFilters = tabsEnabled\n'))
+  assert.ok(source.includes('filterRef.current?.contains(event.target)'))
+  assert.ok(!source.includes("const searchUngrouped = ungrouped.filter"))
 })
 
 test('tabs partition root workspaces once with all descendants and preserve tree order', () => {

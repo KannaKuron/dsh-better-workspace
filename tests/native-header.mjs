@@ -121,7 +121,7 @@ test('header markup preserves search, new-group discoverability and header.actio
   assert.ok(header.includes('addWorkspace: adoptHeaderWorkspace'))
   assert.ok(header.includes('className: \'bw-search-input\''))
   assert.ok(header.includes("shippedText('search.clear', t('close'))"))
-  assert.ok(header.includes("placeholder: shippedText('search.placeholder', t('search.placeholder'))"))
+  assert.ok(header.includes("placeholder: showFilters ? searchLabel : shippedText('search.placeholder', t('search.placeholder'))"))
   assert.ok(header.includes("if (event.key === 'Escape') { event.stopPropagation(); closeSearch() }"))
   assert.ok(client.includes('if (searchRoot.current?.contains(event.target)) return'))
   assert.ok(header.includes("icon('IconSearchOutlineRegular', searchExpanded ? 11 : 14)"))

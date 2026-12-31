@@ -16,6 +16,8 @@ window.__ModuleLoader__.load({
     const zh = {
       'title': '工作区',
       'search.placeholder': '搜索工作区或会话',
+      'search.all': '搜索全部工作区',
+      'search.inScope': '在「{name}」中搜索',
       'picker.search': '搜索工作区',
       'picker.noResults': '没有匹配的工作区',
       'add': '添加工作区',
@@ -263,6 +265,8 @@ window.__ModuleLoader__.load({
     const en = {
       'title': 'Workspaces',
       'search.placeholder': 'Search workspaces or sessions',
+      'search.all': 'Search all workspaces',
+      'search.inScope': 'Search in {name}',
       'picker.search': 'Search workspaces',
       'picker.noResults': 'No matching workspaces',
       'add': 'Add workspace',
@@ -518,6 +522,8 @@ window.__ModuleLoader__.load({
       'ar': {
         'title': 'مساحات العمل',
         'search.placeholder': 'ابحث في مساحات العمل أو الجلسات',
+        'search.all': 'البحث في كل مساحات العمل',
+        'search.inScope': 'البحث في {name}',
         'picker.search': 'ابحث في مساحات العمل',
         'picker.noResults': 'لا توجد مساحات عمل مطابقة',
         'add': 'إضافة مساحة عمل',
@@ -765,6 +771,8 @@ window.__ModuleLoader__.load({
       'de': {
         'title': 'Arbeitsbereiche',
         'search.placeholder': 'Arbeitsbereiche oder Sitzungen suchen',
+        'search.all': 'Alle Arbeitsbereiche durchsuchen',
+        'search.inScope': 'In {name} suchen',
         'picker.search': 'Arbeitsbereiche durchsuchen',
         'picker.noResults': 'Keine passenden Arbeitsbereiche',
         'add': 'Arbeitsbereich hinzufügen',
@@ -1012,6 +1020,8 @@ window.__ModuleLoader__.load({
       'fr': {
         'title': 'Espaces de travail',
         'search.placeholder': 'Rechercher un espace de travail ou une session',
+        'search.all': 'Rechercher dans tous les espaces',
+        'search.inScope': 'Rechercher dans {name}',
         'picker.search': 'Rechercher des espaces de travail',
         'picker.noResults': 'Aucun espace de travail correspondant',
         'add': 'Ajouter un espace de travail',
@@ -1259,6 +1269,8 @@ window.__ModuleLoader__.load({
       'hi': {
         'title': 'कार्यस्थान',
         'search.placeholder': 'कार्यस्थान या सत्र खोजें',
+        'search.all': 'सभी कार्यस्थानों में खोजें',
+        'search.inScope': '{name} में खोजें',
         'picker.search': 'कार्यस्थान खोजें',
         'picker.noResults': 'कोई मेल खाता कार्यस्थान नहीं',
         'add': 'कार्यस्थान जोड़ें',
@@ -1506,6 +1518,8 @@ window.__ModuleLoader__.load({
       'id': {
         'title': 'Ruang kerja',
         'search.placeholder': 'Cari ruang kerja atau sesi',
+        'search.all': 'Cari di semua ruang kerja',
+        'search.inScope': 'Cari di {name}',
         'picker.search': 'Cari ruang kerja',
         'picker.noResults': 'Tidak ada ruang kerja yang cocok',
         'add': 'Tambah ruang kerja',
@@ -1753,6 +1767,8 @@ window.__ModuleLoader__.load({
       'it': {
         'title': 'Aree di lavoro',
         'search.placeholder': 'Cerca aree di lavoro o sessioni',
+        'search.all': 'Cerca in tutte le aree di lavoro',
+        'search.inScope': 'Cerca in {name}',
         'picker.search': 'Cerca spazi di lavoro',
         'picker.noResults': 'Nessuno spazio di lavoro corrispondente',
         'add': 'Aggiungi area di lavoro',
@@ -2000,6 +2016,8 @@ window.__ModuleLoader__.load({
       'ja': {
         'title': 'ワークスペース',
         'search.placeholder': 'ワークスペースまたはセッションを検索',
+        'search.all': 'すべてのワークスペースを検索',
+        'search.inScope': '「{name}」内を検索',
         'picker.search': 'ワークスペースを検索',
         'picker.noResults': '一致するワークスペースがありません',
         'add': 'ワークスペースを追加',
@@ -2247,6 +2265,8 @@ window.__ModuleLoader__.load({
       'ko': {
         'title': '워크스페이스',
         'search.placeholder': '워크스페이스 또는 세션 검색',
+        'search.all': '모든 워크스페이스 검색',
+        'search.inScope': '{name}에서 검색',
         'picker.search': '작업 공간 검색',
         'picker.noResults': '일치하는 작업 공간이 없습니다',
         'add': '워크스페이스 추가',
@@ -2494,6 +2514,8 @@ window.__ModuleLoader__.load({
       'nl': {
         'title': 'Werkruimten',
         'search.placeholder': 'Werkruimten of sessies zoeken',
+        'search.all': 'Alle werkruimten doorzoeken',
+        'search.inScope': 'Zoeken in {name}',
         'picker.search': 'Werkruimten zoeken',
         'picker.noResults': 'Geen overeenkomende werkruimten',
         'add': 'Werkruimte toevoegen',
@@ -2741,6 +2763,8 @@ window.__ModuleLoader__.load({
       'pl': {
         'title': 'Obszary robocze',
         'search.placeholder': 'Szukaj obszarów roboczych lub sesji',
+        'search.all': 'Szukaj we wszystkich obszarach',
+        'search.inScope': 'Szukaj w {name}',
         'picker.search': 'Szukaj obszarów roboczych',
         'picker.noResults': 'Brak pasujących obszarów roboczych',
         'add': 'Dodaj obszar roboczy',
@@ -2988,6 +3012,8 @@ window.__ModuleLoader__.load({
       'pt': {
         'title': 'Espaços de trabalho',
         'search.placeholder': 'Pesquisar espaços de trabalho ou sessões',
+        'search.all': 'Pesquisar em todos os espaços',
+        'search.inScope': 'Pesquisar em {name}',
         'picker.search': 'Pesquisar espaços de trabalho',
         'picker.noResults': 'Nenhum espaço de trabalho correspondente',
         'add': 'Adicionar espaço de trabalho',
@@ -3235,6 +3261,8 @@ window.__ModuleLoader__.load({
       'ru': {
         'title': 'Рабочие области',
         'search.placeholder': 'Поиск рабочих областей и сессий',
+        'search.all': 'Искать во всех рабочих областях',
+        'search.inScope': 'Искать в «{name}»',
         'picker.search': 'Поиск рабочих пространств',
         'picker.noResults': 'Нет подходящих рабочих пространств',
         'add': 'Добавить рабочую область',
@@ -3482,6 +3510,8 @@ window.__ModuleLoader__.load({
       'sv': {
         'title': 'Arbetsytor',
         'search.placeholder': 'Sök arbetsytor eller sessioner',
+        'search.all': 'Sök i alla arbetsytor',
+        'search.inScope': 'Sök i {name}',
         'picker.search': 'Sök arbetsytor',
         'picker.noResults': 'Inga matchande arbetsytor',
         'add': 'Lägg till arbetsyta',
@@ -3729,6 +3759,8 @@ window.__ModuleLoader__.load({
       'th': {
         'title': 'พื้นที่ทำงาน',
         'search.placeholder': 'ค้นหาพื้นที่ทำงานหรือเซสชัน',
+        'search.all': 'ค้นหาทุกพื้นที่ทำงาน',
+        'search.inScope': 'ค้นหาใน {name}',
         'picker.search': 'ค้นหาพื้นที่ทำงาน',
         'picker.noResults': 'ไม่มีพื้นที่ทำงานที่ตรงกัน',
         'add': 'เพิ่มพื้นที่ทำงาน',
@@ -3976,6 +4008,8 @@ window.__ModuleLoader__.load({
       'tr': {
         'title': 'Çalışma alanları',
         'search.placeholder': 'Çalışma alanı veya oturum ara',
+        'search.all': 'Tüm çalışma alanlarında ara',
+        'search.inScope': '{name} içinde ara',
         'picker.search': 'Çalışma alanlarını ara',
         'picker.noResults': 'Eşleşen çalışma alanı yok',
         'add': 'Çalışma alanı ekle',
@@ -4223,6 +4257,8 @@ window.__ModuleLoader__.load({
       'vi': {
         'title': 'Không gian làm việc',
         'search.placeholder': 'Tìm không gian làm việc hoặc phiên',
+        'search.all': 'Tìm trong mọi không gian làm việc',
+        'search.inScope': 'Tìm trong {name}',
         'picker.search': 'Tìm không gian làm việc',
         'picker.noResults': 'Không có không gian làm việc phù hợp',
         'add': 'Thêm không gian làm việc',
@@ -4470,6 +4506,8 @@ window.__ModuleLoader__.load({
       'zh-HK': {
         'title': '工作區',
         'search.placeholder': '搵工作區或者對話',
+        'search.all': '搜尋全部工作區',
+        'search.inScope': '在「{name}」中搜尋',
         'picker.search': '搵工作區',
         'picker.noResults': '搵唔到符合嘅工作區',
         'add': '新增工作區',
@@ -4717,6 +4755,8 @@ window.__ModuleLoader__.load({
       'zh-MO': {
         'title': '工作區',
         'search.placeholder': '搵工作區或者對話',
+        'search.all': '搜尋全部工作區',
+        'search.inScope': '在「{name}」中搜尋',
         'picker.search': '搵工作區',
         'picker.noResults': '搵唔到符合嘅工作區',
         'add': '新增工作區',
@@ -4964,6 +5004,8 @@ window.__ModuleLoader__.load({
       'zh-TW': {
         'title': '工作區',
         'search.placeholder': '搜尋工作區或工作階段',
+        'search.all': '搜尋所有工作區',
+        'search.inScope': '在「{name}」中搜尋',
         'picker.search': '搜尋工作區',
         'picker.noResults': '沒有符合的工作區',
         'add': '新增工作區',

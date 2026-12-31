@@ -19,9 +19,9 @@ const logic = new Function('storeKit', [
   block('const shellText =', 'const officialLabel ='),
   block('const sessionStatusLabels =', 'const PULSE_RANK ='),
   block('const statusFilters =', 'function WorkspaceFilters('),
-  'return { buildTree, workspaceScope, matchesSessionStatus, statusProjection, tabMoveOf, createViewStore }',
+  'return { buildTree, workspaceScope, statusProjection, tabMoveOf, createViewStore }',
 ].join('\n'))({ defineStore: x => x })
-const { buildTree, workspaceScope, matchesSessionStatus, statusProjection, tabMoveOf } = logic
+const { buildTree, workspaceScope, statusProjection, tabMoveOf } = logic
 
 const items = [['a', '/a'], ['child', '/a/api'], ['grand', '/a/api/tests'], ['b', '/b'], ['c', '/c']]
   .map(([workspaceId, path]) => ({ workspaceId, path, title: workspaceId + '/title' }))
@@ -74,7 +74,7 @@ test('invalid targets and cross-disk drops never produce an operation', () => {
 
 test('the visible primary lamp wins over concurrent work and unread completion', () => {
   const filters = ['all', 'pending', 'running', 'unread', 'failed']
-  const selected = row => filters.filter(key => matchesSessionStatus(row, key))
+  const selected = row => filters.filter(key => statusProjection(workspaceScope(tree, 'all'), () => [], key, [row]).unowned.length)
   for (const pending of ['approval', 'plan-review', 'question']) {
     assert.deepEqual(selected({ pending, running: true, completed: true }), ['all', 'pending'])
   }
@@ -89,11 +89,11 @@ test('the visible primary lamp wins over concurrent work and unread completion',
 
 test('status filtering retains ancestors, not unrelated groups, workspaces or sessions', () => {
   const rows = entry => entry.workspaceId === 'grand' ? [{ completed: true }, { pending: 'approval' }] : []
-  const result = statusProjection(tree, rows, 'pending')
+  const result = statusProjection(workspaceScope(tree, 'all'), rows, 'pending').rows
   assert.deepEqual([...result.keys()].sort(), ['a', 'child', 'grand'])
   assert.deepEqual(result.get('a'), [])
   assert.deepEqual(result.get('grand'), [{ pending: 'approval' }])
-  assert.equal(statusProjection(workspaceScope(tree, 'wg_q').level, rows, 'pending').size, 0)
+  assert.equal(statusProjection(workspaceScope(tree, 'wg_q'), rows, 'pending').rows.size, 0)
 })
 
 test('layout switch remembers tree variant; opt-out persists without changing disclosure state', () => {
@@ -111,13 +111,13 @@ test('layout switch remembers tree variant; opt-out persists without changing di
   assert.deepEqual(d.expanded, { wg_q: false })
 })
 
-function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [] } = {}) {
+function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [], counts } = {}) {
   const E = (type, props, ...children) => ({ type, props, children })
   const component = new Function('E', 'ui', 'icon', 'SegGroup', 'toolbarHint',
     block('const statusFilters =', 'function SettingsTabList(') + '\nreturn WorkspaceFilters'
   )(E, ui, name => E(name, {}), 'SegGroup', (label, element) => element)
   const changes = []
-  const root = component({ t: key => key, tabs, flat, status, panelId: 'list', dropProps: () => ({}),
+  const root = component({ t: key => key, tabs, flat, status, counts, panelId: 'list', dropProps: () => ({}),
     layout: value => changes.push(['layout', value]), setStatus: value => changes.push(['status', value]) })
   const [groups, row] = root.children
   const [layout, choices] = row.children
@@ -142,6 +142,59 @@ test('workspace groups sit above independent icon layout and text status control
   radios[4].props.onClick()
   layout.props.onChange('flat')
   assert.deepEqual(changes, [['status', 'failed'], ['layout', 'flat']])
+})
+
+test('attention lights count the whole tab even while another status is selected', () => {
+  const sessions = {
+    a: [{ completed: true, failed: true }, { pending: 'question', completed: true }],
+    child: [{ running: true, completed: true }, { completed: true, archived: true }],
+    grand: [{ completed: true }, { pending: 'plan-review' }],
+    b: [{ completed: true }],
+  }
+  const loose = [{ pending: 'approval' }, { completed: true }]
+  const project = (tab, filter) => statusProjection(workspaceScope(tree, tab), entry => sessions[entry.workspaceId] || [], filter, loose)
+  for (const filter of ['all', 'pending', 'unread', 'running', 'failed']) {
+    const result = project('wg_p', filter)
+    assert.deepEqual(result.counts, { unread: 1, pending: 2 })
+    assert.deepEqual(result.unowned, [])
+    if (filter === 'unread' || filter === 'pending') {
+      assert.equal([...result.rows.values()].flat().length, result.counts[filter])
+    }
+  }
+  assert.deepEqual(project('wg_q', 'pending').counts, { unread: 1, pending: 0 })
+  assert.deepEqual(project('ungrouped', 'all').counts, { unread: 0, pending: 0 })
+  assert.deepEqual(project('all', 'running').counts, { unread: 3, pending: 3 })
+  assert.deepEqual(project('all', 'unread').unowned, [loose[1]])
+  sessions.grand[0].completed = false
+  sessions.grand[1].pending = undefined
+  assert.deepEqual(project('wg_p', 'all').counts, { unread: 0, pending: 1 })
+  sessions.a.length = 0
+  assert.deepEqual(project('wg_p', 'all').counts, { unread: 0, pending: 0 })
+})
+
+test('only unread and pending get host lights and accessible counts without extra focus targets', () => {
+  const ui = { StateDot() {}, Pill() {} }
+  const counts = { unread: 2, pending: 3 }
+  const { radios } = renderFilters({ counts, ui, status: 'pending' })
+  assert.deepEqual(radios.map(r => r.children[1]?.props.state), [undefined, 'done', 'warning', undefined, undefined])
+  for (const i of [1, 2]) {
+    const lamp = radios[i].children[1]
+    assert.equal(lamp.type, ui.StateDot)
+    assert.equal(lamp.props.className, 'bw-status-light')
+    assert.equal(lamp.props.size, 10)
+    assert.equal(radios[i].props['aria-label'], radios[i].children[0].children[0] + ' (' + (i + 1) + ')')
+  }
+  assert.equal(radios.filter(r => r.props.tabIndex === 0).length, 1)
+  assert.ok(renderFilters({ ui }).radios.every(r => r.children[1] === null))
+  assert.ok(renderFilters({ counts }).radios.every(r => r.children[1] === null))
+})
+
+test('one outlined selector row keeps lights out of layout and respects reduced motion', () => {
+  const css = readFileSync(new URL('../src/client.styles.js', import.meta.url), 'utf8')
+  assert.match(css, /[.]bw-view-switch[{]display:grid;[^}]*border:1px solid var[(]--dsw-alias-border-l4/)
+  assert.match(css, /[.]bw-status-light[{]position:absolute;top:-4px;inset-inline-end:0;[^}]*pointer-events:none/)
+  assert.equal(css.split('animation:bw-status-breathe').length, 2)
+  assert.ok(css.includes('@media (prefers-reduced-motion:no-preference){.bw-status-filter .bw-status-light{animation:bw-status-breathe'))
 })
 
 test('status radios stay keyboard accessible without primitives, group tabs or a menu', () => {

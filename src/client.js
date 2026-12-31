@@ -4192,10 +4192,9 @@ window.__ModuleLoader__.load({
 
     // Select by the same primary indicator as the row; live work wins over completion.
     const statusFilters = { all: null, unread: 'done', pending: 'warning', running: 'ongoing', failed: 'error' }
-    const matchesSessionStatus = (row, filter) => {
-      if (filter === 'all') return true
+    const filterStateOf = row => {
       const displayed = row.archived ? { ...row, completed: false } : row
-      return primaryStatusOf(sessionStatusesOf(displayed)).state === statusFilters[filter]
+      return primaryStatusOf(sessionStatusesOf(displayed)).state
     }
 
     // A tab projects one root level. Its disk descendants and nested groups stay intact.
@@ -4217,13 +4216,26 @@ window.__ModuleLoader__.load({
       return { level, ids }
     }
 
-    // Index matching rows once and keep the ancestry needed to reach them.
-    const statusProjection = (root, visibleRows, filter) => {
+    // Count attention before applying the selected status. Collapsed branches still contribute.
+    const statusProjection = (scope, visibleRows, filter, loose = []) => {
       const rows = new Map()
+      const counts = { unread: 0, pending: 0 }
+      const select = sessions => {
+        const all = filter === 'all'
+        const result = all ? sessions : []
+        for (const row of sessions) {
+          if (all && !row.pending && !row.completed) continue
+          const state = filterStateOf(row)
+          if (state === statusFilters.unread) counts.unread++
+          if (state === statusFilters.pending) counts.pending++
+          if (!all && state === statusFilters[filter]) result.push(row)
+        }
+        return result
+      }
       const visit = level => {
         let found = false
         for (const entry of level.workspaces) {
-          const own = visibleRows(entry).filter(row => matchesSessionStatus(row, filter))
+          const own = select(visibleRows(entry))
           if ((entry.sub && visit(entry.sub)) || own.length > 0) {
             rows.set(entry.workspaceId, own)
             found = true
@@ -4232,8 +4244,9 @@ window.__ModuleLoader__.load({
         for (const folder of level.folders) if (visit(folder)) found = true
         return found
       }
-      visit(root)
-      return rows
+      visit(scope.level)
+      const unowned = scope.ids ? [] : select(loose)
+      return { rows, counts, unowned }
     }
 
     const tabMoveOf = (tree, source, target) => {
@@ -4255,7 +4268,7 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, setStatus, panelId, clearOver }) {
+    function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, counts = {}, setStatus, panelId, clearOver }) {
       const modes = ['tree', 'flat'].map(value => {
         const name = t('tabs.' + value)
         const glyph = icon(value === 'tree' ? 'IconWorkspaceTreeOutlineRegular' : 'IconFlatListOutlineRegular', 16)
@@ -4303,12 +4316,16 @@ window.__ModuleLoader__.load({
             statusOptions.map((key, index) => {
               const active = key === status
               const name = t('tabs.' + key)
+              const count = counts[key] || 0
+              const hint = count ? name + ' (' + count + ')' : name
               return E(ui.Pill || 'button', {
-                key, role: 'radio', 'aria-checked': active, tabIndex: active ? 0 : -1,
+                key, role: 'radio', 'aria-label': hint, 'aria-checked': active, tabIndex: active ? 0 : -1,
                 ...(ui.Pill ? { active } : { type: 'button' }),
                 onClick: () => { if (!active) setStatus(key) },
                 onKeyDown: event => walkStatus(event, index),
-              }, toolbarHint(name, E('span', null, name), { onlyWhenClipped: true }))
+              }, toolbarHint(hint, E('span', { className: 'bw-status-text' }, name), { onlyWhenClipped: !count }),
+              count && typeof ui.StateDot === 'function'
+                ? E(ui.StateDot, { className: 'bw-status-light', state: statusFilters[key], size: 10 }) : null)
             })),
         ),
       )
@@ -6135,9 +6152,11 @@ window.__ModuleLoader__.load({
       const filtering = activeStatus !== 'all'
       const scoped = React.useMemo(() => workspaceScope(tree, activeTab), [tree, activeTab])
       const ageVisible = workspace => filterSessionsByAge(sessionsOf(workspace), sessionAgeDays, currentId, searching)
-      const filteredRows = filtering ? statusProjection(scoped.level, ageVisible, activeStatus) : null
+      const loose = filterSessionsByAge(ungrouped, sessionAgeDays, currentId, searching)
+      const projection = showFilters ? statusProjection(scoped, ageVisible, activeStatus, loose) : null
+      const filteredRows = projection?.rows
       const visibleSessionsOf = workspace => filteredRows ? (filteredRows.get(workspace.workspaceId) || []) : ageVisible(workspace)
-      const visibleLoose = scoped.ids ? [] : ungrouped.filter(row => matchesSessionStatus(row, activeStatus))
+      const visibleLoose = projection ? projection.unowned : loose
       const resetFilters = () => { clearSelection(); setWorkspaceTab('all'); setStatusFilter('all') }
       React.useEffect(() => {
         if (!tabsEnabled) { setWorkspaceTab('all'); setStatusFilter('all') }
@@ -7842,7 +7861,7 @@ window.__ModuleLoader__.load({
         for (const workspace of items || []) {
           if (!scope.ids || scope.ids.has(workspace.workspaceId)) rows.push(...visibleSessionsOf(workspace))
         }
-        rows.push(...filterSessionsByAge(loose, sessionAgeDays, currentId, searching))
+        rows.push(...loose)
         const visible = rows
         const ordered = orderBy === 'updated' ? orderSessionsByRecency(visible, currentId) : visible
         // A flat row has no reorder scope, but a batch pick still belongs to
@@ -7858,7 +7877,7 @@ window.__ModuleLoader__.load({
       }
       const renderUngroupedBlock = () => {
         const rows = []
-        const visible = filterSessionsByAge(visibleLoose, sessionAgeDays, currentId, searching)
+        const visible = visibleLoose
         if (visible.length > 0) {
           // Issue #6: the Ungrouped bucket folds like every other group row
           // (chevron + live count); search keeps it expanded.
@@ -8943,7 +8962,7 @@ window.__ModuleLoader__.load({
           ),
         ),
         showFilters ? E(WorkspaceFilters, {
-          t, tabs, current: activeTab, panelId, flat: groupBy === 'flat', status: activeStatus,
+          t, tabs, current: activeTab, panelId, flat: groupBy === 'flat', status: activeStatus, counts: projection.counts,
           select: id => { if (id !== activeTab) { clearSelection(); setWorkspaceTab(id) } },
           layout: mode => actions.setGroupBy(mode === 'flat' ? 'flat' : branchLayout),
           setStatus: value => { clearSelection(); setStatusFilter(value) },

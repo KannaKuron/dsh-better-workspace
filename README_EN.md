@@ -27,14 +27,15 @@ disk layer (paths, automatic)         explicit groups (host records)
 <table><tr><th>Tree · All workspaces</th><th>Flat · Pending</th></tr>
 <tr><td valign="top"><img width="288" src="docs/screenshots/7-workspace-tabs.png" alt="Workspace tabs, nested workspaces and session indicators"/></td>
 <td valign="top"><img width="288" src="docs/screenshots/8-workspace-status.png" alt="Flat list of sessions waiting for approval, an answer or a plan review"/>
-<p>Choose one status on the right to filter by the primary indicator on each row:</p>
+<p>The layout and status controls share a rounded frame. Choose one status on the right to filter by the primary indicator on each row:</p>
 <ul><li><b>All</b>: any status.</li><li><b>Unread</b>: a green dot for an unread success.</li><li><b>Pending</b>: an amber dot for an approval, question or plan review.</li><li><b>Running</b>: an active session or subagent.</li><li><b>Failed</b>: a red dot for an unread failure.</li></ul>
 <p>For example, choose a group, then select Flat and Pending to see just the sessions that need your input.</p></td></tr></table>
 
 - **Scope:** tabs wrap across lines and represent top-level workspace groups. With no visible groups, only the layout and status controls appear. Ungrouped includes workspaces outside root groups and their descendants, not sessions with no workspace.
+- **Corner indicators:** Unread pulses green and Pending pulses amber. Both include collapsed sessions within the selected group, even when you filter by a different status. Hover over the label for a count. The dot disappears at zero and stays steady when reduced motion is enabled.
 - **Layout and status:** the two icons on the left switch between Tree and Flat. Hover for their names. Click a status on the right or use the arrow keys to change it. Switching layouts preserves the current group and status. Filtering temporarily expands matching paths without changing saved disclosure states. Search looks across groups and statuses; closing it restores the selection.
 - **Move:** drag a workspace onto a group tab, or onto Ungrouped to remove membership. This never edits titles or filesystem nesting. All is not a drop target. Insertion lines leave adjacent rows in place.
-- **Appearance:** workspace and session rows default to 32px, with DSH indicators and hover styling. Text outlines, status glow and enhanced highlighting are opt-in. Customize density, colors and outlines under Appearance. Explicit settings take precedence.
+- **Appearance:** workspace and session rows default to 32px, with DSH indicators and hover styling. Text outlines, collapsed-row glow and enhanced highlighting are opt-in. Customize density, colors and outlines under Appearance. Explicit settings take precedence.
 
 ### Add workspace: the official directory flow
 

@@ -159,7 +159,7 @@ test('hero picker: the sidebar tree shadows the shipped flat picker (v0.22.0)', 
   const text = clientText()
   // Same shadowing rule as the sidebar seat: lowest rank renders, and the
   // shipped entry keeps its registration (and its child-hole declaration).
-  assert.match(text, /slots\.inject\('conversation\.hero\.workspace', guarded\(/)
+  assert.match(text, /slots\.inject\('conversation\.hero\.workspace', enhanced\(/)
   assert.match(text, /name: 'conversation\.hero\.workspace',\s*\n\s*priority: -1,/)
   // Still NO children declaration for the hero flow hole, and no injection
   // into the hole itself: the shipped occupant component is rendered from the
@@ -739,7 +739,7 @@ test('appearance: native stroke default, gray color and field-by-field overrides
   // Fresh installs never hydrate: createViewStore's init bakes the shipped
   // default (stroke OFF) into prefs.appearance, and the baked literal must
   // stay in lockstep with DEFAULT_APPEARANCE.
-  const initPrefs = /prefs: \{ sessionLimit: 0, sessionAgeDays: 0, appearance: \{([^}]*)\}/.exec(text)
+  const initPrefs = /prefs: \{ sessionLimit: 'dsh', sessionAgeDays: 0, appearance: \{([^}]*)\}/.exec(text)
   assert.ok(initPrefs, 'init must bake an appearance record for fresh installs')
   const baked = {}
   for (const pair of initPrefs[1].matchAll(/(\w+): ('[^']*'|[^,}]+)/g)) baked[pair[1]] = String(pair[2]).replace(/^'|'$/g, '')
@@ -1093,9 +1093,8 @@ test('v0.47.0: disk nesting + explicit workspace groups at each level', () => {
  */
 test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   const text = clientText()
-  // v0.47.0: the modern shape (disk + explicit groups) is the default and the
-  // session toggle still governs whether explicit session groups render.
-  assert.match(text, /groupBy: 'workspace-tree', orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default', workspaceArchivedFilters: \{\}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true/)
+  // No persisted override: read the host view defaults without pinning them.
+  assert.match(text, /groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: \{\}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true/)
   // v0.20.0: the archived filter rides the same store (official mirror).
   assert.match(text, /setArchivedFilter: \(d, value\)/)
   assert.match(text, /useStore\(s => s\.archivedFilter\) \|\| 'default'/)
@@ -1103,12 +1102,12 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   assert.match(text, /setWorkspaceGroupMode: \(d, value\)/)
   assert.match(text, /setUngroupedOpen: \(d, value\)/)
   // v0.31.0: init bakes prefs.appearance (stroke ships OFF) for fresh installs.
-  assert.match(text, /prefs: \{ sessionLimit: 0, sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true, workspaceTabs: true \}/)
+  assert.match(text, /prefs: \{ sessionLimit: 'dsh', sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, nativeWorkspace: false \}/)
   assert.match(text, /useStore\(s => s\.ungroupedOpen\) !== false/)
   for (const action of ['setGroupBy', 'setOrderBy', 'setSessionTitleSlash', 'setWorkspaceTitleSlash']) {
     assert.ok(text.includes(action + ': (d, value)'), 'store action ' + action)
   }
-  assert.match(text, /useStore\(s => s\.groupBy\) \|\| 'workspace-tree'/)
+  assert.match(text, /useStore\(s => s\.groupBy\) \|\| 'workspace'/)
   assert.match(text, /useStore\(s => s\.sessionTitleSlash\) !== false/)
 
   const helpers = new Function(text.slice(
@@ -1769,7 +1768,7 @@ test('current session: mainView retention decides (both host generations)', () =
 test('workspace "/" grouping: opt-in default, pre-0.13 snapshots stay on', () => {
   const text = clientText()
   assert.match(text, /workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true/, 'init shows disk nesting plus explicit groups')
-  assert.match(text, /orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default'/, 'session position defaults to before nested workspaces')
+  assert.match(text, /orderBy: null, sessionPosition: 'after', archivedFilter: null/, 'child workspaces precede sessions by default')
   assert.match(text, /const workspaceSlashOf = \(value\) => value === undefined \? true : value === true/, 'tri-state read')
   const start = text.indexOf('const workspaceSlashOf = (value) =>')
   const end = text.indexOf('\n', start)
@@ -2099,7 +2098,7 @@ test('per-workspace archived filter overrides the global one (v0.40.0)', () => {
   const text = clientText()
   // Store contract: absent = follow global, the three literals are shared with
   // the global filter, and hydration from older snapshots gets an empty map.
-  assert.match(text, /archivedFilter: 'default', workspaceArchivedFilters: \{\}/)
+  assert.match(text, /archivedFilter: null, workspaceArchivedFilters: \{\}/)
   assert.match(text, /setWorkspaceArchivedFilter: \(d, workspaceId, value\) => \{[\s\S]*?delete d\.workspaceArchivedFilters\[workspaceId\]/)
   assert.match(text, /const workspaceArchivedFilters = useStore \? \(useStore\(s => s\.workspaceArchivedFilters\) \|\| \{\}\) : \{\}/)
   assert.match(text, /const effectiveArchivedFilterOf = \(workspace\) => \{[\s\S]*?return override \|\| archivedFilter/)
@@ -3220,7 +3219,7 @@ test('session age filter hides old rows without archiving them', () => {
   assert.match(text, /row\.blank \|\| row\.id === currentId \|\| row\.pinned/)
   assert.match(text, /row\.running \|\| row\.pending \|\| row\.completed \|\| row\.subagents > 0/)
   assert.match(text, /if \(!rows \|\| rows\.length === 0 \|\| searching \|\| !\(days > 0\)\) return rows \|\| \[\]/)
-  assert.match(text, /sessionLimit: 0, sessionAgeDays: 0, appearance:/)
+  assert.match(text, /sessionLimit: 'dsh', sessionAgeDays: 0, appearance:/)
   // The settings card reads the preference from its own prefs; the browser
   // reads prefsMap. A missing definition used to crash both surfaces.
   const settings = text.slice(text.indexOf('    function BetterWorkspaceSettings('), text.indexOf('    function BetterBrowser('))

@@ -36,8 +36,8 @@ test('0, manual lift, and short/empty groups are handled', () => {
   assert.equal(limit(list,500,false).hidden,0)
   assert.deepEqual(limit([],5,false),{rows:[],hidden:0})
 })
-test('custom persisted numbers use the upstream normalization and default All', () => {
-  for (const input of [undefined,null,NaN,Infinity,-1]) assert.equal(normalize(input),0)
+test('explicit numbers survive hydration while missing or invalid limits use DSH', () => {
+  for (const input of [undefined, null, NaN, Infinity, -1, '', 'dsh']) assert.equal(normalize(input), 'dsh')
   for (const input of [0,1,7,499,500,'0','19']) assert.equal(normalize(input),Number(input))
   assert.equal(normalize(501),500)
 })
@@ -54,4 +54,16 @@ test('both modes respect manual lift or unlimited and retain original row refere
     assert.equal(limit(input,0,false,undefined,0,mode).rows,input)
     assert.equal(limit(input,5,true,undefined,0,mode).rows,input)
   }
+})
+
+test('native preview preserves the prefix through attention, ignores blanks and caps automatic raises', () => {
+  const rows = [row('blank', { blank: true }), ...list.map(item => ({ ...item }))]
+  assert.deepEqual(ids(limit(rows, 'dsh', false)), ['blank', 's0', 's1', 's2', 's3', 's4'])
+  rows[10].pending = true
+  rows[51].running = true
+  assert.deepEqual(limit(rows, 'dsh', false).rows, rows.slice(0, 11))
+  assert.equal(limit(rows, 'dsh', false, 's49').rows.length, 51)
+  assert.equal(limit(rows, 'dsh', false, 's50', 15, true).rows.length, 16)
+  assert.equal(limit(rows, 'dsh', true).rows, rows)
+  assert.equal(limit(rows, 5, false).rows.length, 8)
 })

@@ -82,7 +82,7 @@ test('stroke renders only for an explicit stroke: true and keeps its geometry', 
 })
 
 test('fresh view store bakes the native appearance literal in lockstep with DEFAULT_APPEARANCE', () => {
-  const m = /prefs: \{ sessionLimit: 0, sessionAgeDays: 0, appearance: \{([^}]*)\}/.exec(client)
+  const m = /prefs: \{ sessionLimit: 'dsh', sessionAgeDays: 0, appearance: \{([^}]*)\}/.exec(client)
   assert.ok(m, 'init must bake an appearance record for fresh installs')
   const baked = {}
   for (const part of m[1].split(',')) {

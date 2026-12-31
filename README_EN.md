@@ -24,6 +24,8 @@ dsh plugin --profile web add dsh-better-workspace
 
 Green means an unread success. Amber means a session needs your input. Hover for counts, or choose **Failed** to see unread failures.
 
+Search keeps the selected tab and status. Choose **All** above the list to search every workspace without retyping.
+
 ## Organize your projects
 
 1. Click the **layers icon** beside Workspaces to create a group, such as “Client projects”. The folder with a plus adds a workspace.
@@ -37,6 +39,12 @@ Grouping doesn’t move files on disk. Deleting a group keeps its workspaces and
 A new session uses the previous session’s group in the same workspace when possible. Otherwise, it joins the only group or asks you to choose if there are several. Press `Esc` to skip.
 
 In **Plugins → Better Workspace → Tree & list**, you can turn off **Workspace group tabs** and **Group new sessions automatically** independently.
+
+## Follow DSH defaults
+
+Use the arrow beside a setting to reset just that item. The **DSH** preview starts at five sessions and expands to the current session or those needing attention within the first 50. A custom limit of **5** and **All** are separate choices.
+
+To use the built-in sidebar and picker as DSH evolves, turn on **Use native DSH workspaces**. Enhanced tabs, groups, and automatic grouping pause. Switch back to resume with your groups and preferences intact.
 
 [Tree view](docs/screenshots/7-workspace-tabs.png) · [Group settings](docs/screenshots/9-tree-settings.png) · [Appearance](docs/screenshots/3-appearance-dialog.png)
 

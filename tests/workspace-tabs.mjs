@@ -103,7 +103,7 @@ test('flat sessions and plain workspace lists both apply the root tab selection'
     'const flatWorkspaceEntry = w => w, renderUngroupedBlock = () => []',
     block('const renderFlatRows =', 'const renderUngroupedBlock ='),
     'const searching = false',
-    block("if (groupBy === 'flat') {\n        bodyRows.push(...renderFlatRows", 'const isEmpty = bodyRows.length'),
+    block("if (groupBy === 'flat') {\n        bodyRows.push(...renderFlatRows", 'if (searching && contentSearchFn !== null)'),
     'return bodyRows',
   ].join('\n'))
   for (const layout of ['workspace', 'flat']) assert.deepEqual(run(items, scope, layout), ['a', 'child', 'grand'])
@@ -326,4 +326,33 @@ test('a read receipt overrides stale summary completion, including after status 
   assert.equal(unread(new Map(), undefined, summary), false)
   assert.equal(unread(new Map(), { completionUnread: false }, summary), false)
   assert.equal(unread(new Map(), { completionUnread: true }, {}), true)
+})
+
+test('content continuation appends previous hits and stops if the host repeats a page', async () => {
+  const requests = []
+  const effects = []
+  const start = new Function('React', 'setTimeout', 'contentSearchFn', 'setRemoteSearch', 'searchBefore', [
+    "const normalizedQuery = 'needle', archivedSearchParam = 'exclude', searchScope = 'scope'",
+    block('React.useEffect(() => {\n        if (normalizedQuery ===', '}, [normalizedQuery, archivedSearchParam, contentSearchFn, searchScope, searchBefore])'),
+    '}, [normalizedQuery, archivedSearchParam, contentSearchFn, searchScope, searchBefore])',
+  ].join('\n'))
+  let state = {}
+  const frames = async function* (request) {
+    requests.push(request)
+    yield { type: 'matches', items: [{ sessionId: 'new' }] }
+    yield { type: 'done', hasMore: true, complete: true }
+  }
+  const page = async before => {
+    start({ useEffect: callback => effects.push(callback()) }, fn => fn(), frames,
+      update => { state = typeof update === 'function' ? update(state) : update }, before)
+    await new Promise(resolve => setImmediate(resolve))
+    effects.pop()()
+  }
+  await page([{ sessionId: 'old' }])
+  assert.deepEqual(requests[0].seen, ['old'])
+  assert.ok(requests[0].expanded && requests[0].continuation)
+  assert.deepEqual(state.items.map(item => item.sessionId), ['old', 'new'])
+  assert.equal(state.hasMore, true)
+  await page(state.items)
+  assert.equal(state.hasMore, false)
 })

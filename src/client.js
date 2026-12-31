@@ -1215,34 +1215,28 @@ window.__ModuleLoader__.load({
       return workspaceSlashOf(legacySlash) ? 'disk-slash' : 'disk'
     }
 
-    // Issue #8 progressive listing. The official collapsedSessionRows mirror
-    // this quota used to track is GONE in dsh 0.2.1-alpha.5 — the shipped
-    // browser now folds per group behind a client-side watermark (base 5,
-    // auto-raise to 50 for attention rows, +5 per "Show more"). The quota
-    // stays a plugin-side opt-in (limit 0 = unlimited, the folder-style
-    // default), but its always-visible set follows the official attention
-    // semantics: blank, running, running-subagent and pinned rows stay
-    // OUTSIDE the quota unconditionally, and so — within the first 50
-    // non-blank rows, the official SESSION_WATERMARK_AUTO_MAX — do
-    // pending-interaction, completed and the current session, exactly the
-    // rows the shipped watermark refuses to fold away. Idle rows beyond the
-    // quota hide behind one overflow row; a lifted workspace renders
-    // everything again.
-    //
-    // Two independent axes ride on top of that base:
-    //  - "extra" is the per-workspace progressive reveal (every "Show more"
-    //    adds SESSION_PREVIEW_STEP rows; Infinity = everything, the search
-    //    path); it widens whichever quota flavour is active.
-    //  - prefs.countActiveSessions swaps the legacy idle-row quota for a
-    //    TOTAL quota: attention-bearing and pinned rows consume the same
-    //    budget as idle ones instead of being free, so the number the user
-    //    configures is the number of rows the workspace actually shows.
+    // The native preview and an explicit numeric quota are separate preferences.
     const normalizeSessionLimit = (raw) => {
+      if (typeof raw !== 'number' && !(typeof raw === 'string' && /^[0-9]+$/.test(raw))) return 'dsh'
       const n = Math.floor(Number(raw))
-      return Number.isFinite(n) && n > 0 ? Math.min(n, 500) : 0
+      return Number.isFinite(n) && n >= 0 ? Math.min(n, 500) : 'dsh'
     }
     const SESSION_PREVIEW_STEP = 5
     const SESSION_ATTENTION_WINDOW = 50
+    // WorkspaceBrowser keeps a contiguous prefix. Blank drafts never consume a slot.
+    const sessionWatermark = (rows, currentId, reveal) => {
+      let mark = SESSION_PREVIEW_STEP
+      let index = 0
+      for (const row of rows) {
+        if (row.blank) continue
+        index++
+        if (index > SESSION_ATTENTION_WINDOW && !reveal) break
+        if (row.id === reveal || (index <= SESSION_ATTENTION_WINDOW && (row.running || row.subagents > 0
+          || row.pending || row.completed || row.id === currentId))) mark = Math.max(mark, index)
+      }
+      return mark
+    }
+
     const legacySessionQuota = (rows, limit, currentId, extra = 0) => {
       const keep = []
       const idle = []
@@ -1261,6 +1255,12 @@ window.__ModuleLoader__.load({
 
     const limitSessionsForRender = (rows, limit, lifted, currentId, extra = 0, countActive) => {
       if (!rows || !limit || lifted) return { rows: rows || [], hidden: 0 }
+      if (limit === 'dsh') {
+        const mark = Math.max(extra, sessionWatermark(rows, currentId))
+        let count = 0
+        const visible = rows.filter(row => row.blank || ++count <= mark)
+        return { rows: visible, hidden: rows.length - visible.length }
+      }
       if (countActive !== true) return legacySessionQuota(rows, limit, currentId, extra)
       const protectedSession = row =>
         row.running || row.subagents > 0 || row.pinned || row.pending || row.completed || row.id === currentId
@@ -1277,21 +1277,22 @@ window.__ModuleLoader__.load({
     }
 
     function SessionLimitField({ limit, save, label, unlimited }) {
-      const [draft, setDraft] = React.useState(String(limit))
-      React.useEffect(() => { setDraft(String(limit)) }, [limit])
+      const display = limit === 'dsh' ? '' : String(limit)
+      const [draft, setDraft] = React.useState(display)
+      React.useEffect(() => { setDraft(display) }, [display])
       const n = Number(draft)
       const valid = /^[0-9]{1,3}$/.test(draft) && Number.isInteger(n) && n >= 0 && n <= 500
-      return E('div', { className: 'bw-seg', role: 'group', 'aria-label': label },
-        ...[[0, unlimited], [5, '5'], [10, '10'], [25, '25']].map(([value, text]) =>
+      return E('div', { className: 'bw-seg bw-limit-options', role: 'group', 'aria-label': label },
+        ...[['dsh', 'DSH'], [0, unlimited], [5, '5'], [10, '10'], [25, '25']].map(([value, text]) =>
           E('button', {
             key: value, type: 'button', className: cls('bw-seg-btn', limit === value && 'bw-seg-btn-active'),
-            'aria-pressed': limit === value, onClick: () => { save(value); setDraft(String(value)) },
+            'aria-pressed': limit === value, onClick: () => { save(value); setDraft(value === 'dsh' ? '' : String(value)) },
           }, text)),
         E('input', {
           type: 'number', min: 0, max: 500, step: 1, value: draft,
-          'aria-label': label, 'aria-invalid': !valid,
+          'aria-label': label, 'aria-invalid': draft !== display && !valid, placeholder: '1–500',
           onChange: event => setDraft(event.target.value),
-          onBlur: () => { if (valid) save(n); else setDraft(String(limit)) },
+          onBlur: () => { if (valid && n !== limit) save(n); else setDraft(display) },
           onKeyDown: event => {
             if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
           },
@@ -1308,13 +1309,48 @@ window.__ModuleLoader__.load({
     const declaredPathOf = (raw) => String(raw == null ? '' : raw)
       .split('/').map((s) => s.trim()).filter((s) => s !== '').join('/')
 
+    // A cleared override follows the shipped store initializer, not the user’s live DSH store.
+    const nativeViewDefaults = slots => {
+      const fallback = { groupBy: 'workspace', orderBy: 'updated', archivedFilter: 'default' }
+      try {
+        const entry = slots.entries('sidebar.workspaces').find(row => row.children?.['sidebar.workspaces.directoryFlow'])
+        const initial = entry?.store?.spec?.init?.()
+        if (!initial) return fallback
+        return {
+          groupBy: ['workspace', 'workspace-tree', 'flat'].includes(initial.groupBy) ? initial.groupBy : fallback.groupBy,
+          orderBy: ['manual', 'updated'].includes(initial.orderBy) ? initial.orderBy : fallback.orderBy,
+          archivedFilter: ['default', 'show', 'only'].includes(initial.archivedFilter) ? initial.archivedFilter : fallback.archivedFilter,
+        }
+      } catch { return fallback }
+    }
+
+    const resolvedView = (state, defaults) => ({
+      ...state,
+      groupBy: state.groupBy ?? defaults.groupBy,
+      orderBy: state.orderBy ?? defaults.orderBy,
+      archivedFilter: state.archivedFilter ?? defaults.archivedFilter,
+      treeLayout: state.treeLayout ?? (defaults.groupBy === 'flat' ? 'workspace' : defaults.groupBy),
+    })
+
+    // Release our registrations entirely so DSH owns rendering, events and future changes.
+    const watchWorkspaceMode = (store, register) => {
+      let active
+      let release
+      const sync = () => {
+        const enabled = store.getSnapshot().prefs?.nativeWorkspace !== true
+        if (enabled === active) return
+        active = enabled
+        if (enabled) release = register()
+        else { release?.(); release = undefined }
+      }
+      sync()
+      const unsubscribe = store.subscribe(sync)
+      return () => { unsubscribe(); release?.() }
+    }
+
     const createViewStore = () => storeKit.defineStore({
       // Hydration replaces this record, so selectors also supply missing defaults.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true }, treeLayout: 'workspace-tree', styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
-      // NOTE: hydration REPLACES the state with the persisted whole value —
-      // init defaults never merge. Every action must tolerate a missing key
-      // (states persisted by older plugin versions lack sessionGroups), and
-      // every selector read takes a fallback.
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       persist: 'dsh.betterWorkspace.view.v1',
       actions: {
         setExpanded: (d, key, value) => { if (!d.expanded) d.expanded = {}; d.expanded[key] = value },
@@ -1336,11 +1372,8 @@ window.__ModuleLoader__.load({
           d.groupBy = value
         },
         setOrderBy: (d, value) => { d.orderBy = value },
-        // Issue #34: whether a workspace's own sessions render above or below
-        // its disk-nested child workspaces. Absent on older snapshots means the
-        // new default ('before'), matching the view option.
-        setSessionPosition: (d, value) => { d.sessionPosition = value === 'after' ? 'after' : 'before' },
-        setArchivedFilter: (d, value) => { d.archivedFilter = value === 'show' || value === 'only' ? value : 'default' },
+        setSessionPosition: (d, value) => { d.sessionPosition = value === 'before' ? 'before' : 'after' },
+        setArchivedFilter: (d, value) => { d.archivedFilter = value == null ? null : value === 'show' || value === 'only' ? value : 'default' },
         // Per-workspace override of the archived visibility filter (v0.40.0).
         // Absent means "follow the global archivedFilter"; a stored value is
         // one of the same three literals, so sessionsOf needs no translation
@@ -3858,6 +3891,14 @@ window.__ModuleLoader__.load({
         if (next !== '') setIconTab('emoji')
       }, [iconMode])
       const patch = (next) => { if (typeof onChange === 'function') onChange(next) }
+      const fieldLabel = (key, label) => E('div', { className: 'bw-setting-head' }, label,
+        E(ResetSetting, {
+          label, t, plugin: ['strokeWidth', 'strokeColor', 'icon'].includes(key),
+          onReset: () => {
+            if (key === 'icon') { setIconTab('icons'); setEmojiDraft(''); patch({ icon: 'solid' }) }
+            else patch({ [key]: DEFAULT_APPEARANCE[key] })
+          },
+        }))
       const chooseEmoji = (raw) => {
         const parsed = parseEmojiIcon(raw)
         if (parsed === '') return
@@ -3895,7 +3936,7 @@ window.__ModuleLoader__.load({
       const previewStroke = strokeStyleOf(appearance)
       return E('div', { className: 'bw-appearance' },
         E('div', { className: 'bw-field' },
-          t('custom.color'),
+          fieldLabel('color', t('custom.color')),
           E('div', { className: 'bw-dialog-input-row' },
             SWATCHES.map((swatch) => E('button', {
               key: swatch || 'none',
@@ -3928,7 +3969,7 @@ window.__ModuleLoader__.load({
           ),
         ),
         E('div', { className: 'bw-field' },
-          t('custom.glow'),
+          fieldLabel('glow', t('custom.glow')),
           E('div', { className: 'bw-glow-row' },
             E('input', {
               type: 'range',
@@ -3944,7 +3985,7 @@ window.__ModuleLoader__.load({
           ),
         ),
         E('div', { className: 'bw-field' },
-          t('custom.weight'),
+          fieldLabel('weight', t('custom.weight')),
           E('div', { className: 'bw-seg' },
             [400, 500, 600, 700].map((wt) => E('button', {
               key: String(wt),
@@ -3955,18 +3996,19 @@ window.__ModuleLoader__.load({
           ),
         ),
         E('div', { className: 'bw-field' },
-          t('custom.shadow'),
+          fieldLabel('shadow', t('custom.shadow')),
           E('div', { className: 'bw-seg' },
             E('button', { type: 'button', className: cls('bw-seg-btn', !shadow && 'bw-seg-btn-active'), onClick: () => patch({ shadow: false }) }, t('custom.none')),
             E('button', { type: 'button', className: cls('bw-seg-btn', shadow && 'bw-seg-btn-active'), onClick: () => patch({ shadow: true }) }, t('settings.on')),
           ),
         ),
         E('div', { className: 'bw-field' },
-          t('custom.stroke'),
+          fieldLabel('stroke', t('custom.stroke')),
           E('div', { className: 'bw-seg' },
             E('button', { type: 'button', className: cls('bw-seg-btn', !stroke && 'bw-seg-btn-active'), onClick: () => patch({ stroke: false }) }, t('settings.off')),
             E('button', { type: 'button', className: cls('bw-seg-btn', stroke && 'bw-seg-btn-active'), onClick: () => patch({ stroke: true }) }, t('settings.on')),
           ),
+          fieldLabel('strokeWidth', t('custom.strokeWidth')),
           E('div', { className: 'bw-glow-row' },
             E('input', {
               type: 'range',
@@ -3982,7 +4024,7 @@ window.__ModuleLoader__.load({
           ),
         ),
         E('div', { className: 'bw-field' },
-          t('custom.strokeColor'),
+          fieldLabel('strokeColor', t('custom.strokeColor')),
           E('div', { className: 'bw-dialog-input-row' },
             E('button', {
               type: 'button',
@@ -4009,7 +4051,7 @@ window.__ModuleLoader__.load({
           E('div', { className: 'bw-hint' }, t('custom.stroke.hint')),
         ),
         allowIcon ? E('div', { className: 'bw-field' },
-          t('custom.icon'),
+          fieldLabel('icon', t('custom.icon')),
           E('div', { className: 'bw-icon-tabs', role: 'tablist', 'aria-label': t('custom.icon') },
             E('button', {
               type: 'button',
@@ -4485,11 +4527,20 @@ window.__ModuleLoader__.load({
         ),
       )
     }
+
+    function ResetSetting({ label, onReset, plugin, t }) {
+      const action = plugin ? t('settings.resetPlugin') : t('settings.resetDsh')
+      return toolbarHint(action, E('button', {
+        type: 'button', className: 'bw-setting-reset', onClick: onReset,
+        'aria-label': action + ' · ' + label,
+      }, icon('IconRefreshOutlineRegular', 14) || action), { side: 'top' })
+    }
+
     function BetterWorkspaceSettings({ useStore, actions, t }) {
       const prefs = useStore ? (useStore(s => s.prefs) || {}) : {}
-      const groupBy = useStore ? (useStore(s => s.groupBy) || 'workspace-tree') : 'workspace-tree'
-      const orderBy = useStore ? (useStore(s => s.orderBy) || 'manual') : 'manual'
-      const sessionPosition = useStore ? (useStore(s => s.sessionPosition) === 'after' ? 'after' : 'before') : 'before'
+      const groupBy = useStore ? (useStore(s => s.groupBy) || 'workspace') : 'workspace'
+      const orderBy = useStore ? (useStore(s => s.orderBy) || 'updated') : 'updated'
+      const sessionPosition = useStore && useStore(s => s.sessionPosition) === 'before' ? 'before' : 'after'
       const archivedFilterRaw = useStore ? (useStore(s => s.archivedFilter) || 'default') : 'default'
       const archivedFilter = archivedFilterRaw === 'show' || archivedFilterRaw === 'only' ? archivedFilterRaw : 'default'
       const sessionTitleSlash = useStore ? (useStore(s => s.sessionTitleSlash) !== false) : true
@@ -4531,18 +4582,15 @@ window.__ModuleLoader__.load({
       }
       const setAppearance = (next) => setPref('appearance', readAppearance(next))
 
-      const toggleSetting = (label, value, onChange, hint, disabled) =>
-        setting(label, E(ToggleSwitch, {
-          checked: value,
-          onChange,
-          label,
-          disabled: !!disabled,
-        }), hint)
+      const reset = (onReset, plugin = false) => ({ onReset, plugin })
+      const toggleSetting = (label, value, onChange, hint, defaults, disabled) =>
+        setting(label, E(ToggleSwitch, { checked: value, onChange, label, disabled: !!disabled }), hint, defaults)
 
       const setting = (label, control, hint, options) => E('div', { className: 'bw-setting' },
         E('div', { className: 'bw-setting-row' },
           E('div', { className: 'bw-setting-head' },
             E('div', { className: 'bw-setting-label' }, label),
+            options?.onReset ? E(ResetSetting, { label, t, ...options }) : null,
           ),
           E('div', { className: 'bw-setting-control' }, control),
         ),
@@ -4550,26 +4598,31 @@ window.__ModuleLoader__.load({
         options && options.body ? options.body : null,
       )
 
-      const segSetting = (label, value, options, onPick, hint, disabled) =>
-        setting(label, E(SegGroup, { label, value, options, onPick, disabled: !!disabled }), hint)
+      const segSetting = (label, value, options, onPick, hint, defaults, disabled) =>
+        setting(label, E(SegGroup, { label, value, options, onPick, disabled: !!disabled }), hint, defaults)
 
       const treePanel = E(React.Fragment, null,
         toggleSetting(t('settings.workspaceTabs'), prefs.workspaceTabs !== false,
-          value => setPref('workspaceTabs', value), t('settings.workspaceTabs.hint')),
+          value => setPref('workspaceTabs', value), t('settings.workspaceTabs.hint'),
+          reset(() => setPref('workspaceTabs', true), true)),
         segSetting(t('settings.groupBy'), groupBy, [
           ['workspace', t('viewOptions.byWorkspace')],
           ['workspace-tree', t('viewOptions.byWorkspaceTree')],
           ['flat', t('viewOptions.flat')],
-        ], value => callAction('setGroupBy', value), t('settings.groupBy.hint')),
+        ], value => callAction('setGroupBy', value), t('settings.groupBy.hint'),
+          reset(() => callAction('setGroupBy', null))),
         segSetting(t('settings.workspaceGroup'), workspaceGroupMode, [
           ['disk', t('viewOptions.wsByDisk')],
           ['disk-slash', t('viewOptions.wsByDiskSlash')],
           ['slash', t('viewOptions.wsBySlash')],
-        ], value => callAction('setWorkspaceGroupMode', value), t('settings.workspaceGroup.hint'), flatGroup),
+        ], value => callAction('setWorkspaceGroupMode', value), t('settings.workspaceGroup.hint'),
+          reset(() => callAction('setWorkspaceGroupMode', 'disk-slash'), true), flatGroup),
         toggleSetting(t('viewOptions.sessionSlash'), sessionTitleSlash,
-          value => callAction('setSessionTitleSlash', value), t('settings.sessionSlash.hint'), flatGroup),
+          value => callAction('setSessionTitleSlash', value), t('settings.sessionSlash.hint'),
+          reset(() => callAction('setSessionTitleSlash', true), true), flatGroup),
         toggleSetting(t('settings.groupNewSessions'), prefs.groupNewSessions !== false,
-          value => setPref('groupNewSessions', value), t('settings.groupNewSessions.hint')),
+          value => setPref('groupNewSessions', value), t('settings.groupNewSessions.hint'),
+          reset(() => setPref('groupNewSessions', true), true)),
         setting(t('settings.sessionLimit'),
           E(SessionLimitField, {
             limit: sessionLimit,
@@ -4577,38 +4630,46 @@ window.__ModuleLoader__.load({
             label: t('settings.sessionLimit'),
             unlimited: t('settings.sessionLimit.all'),
           }),
-          t('settings.sessionLimit.hint')),
+          sessionLimit === 'dsh' ? t('settings.nativeLimit') : t('settings.sessionLimit.hint'),
+          reset(() => setPref('sessionLimit', 'dsh'))),
         toggleSetting(t('settings.sessionLimit.countActive'), countActive,
           value => setPref('countActiveSessions', value),
-          sessionLimit === 0 ? t('settings.sessionLimit.countActive.hintUnlimited') : t('settings.sessionLimit.countActive.hint'),
-          sessionLimit === 0),
+          sessionLimit === 'dsh' ? null : sessionLimit === 0
+            ? t('settings.sessionLimit.countActive.hintUnlimited') : t('settings.sessionLimit.countActive.hint'),
+          reset(() => setPref('countActiveSessions', false), true), sessionLimit === 0 || sessionLimit === 'dsh'),
         segSetting(t('settings.sessionAge'), sessionAgeDays,
           [[0, t('settings.sessionAge.off')]].concat([3, 7, 14, 30].map(days =>
             [days, t('settings.sessionAge.days').replace('{n}', String(days))])),
-          value => setPref('sessionAgeDays', value), t('settings.sessionAge.hint')),
+          value => setPref('sessionAgeDays', value), t('settings.sessionAge.hint'),
+          reset(() => setPref('sessionAgeDays', 0))),
       )
 
       const interactionPanel = E(React.Fragment, null,
         segSetting(t('settings.orderBy'), orderBy, [
           ['manual', t('viewOptions.manualOrder')],
           ['updated', t('viewOptions.updatedOrder')],
-        ], value => callAction('setOrderBy', value), t('settings.orderBy.hint')),
+        ], value => callAction('setOrderBy', value), t('settings.orderBy.hint'),
+          reset(() => callAction('setOrderBy', null))),
         segSetting(t('viewOptions.sessionPosition'), sessionPosition, [
           ['before', t('viewOptions.sessionBefore')],
           ['after', t('viewOptions.sessionAfter')],
-        ], value => callAction('setSessionPosition', value), t('settings.sessionPosition.hint'), flatGroup),
+        ], value => callAction('setSessionPosition', value), t('settings.sessionPosition.hint'),
+          reset(() => callAction('setSessionPosition', 'after')), flatGroup),
         segSetting(t('settings.archivedFilter'), archivedFilter, [
           ['default', t('menu.archiveHide')],
           ['show', t('settings.archivedFilter.show')],
           ['only', t('menu.archiveOnly')],
-        ], value => callAction('setArchivedFilter', value), t('settings.archivedFilter.hint')),
+        ], value => callAction('setArchivedFilter', value), t('settings.archivedFilter.hint'),
+          reset(() => callAction('setArchivedFilter', null))),
         toggleSetting(t('settings.rowActions'), rowActions,
-          value => setPref('rowActions', value), t('settings.rowActions.hint')),
+          value => setPref('rowActions', value), t('settings.rowActions.hint'),
+          reset(() => setPref('rowActions', true))),
       )
 
       const appearancePanel = E(React.Fragment, null,
         toggleSetting(t('settings.currentHighlight'), currentHighlight,
-          value => setPref('currentHighlight', value), t('settings.currentHighlight.hint')),
+          value => setPref('currentHighlight', value), t('settings.currentHighlight.hint'),
+          reset(() => setPref('currentHighlight', false))),
         setting(t('settings.currentHighlightStyle'),
           E(SegGroup, {
             label: t('settings.currentHighlightStyle'),
@@ -4618,16 +4679,20 @@ window.__ModuleLoader__.load({
             disabled: !currentHighlight,
           }),
           t('settings.currentHighlightStyle.hint'),
-          { body: E(HighlightPreview, { enabled: currentHighlight, styleMode: currentHighlightStyle, t }) }),
+          { ...reset(() => setPref('currentHighlightStyle', 'accent'), true), body: E(HighlightPreview, { enabled: currentHighlight, styleMode: currentHighlightStyle, t }) }),
         toggleSetting(t('settings.statusPulse'), statusPulse,
-          value => setPref('statusPulse', value), t('settings.statusPulse.hint')),
+          value => setPref('statusPulse', value), t('settings.statusPulse.hint'),
+          reset(() => setPref('statusPulse', false))),
         segSetting(t('settings.density'), density,
           ['compact', 'comfortable', 'roomy'].map((mode) => [mode, t('settings.density.' + mode)]),
-          value => setPref('density', value), t('settings.density.hint')),
+          value => setPref('density', value), t('settings.density.hint'),
+          reset(() => setPref('density', 'comfortable'))),
         toggleSetting(t('settings.showCount'), showCount,
-          value => setPref('showCount', value), t('settings.showCount.hint')),
+          value => setPref('showCount', value), t('settings.showCount.hint'),
+          reset(() => setPref('showCount', false))),
         toggleSetting(t('settings.autoStyle'), autoStyle,
-          value => setPref('autoStyle', value), t('settings.autoStyle.hint')),
+          value => setPref('autoStyle', value), t('settings.autoStyle.hint'),
+          reset(() => setPref('autoStyle', false))),
         setting(t('settings.appearance'),
           E(BTN, { variant: 'outline', onClick: () => setAppearance(DEFAULT_APPEARANCE) }, t('settings.appearance.reset')),
           t('settings.appearance.hint'),
@@ -4648,10 +4713,13 @@ window.__ModuleLoader__.load({
         : tab === 'appearance'
           ? appearancePanel
           : treePanel
+      const native = prefs.nativeWorkspace === true
       return E('div', { className: 'bw-settings' },
         StyleNode(),
-        E(SettingsTabList, { value: tab, onChange: setTab, t }),
-        E('div', {
+        toggleSetting(t('settings.nativeWorkspace'), native, value => setPref('nativeWorkspace', value),
+          t('settings.nativeWorkspace.hint'), reset(() => setPref('nativeWorkspace', false), true)),
+        native ? null : E(SettingsTabList, { value: tab, onChange: setTab, t }),
+        native ? null : E('div', {
           className: 'bw-settings-panel',
           role: 'tabpanel',
           id: 'bw-settings-panel-' + tab,
@@ -4768,7 +4836,7 @@ window.__ModuleLoader__.load({
       const t = typeof props.t === 'function' ? props.t : (key => key)
       const ot = typeof props.officialT === 'function' ? props.officialT : null
       const useWorkspaces = props.useWorkspaces
-      const useStore = props.useStore
+      const useStore = props.useWorkspaceView || props.useStore
       const useDirectoryFlow = props.useDirectoryFlow
       // Hook order must not depend on the injection face arriving: the fallback
       // is a plain function (not a hook), so both branches call the same way.
@@ -4788,9 +4856,7 @@ window.__ModuleLoader__.load({
       const environmentRows = Array.isArray(environments) ? environments : EMPTY_ENVIRONMENTS
 
       const snapshot = typeof useWorkspaces === 'function' ? useWorkspaces(state => state) : null
-      const groupBy = typeof useStore === 'function'
-        ? useStore(state => (state && state.groupBy) || 'workspace-tree')
-        : 'workspace-tree'
+      const groupBy = typeof useStore === 'function' ? useStore(state => state?.groupBy || 'workspace') : 'workspace'
       const groupMode = typeof useStore === 'function'
         ? useStore(state => workspaceGroupModeOf(state && state.workspaceGroupMode, state && state.workspaceTitleSlash))
         : 'disk'
@@ -5190,17 +5256,11 @@ window.__ModuleLoader__.load({
       // bag — keyed '<workspaceId>|<parent group path>'. Absent on every
       // snapshot written before it existed, so the name sort stands then.
       const sessionGroupOrderMap = useStore ? (useStore(s => s.sessionGroupOrder) || EMPTY_FOLDERS) : EMPTY_FOLDERS
-      // View options (v0.13). Selector reads take fallbacks: hydration
-      // replaces the whole persisted value, so states written by older
-      // plugin versions lack these keys (hard store discipline).
-      const groupBy = useStore ? (useStore(s => s.groupBy) || 'workspace-tree') : 'workspace-tree'
-      const orderBy = useStore ? (useStore(s => s.orderBy) || 'manual') : 'manual'
-      // Issue #34: 'before' is the new default; an older snapshot without the
-      // key therefore renders its sessions above the nested workspaces.
-      const sessionPosition = useStore && useStore(s => s.sessionPosition) === 'after' ? 'after' : 'before'
+      // Selectors also handle partial snapshots restored by the host.
+      const groupBy = useStore ? (useStore(s => s.groupBy) || 'workspace') : 'workspace'
+      const orderBy = useStore ? (useStore(s => s.orderBy) || 'updated') : 'updated'
+      const sessionPosition = useStore && useStore(s => s.sessionPosition) === 'before' ? 'before' : 'after'
       const sessionSlash = useStore ? (useStore(s => s.sessionTitleSlash) !== false) : true
-      // Grouping strategy (v0.21.0, issue #7) plus its name-layer shorthand:
-      // every pre-0.21 workspaceSlash gate keeps working unchanged.
       const workspaceGroupMode = useStore
         ? workspaceGroupModeOf(useStore(s => s.workspaceGroupMode), useStore(s => s.workspaceTitleSlash))
         : 'disk-slash'
@@ -5212,9 +5272,8 @@ window.__ModuleLoader__.load({
       const [workspaceTab, setWorkspaceTab] = React.useState('all')
       const [statusFilter, setStatusFilter] = React.useState('all')
       const panelId = React.useId()
-      const branchLayout = groupBy === 'flat' ? (previousLayout || 'workspace-tree') : groupBy
+      const branchLayout = groupBy === 'flat' ? (previousLayout || 'workspace') : groupBy
       const ungroupedOpen = useStore ? (useStore(s => s.ungroupedOpen) !== false) : true
-      // Progressive listing (v0.21.0, issue #8): 0 means unlimited (default).
       const sessionLimit = normalizeSessionLimit(prefsMap.sessionLimit)
       const countActive = prefsMap.countActiveSessions === true
       // Pure view filter for older Sessions: 0 = off. Snapshots persisted
@@ -5226,17 +5285,10 @@ window.__ModuleLoader__.load({
       const density = densityRaw === 'compact' || densityRaw === 'roomy' ? densityRaw : 'comfortable'
       const showCount = prefsMap.showCount === true
       const currentHighlightAttr = currentHighlightAttrOf(prefsMap)
-      // Dual-write wrappers: every preference mutation lands in the local
-      // store (immediate echo + fallback) AND, for the four Config fields, the
-      // current profile's ConfigForm. Computed from the CURRENT rendered values.
+      // Only declared host fields are mirrored to the active profile.
       const shared = makeSharedWrites(actions, stylingMap)
       const statusPulse = prefsMap.statusPulse === true
-      // Session-action surface gate (v0.20.0): the hover quick buttons. The
-      // right-click ctx menu is always on since the in-row "..." triggers
-      // retired (session row v0.35.0, workspace row v0.35.1).
       const rowActionsEnabled = prefsMap.rowActions !== false
-      // Auto color + icon for new items (v0.24.0). Default OFF: absent key =
-      // off, so every existing snapshot keeps its behavior untouched.
       const autoStyle = prefsMap.autoStyle === true
       // Subscribe the ROW renderer to the theme flip (v0.25.0 P1): resolving a
       // stored `auto:N` token reads the live theme, but a read alone never
@@ -5562,10 +5614,14 @@ window.__ModuleLoader__.load({
       // gates the add affordance: an uncomposed host has no way to pick at all.
       const flowAvailable = typeof useDirectoryFlow === 'function' ? useDirectoryFlow(occupied => occupied) : false
       const [dialog, setDialog] = React.useState(null) // { kind, ... }
-      // Issue #8: workspaces whose overflow row was clicked this mount.
-      // Component-local on purpose (official sessionLimits precedent): a
-      // lift is reset by closing its branch or unmounting.
+      // Manual reveals and automatic watermarks live only for this mounted view.
       const [limitLifted, setLimitLifted] = React.useState({})
+      const [searchReveal, setSearchReveal] = React.useState(null)
+      React.useLayoutEffect(() => {
+        setLimitLifted(current => Object.keys(current).length ? {} : current)
+        setSearchReveal(null)
+      }, [sessionLimit, countActive])
+      const raisedMarks = {}
       const [ctx, setCtx] = React.useState(null) // context menu { kind, payload, x, y }
       const archivingGroup = React.useRef(false)
       const [copyNotice, setCopyNotice] = React.useState(null) // { seq, ok } copy-session-id notice
@@ -5696,7 +5752,7 @@ window.__ModuleLoader__.load({
       const CONTENT_SEARCH_PAGE = 20
       const contentSearchFn = typeof contentSearch === 'function' ? contentSearch : null
       // Mixed archive overrides require both sets; sessionsOf enforces each workspace's choice.
-      const mixedArchives = (items || []).some(w => effectiveArchivedFilterOf(w) !== archivedFilter)
+      const mixedArchives = normalizedQuery && (items || []).some(w => effectiveArchivedFilterOf(w) !== archivedFilter)
       const archivedSearchParam = mixedArchives || archivedFilter === 'show' ? 'include' : (archivedFilter === 'only' ? 'only' : 'exclude')
       const searchScope = normalizedQuery + '\n' + archivedSearchParam
       const [searchPage, setSearchPage] = React.useState({ scope: searchScope, limit: CONTENT_SEARCH_PAGE, before: undefined })
@@ -7511,13 +7567,13 @@ window.__ModuleLoader__.load({
         if (!searching && !sessionsOpenOf(workspace.workspaceId)) return []
         const full = visibleSessionsOf(workspace)
         if (full.length === 0 && (filtering || sessionGroupsOf(getGroupState(), workspace.workspaceId).length === 0)) return []
-        // Issue #8 progressive listing, two independent axes on top of the
-        // quota: "extra" is this workspace's progressive reveal (every "Show
-        // more" adds SESSION_PREVIEW_STEP rows; Infinity = everything, the
-        // search path), and countActive swaps the legacy idle-row quota for a
-        // total quota. Search and an exhausted reveal both bypass the quota.
         const id = workspace.workspaceId
-        const extra = limitLifted[id] ?? 0
+        let extra = limitLifted[id] ?? 0
+        if (sessionLimit === 'dsh' && !filtering && !searching && extra !== Infinity) {
+          const mark = sessionWatermark(full, currentId, searchReveal)
+          if (mark > Math.max(extra, SESSION_PREVIEW_STEP)) raisedMarks[id] = mark
+          extra = Math.max(mark, extra)
+        }
         const limited = limitSessionsForRender(full, sessionLimit, searching || filtering || extra === Infinity, currentId, extra, countActive)
         const showLess = !searching && !filtering && extra > 0 && limited.hidden === 0
           && limitSessionsForRender(full, sessionLimit, false, currentId, 0, countActive).hidden > 0
@@ -7539,7 +7595,7 @@ window.__ModuleLoader__.load({
               }
               return {
                 ...current,
-                [id]: searching || limited.hidden <= SESSION_PREVIEW_STEP ? Infinity : (current[id] ?? 0) + SESSION_PREVIEW_STEP,
+                [id]: searching || limited.hidden <= SESSION_PREVIEW_STEP ? Infinity : (sessionLimit === 'dsh' ? extra : (current[id] ?? 0)) + SESSION_PREVIEW_STEP,
               }
             }),
           }, showLess ? t('sessions.collapse') : t('sessions.expand', { n: limited.hidden })))
@@ -7591,7 +7647,13 @@ window.__ModuleLoader__.load({
           reserveLeading: workspaceId !== undefined,
           current: currentId === session.id,
           now,
-          onOpen: (id) => { if (searching) closeSearch(); open(id) },
+          onOpen: (id) => {
+            if (searching) {
+              if (sessionLimit === 'dsh') setSearchReveal(id)
+              closeSearch()
+            }
+            open(id)
+          },
           onContextMenu: (e) => openCtx('session', session, e),
           dragEvents: workspaceId && !session.archived ? sessionDragEvents(session, workspaceId) : undefined,
           dragActive: drag !== null,
@@ -7898,6 +7960,8 @@ window.__ModuleLoader__.load({
           }, t('search.showMoreContent')))
         }
       }
+      if (Object.keys(raisedMarks).length) setLimitLifted(current => ({ ...current, ...raisedMarks }))
+      if (searchReveal) setSearchReveal(null)
       const isEmpty = bodyRows.length === 0
       if (isEmpty && (activeStatus !== 'all' || scoped.ids)) {
         const widen = searching && scoped.ids
@@ -9620,35 +9684,27 @@ window.__ModuleLoader__.load({
         }
       }
 
-      // The SIDEBAR hole's directory flow is NOT occupied by this plugin
-      // (v0.16.0): a child-hole declaration is exclusive — the shipped
-      // browser entry keeps owning 'sidebar.workspaces.directoryFlow' even
-      // after losing the render race, and re-declaring throws — so the add
-      // flow probes the backend itself: the OS chooser through the same
-      // official host service on native Hosts, and since v0.28.0 the SHIPPED
-      // in-app dialog on browse Hosts, read off the hole's ledger and
-      // rendered with this seat's owner conversation (the hero read,
-      // v0.22.0). The HERO hole is likewise never declared here; the
-      // empty-state picker reads its occupant the same way.
+      // The shipped entries retain both directory-flow declarations in either mode.
 
       // One shared store handle: the browser and the settings page must see the
       // same persisted state (expansion, folder list, prefs, styling).
       const viewStore = createViewStore()
-      // Issue #13 hardening: our OWN store instance. The renderer synthesizes
-      // props.useStore/actions from the seat's store handle — and a third-party
-      // occupant wrapper (im-connect, issue #13) that shadows the workspace seat
-      // replaces those props with ITS channel store, silently severing every
-      // local read and write. The bundle therefore keeps one PRIVATE instance,
-      // handed to the components through the inject face: local state no longer
-      // depends on what the renderer (or anything shadowing it) put into props.
-      // Same persist key, so on a healthy host both instances hydrate the same
-      // snapshot; the renderer-side instance simply never writes again (no
-      // consumer dispatches it) and ours becomes the only live one.
+      // Use our own stable instance even inside a third-party wrapper with a different store.
       const viewInstance = viewStore.create()
+      let snapshot, resolved, defaults
+      const viewSnapshot = () => {
+        const state = viewInstance.getSnapshot()
+        if (snapshot !== state) {
+          defaults ??= nativeViewDefaults(slots)
+          resolved = resolvedView(state, defaults)
+          snapshot = state
+        }
+        return resolved
+      }
       const useViewStore = typeof React.useSyncExternalStore === 'function'
         ? (selector) => React.useSyncExternalStore(
           viewInstance.subscribe,
-          () => { try { return selector(viewInstance.getSnapshot()) } catch (error) { return undefined } })
+          () => { try { return selector(viewSnapshot()) } catch (error) { return undefined } })
         : null
 
       // Cold-restart title fallback (see the title-cache block). Hydration
@@ -9700,8 +9756,9 @@ window.__ModuleLoader__.load({
         console.warn('[dsh-better-workspace] configForms wiring failed', error)
       }
 
+      const enhanced = (...args) => () => watchWorkspaceMode(viewInstance, guarded(...args))
       if (useViewStore && typeof ui.Modal === 'function') {
-        slots.inject('shell.overlay', guarded(
+        slots.inject('shell.overlay', enhanced(
           'shell.overlay',
           {
             name: 'shell.overlay', id: 'better-workspace.new-session-group', locale: NS,
@@ -9721,20 +9778,14 @@ window.__ModuleLoader__.load({
           key: 'dsh-better-workspace',
           locale: NS,
           store: viewStore,
-          // Issue #13: the settings card reads/writes through our PRIVATE store
-          // instance too (same rationale as the browser seat).
+          // Read the same private view instance as the browser.
           inject: () => ({ localStore: () => ({ useStore: useViewStore, actions: viewInstance.actions }) }),
         },
         BetterWorkspacePluginCard,
       ))
 
-      // the browser itself — lowest priority renders, shadowing the shipped
-      // entry. NO children declaration here (v0.12.1): the child-hole
-      // declaration is exclusive and the shipped entry already owns it —
-      // re-declaring would throw and silently unregister this seat (the
-      // v0.12.0 regression). The add flow rides the sidebar-hole occupation
-      // registered above instead.
-      slots.inject('sidebar.workspaces', guarded(
+      // Only enhanced mode occupies the two single slots. DSH retains its directory flows.
+      slots.inject('sidebar.workspaces', enhanced(
         'sidebar.workspaces',
         {
           name: 'sidebar.workspaces',
@@ -9746,16 +9797,9 @@ window.__ModuleLoader__.load({
         BetterBrowser,
       ))
 
-      // The HERO hole (v0.22.0): the shipped picker is shadowed at priority -1
-      // and this seat draws the sidebar's own tree instead of a flat title
-      // list. Same rules as the sidebar seat — NO children declaration (the
-      // shipped picker entry keeps owning HERO_FLOW_HOLE even while shadowed,
-      // and re-declaring throws), so the add action renders the shipped
-      // occupant component read off the ledger (see HeroWorkspacePicker).
-      // Hosts without a primitives Menu keep the shipped picker: shadowing
-      // there would leave the hero with no popover at all.
       if (typeof ui.Menu === 'function') {
         const heroInjected = () => ({
+          useWorkspaceView: useViewStore,
           createWorkspace: (input) => workspaces.create(input),
           environmentFaceOf: () => environmentFace,
           officialT,
@@ -9776,7 +9820,7 @@ window.__ModuleLoader__.load({
           },
           hooks: { directoryFlow: flowSource(slots, HERO_FLOW_HOLE) },
         })
-        slots.inject('conversation.hero.workspace', guarded(
+        slots.inject('conversation.hero.workspace', enhanced(
           'conversation.hero.workspace',
           {
             name: 'conversation.hero.workspace',

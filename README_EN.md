@@ -26,7 +26,7 @@ disk layer (paths, automatic)         explicit groups (host records)
 
 <table><tr><th>Tree · All workspaces</th><th>Flat · Pending</th></tr>
 <tr><td valign="top"><img width="288" src="docs/screenshots/7-workspace-tabs.png" alt="Workspace tabs, nested workspaces and session indicators"/></td>
-<td valign="top"><img width="288" src="docs/screenshots/8-workspace-status.png" alt="Flat list of sessions waiting for approval, an answer or a plan review"/>
+<td valign="top"><img width="288" src="docs/screenshots/8-workspace-status.png" alt="Four pending sessions in Flat view, with both the green Unread and amber Pending indicators visible"/>
 <p>The layout and status controls share a rounded frame. Choose one status on the right to filter by the primary indicator on each row:</p>
 <ul><li><b>All</b>: any status.</li><li><b>Unread</b>: a green dot for an unread success.</li><li><b>Pending</b>: an amber dot for an approval, question or plan review.</li><li><b>Running</b>: an active session or subagent.</li><li><b>Failed</b>: a red dot for an unread failure.</li></ul>
 <p>For example, choose a group, then select Flat and Pending to see just the sessions that need your input.</p></td></tr></table>

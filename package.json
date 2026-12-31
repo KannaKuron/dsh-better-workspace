@@ -58,6 +58,7 @@
   ],
   "scripts": {
     "test": "node --test tests/*.mjs",
+    "check:workspace-host": "node scripts/check-workspace-host.mjs",
     "version": "node -e \"const fs=require('fs');const m=JSON.parse(fs.readFileSync('dsh.plugin.json','utf8'));const v=JSON.parse(fs.readFileSync('package.json','utf8')).version;m.version=v;fs.writeFileSync('dsh.plugin.json',JSON.stringify(m,null,2)+'\\n')\" && git add dsh.plugin.json"
   },
   "keywords": [

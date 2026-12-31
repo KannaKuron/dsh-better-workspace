@@ -338,146 +338,34 @@ window.__ModuleLoader__.load({
       return String(r.n) + (FALLBACK_UNITS[r.unit] || '')
     }
 
-    // Port of ui-workspace rows/AnimatedRows.tsx — the package entry exports
-    // only apply/inject, so the component cannot be required (same discipline
-    // as the row-style port). FLIP glide + entry/exit fades for keyed rows:
-    // armed by the first pointer/key input, skipped when membership, order,
-    // readiness or the reset key did not change. Deltas from upstream: the
-    // plugin tree rolls its own indent var (--bw-indent, not
-    // --dsh-workspace-indent), the exit overlay is viewport-FIXED because no
-    // positioned ancestor is guaranteed here (clone math subtracts the
-    // overlay rect either way), and the list div takes an attrs passthrough
-    // (data-bw-density / data-bw-count) plus innerRef (autoStyle samples it).
-    const ROW_FADE_MS = 100
-    const ROW_GLIDE_MS = 200
-    const sameRowKeys = (previous, next) => previous.length === next.length
-      && previous.every((key, index) => key === next[index])
-    const intersectsViewport = (rect, viewport) => rect.bottom > viewport.top && rect.top < viewport.bottom
-      && rect.right > viewport.left && rect.left < viewport.right
-    class AnimatedRows extends React.Component {
-      constructor(props) {
-        super(props)
-        this.armed = false
-        this.list = { current: null }
-        this.overlay = React.createRef()
-        this.movements = new Map()
-        this.exits = new Map()
+    // The host owns motion and hover coordination. A host without a primitive
+    // keeps the same keyed rows and scroller without the optional effect.
+    function WorkspaceRows({ panelId, density, showCount, highlight, treeRef, children, ...motion }) {
+      const rows = ui.AnimatedRows
+        ? E(ui.AnimatedRows, { ...motion, className: 'bw-list', role: 'tree' }, children)
+        : E('div', { className: 'bw-list', role: 'tree', 'aria-label': motion.label }, children)
+      return E('div', { className: 'bw-tree', id: panelId, ref: treeRef, 'data-sidebar-list-area': '',
+        'data-bw-density': density, 'data-bw-count': showCount ? '' : undefined,
+        'data-bw-current-highlight': highlight || undefined,
+      }, E(ui.HoverCardGroup || 'div', { className: 'bw-tree-body' }, rows))
+    }
+
+    // Match the workspace search stream's UTF-16 limit without splitting an emoji.
+    const SEARCH_QUERY_MAX_CODE_UNITS = 500
+    const sanitizeSearchQuery = value => {
+      const clean = value.replaceAll('\0', '')
+      if (clean.length <= SEARCH_QUERY_MAX_CODE_UNITS) return clean
+      const end = SEARCH_QUERY_MAX_CODE_UNITS
+      return clean.slice(0, clean.codePointAt(end - 1) > 0xffff ? end - 1 : end)
+    }
+
+    function toolbarHint(label, button, options = {}) {
+      if (typeof ui.Tooltip === 'function') {
+        return E(ui.Tooltip, { label, side: 'bottom', delayMs: 500, portal: true, ...options }, button)
       }
-      getSnapshotBeforeUpdate(previous) {
-        const list = this.list.current
-        if (!this.armed || sameRowKeys(previous.rowKeys, this.props.rowKeys) || previous.resetKey !== this.props.resetKey
-          || !previous.ready || !this.props.ready || list === null
-          || typeof list.animate !== 'function'
-          || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return null
-        const viewport = list.getBoundingClientRect()
-        const positions = this.readPositions()
-        const nextKeys = new Set(this.props.rowKeys)
-        const removed = new Map()
-        for (const [key, row] of positions) {
-          if (nextKeys.has(key) || !intersectsViewport(row.rect, viewport)) continue
-          const clone = row.element.cloneNode(true)
-          clone.removeAttribute('data-row-key')
-          clone.inert = true
-          clone.style.setProperty('--bw-indent', getComputedStyle(row.element).getPropertyValue('--bw-indent'))
-          removed.set(key, Object.assign({}, row, { element: clone }))
-        }
-        return { positions, removed }
-      }
-      componentDidUpdate(previous, _state, snapshot) {
-        if (snapshot === null) {
-          if (!sameRowKeys(previous.rowKeys, this.props.rowKeys) || previous.resetKey !== this.props.resetKey
-            || previous.ready !== this.props.ready) this.clear()
-          return
-        }
-        this.cancelMovements()
-        const list = this.list.current
-        const overlay = this.overlay.current
-        const viewport = list.getBoundingClientRect()
-        const origin = overlay.getBoundingClientRect()
-        const positions = this.readPositions()
-        for (const [key, row] of positions) {
-          this.removeExit(key)
-          const previousRow = snapshot.positions.get(key)
-          if (!intersectsViewport(row.rect, viewport)
-            && (previousRow === undefined || !intersectsViewport(previousRow.rect, viewport))) continue
-          if (previousRow === undefined) {
-            this.move(row.element, [{ opacity: 0 }, { opacity: 1 }], ROW_FADE_MS)
-            continue
-          }
-          const dx = previousRow.rect.left - row.rect.left
-          const dy = previousRow.rect.top - row.rect.top
-          if (dx === 0 && dy === 0 && previousRow.opacity === 1) continue
-          this.move(row.element, [
-            { transform: 'translate(' + String(dx) + 'px, ' + String(dy) + 'px)', opacity: previousRow.opacity },
-            { transform: 'translate(0, 0)', opacity: 1 },
-          ], ROW_GLIDE_MS)
-        }
-        for (const [key, row] of snapshot.removed) {
-          const { element } = row
-          this.removeExit(key)
-          Object.assign(element.style, {
-            position: 'absolute', margin: '0', transform: 'none', boxSizing: 'border-box',
-            left: String(row.rect.left - origin.left) + 'px',
-            top: String(row.rect.top - origin.top) + 'px',
-            width: String(row.rect.width) + 'px', height: String(row.rect.height) + 'px',
-          })
-          overlay.append(element)
-          const animation = element.animate([{ opacity: row.opacity }, { opacity: 0 }], {
-            duration: ROW_FADE_MS, easing: 'ease-out', fill: 'forwards',
-          })
-          this.exits.set(key, { element, animation })
-          animation.onfinish = () => { this.removeExit(key) }
-        }
-      }
-      componentWillUnmount() { this.clear() }
-      readPositions() {
-        const list = this.list.current
-        const rows = list.querySelectorAll('[data-row-key]')
-        return new Map(Array.from(rows, (element) => [element.dataset.rowKey, {
-          element,
-          rect: element.getBoundingClientRect(),
-          opacity: this.movements.has(element) ? Number(getComputedStyle(element).opacity) : 1,
-        }]))
-      }
-      move(element, keyframes, duration) {
-        const animation = element.animate(keyframes, { duration, easing: 'ease-out' })
-        this.movements.set(element, animation)
-        animation.onfinish = () => { this.movements.delete(element); animation.cancel() }
-      }
-      cancelMovements() {
-        for (const animation of this.movements.values()) {
-          animation.onfinish = null
-          animation.cancel()
-        }
-        this.movements.clear()
-      }
-      removeExit(key) {
-        const exit = this.exits.get(key)
-        if (exit === undefined) return
-        exit.animation.onfinish = null
-        exit.animation.cancel()
-        exit.element.remove()
-        this.exits.delete(key)
-      }
-      clear() {
-        this.cancelMovements()
-        for (const key of Array.from(this.exits.keys())) this.removeExit(key)
-      }
-      render() {
-        const attrs = this.props.attrs || {}
-        return [
-          E('div', Object.assign({
-            key: 'list',
-            ref: (el) => { this.list.current = el; if (this.props.innerRef) this.props.innerRef.current = el },
-            className: this.props.className,
-            role: 'tree',
-            'aria-label': this.props.label,
-            onPointerDownCapture: () => { this.armed = true },
-            onKeyDownCapture: () => { this.armed = true },
-          }, attrs), this.props.children),
-          E('div', { key: 'exits', ref: this.overlay, className: 'bw-rows-exits', 'aria-hidden': 'true' }),
-        ]
-      }
+      const keys = options.shortcutKeys
+      const title = keys?.length ? label + ' (' + keys.join('') + ')' : label
+      return React.cloneElement(button, { title: options.disabled ? undefined : title })
     }
 
     // Only hosts without a status channel use summary completion as an unread signal.
@@ -616,7 +504,7 @@ window.__ModuleLoader__.load({
       if (!root || root === '/') return path
       const clean = String(path).replace(/\/+$/, '')
       if (clean === root) return '~'
-      return clean.startsWith(root + '/') ? '~' + clean.slice(root.length) : path
+      return clean.startsWith(root + '/') ? '~' + String(path).slice(root.length) : path
     }
 
     /**
@@ -3032,7 +2920,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, pulse, newSessionLabel, newSessionAria, hoverBody, dataRowKey, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, pulse, newSessionLabel, newSessionAria, newSessionKeys, hoverBody, dataRowKey, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = workspace.title || workspace.leaf
       const menuTarget = workspace.workspaceId !== undefined && workspace.path
         ? { kind: 'workspace', value: { workspaceId: workspace.workspaceId, path: String(workspace.path), displayTitle: String(title || '') } }
@@ -3070,11 +2958,23 @@ window.__ModuleLoader__.load({
       const iconChild = pulse
         ? E(PulseGlow, { state: pulse }, iconEl || (typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null))
         : iconEl
+      // Official new-session row button: Tooltip carries the text and the
+      // current shortcut keycaps; the hover-only title is only the fallback
+      // for hosts without the primitives Tooltip.
+      const newSessionTooltipLabel = officialLabel(ot, 'actions.newSession', undefined, newSessionLabel || t('session.new'))
+      const newSessionButtonLabel = officialLabel(ot, 'actions.newSession.aria', { name: title }, newSessionTooltipLabel)
+      const newSessionButton = E('button', {
+        type: 'button',
+        className: 'bw-row-btn',
+        'aria-label': newSessionButtonLabel,
+        'aria-keyshortcuts': newSessionAria,
+        title: typeof ui.Tooltip === 'function' ? undefined : newSessionTooltipLabel,
+        onClick: (e) => { e.stopPropagation(); onStart() },
+      }, icon('IconNewChatOutline16', 14))
+      const newSessionControl = typeof ui.Tooltip === 'function'
+        ? E(ui.Tooltip, { label: newSessionTooltipLabel, shortcutKeys: newSessionKeys, side: 'bottom', align: 'end', delayMs: 500, portal: true }, newSessionButton)
+        : newSessionButton
       let row = E('div', {
-        // v0.36.4: workspace rows open the same empty reorder slot a group
-        // row does (the official 12px insert line alone read as "没撑开").
-        // The half split is judged in LOGICAL height, so the grown row
-        // cannot flip its own band under the pointer.
         className: cls('bw-row', 'bw-container-row', currentInside && 'bw-row-current', menuOpen && 'menu-open', dropHalf === 'before' && 'bw-slot-above', dropHalf === 'after' && 'bw-slot-below', dropInto && 'bw-drop-into', dropInto && 'bw-drop-into-strong'),
         'data-row-key': dataRowKey,
         style: { '--bw-indent': (depth * 12) + 'px', ...(custStyle || {}), ...(pulse ? { '--bw-pulse-color': PULSE_COLORS[pulse] || PULSE_COLORS.ongoing } : null) },
@@ -3090,20 +2990,13 @@ window.__ModuleLoader__.load({
         // business-accent tint and folder glyph; its bar is session-only.
         E('span', { className: cls('bw-chevron', sessionsOpen && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
         E('span', { className: cls('bw-row-icon', 'bw-folder-cell', currentInside && !pulse && 'bw-folder-active') }, iconChild),
-        E('span', { className: cls('bw-row-label', '_title', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text'), title: workspace.title || workspace.leaf }, workspace.leaf),
+        E('span', { className: cls('bw-row-label', '_title', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text'), title: typeof ui.HoverCard === 'function' && hoverBody ? undefined : title }, workspace.leaf),
         count > 0 ? E('span', { className: 'bw-row-count' }, String(count)) : null,
         // The shared context-menu factory button is the in-row menu trigger;
         // the new-session button keeps its hover-only seat beside it.
         E('span', { className: 'bw-row-actions', onClick: (e) => e.stopPropagation() },
           factoryButton,
-          E('button', {
-            type: 'button',
-            className: 'bw-row-btn',
-            'aria-label': newSessionLabel || t('session.new'),
-            'aria-keyshortcuts': newSessionAria,
-            title: newSessionLabel || t('session.new'),
-            onClick: (e) => { e.stopPropagation(); onStart() },
-          }, icon('IconNewChatOutline16', 14)),
+          newSessionControl,
         ),
       )
       // Official workspace hover card: full label, abbreviated path, created
@@ -3138,23 +3031,28 @@ window.__ModuleLoader__.load({
     const sessionStatusesOf = (row, t) => {
       if (!row) return []
       const tr = typeof t === 'function' ? t : (key) => key
-      const statuses = []
       const pending = sessionStatusLabels(row, tr)
-      if (pending) statuses.push({ state: 'warning', ...pending })
-      // A pending interaction does not hide the work still running behind
-      // it, so its row also carries the subagent and unread entries.
+      const subagents = row.subagents > 0
+        ? { state: 'ongoing', label: shellText(tr, 'status.subagentsRunning.' + (row.subagents === 1 ? 'one' : 'other'), { n: row.subagents }) }
+        : undefined
+      const completion = row.completed
+        ? { state: row.failed ? 'error' : 'done', label: row.failed ? shellText(tr, 'status.failed') : shellText(tr, 'status.unread') }
+        : undefined
+      const unread = completion === undefined ? [] : [completion]
+      // Official sessionStatuses: pending outranks running, running outranks
+      // subagents, and completion follows every live state as an unread line.
       if (pending) {
-        if (row.subagents > 0) {
-          statuses.push({ state: 'ongoing', label: shellText(tr, 'status.subagentsRunning.' + (row.subagents === 1 ? 'one' : 'other'), { n: row.subagents }) })
-        }
-        if (row.completed) statuses.push({ state: row.failed ? 'error' : 'done', label: row.failed ? shellText(tr, 'status.failed') : shellText(tr, 'status.unread') })
+        const statuses = [{ state: 'warning', ...pending }]
+        if (subagents !== undefined) statuses.push(subagents)
+        statuses.push(...unread)
         return statuses
       }
-      if (row.running) return [{ state: 'ongoing', label: shellText(tr, 'status.running') }]
-      if (row.subagents > 0) {
-        return [{ state: 'ongoing', label: shellText(tr, 'status.subagentsRunning.' + (row.subagents === 1 ? 'one' : 'other'), { n: row.subagents }) }]
+      if (row.running) {
+        const primary = { state: 'ongoing', label: shellText(tr, 'status.running') }
+        return subagents === undefined ? [primary, ...unread] : [primary, subagents, ...unread]
       }
-      if (row.completed) return [{ state: row.failed ? 'error' : 'done', label: row.failed ? shellText(tr, 'status.failed') : shellText(tr, 'status.unread') }]
+      if (subagents !== undefined) return [subagents, ...unread]
+      if (completion !== undefined) return [completion]
       return [{ state: 'idle', label: shellText(tr, 'status.idle') }]
     }
     const primaryStatusOf = (statuses) => (statuses && statuses[0]) || null
@@ -3435,6 +3333,35 @@ window.__ModuleLoader__.load({
           opener: openerId,
         })
         : null
+      // Official PinSessionRowButton / ArchiveSessionRowButton: a row-icon
+      // Tooltip carries the affordance copy; aria-label stays the menu text.
+      const hasRowTooltip = typeof ui.Tooltip === 'function'
+      const pinTip = official(node.pinned ? 'actions.unpin' : 'actions.pin') || official(node.pinned ? 'menu.unpinSession' : 'menu.pinSession')
+      const pinButton = !quickSeatUsed && sessionActions.pin && !node.archived
+        ? E('button', {
+          type: 'button',
+          className: 'bw-icon-btn',
+          'aria-label': official(node.pinned ? 'menu.unpinSession' : 'menu.pinSession') || pinTip || '',
+          title: hasRowTooltip ? undefined : pinTip || undefined,
+          onClick: (e) => { e.stopPropagation(); sessionActions.pin(node.id, !node.pinned) },
+        }, icon(node.pinned ? 'IconPinFillRegular' : 'IconPinOutlineRegular', 14))
+        : null
+      const pinControl = pinButton && hasRowTooltip && pinTip
+        ? E(ui.Tooltip, { label: pinTip, side: 'bottom', align: 'end', delayMs: 500, portal: true }, pinButton)
+        : pinButton
+      const archiveTip = official(node.archived ? 'actions.unarchive' : 'actions.archive') || official(node.archived ? 'menu.unarchiveSession' : 'menu.archiveSession')
+      const archiveButton = !quickSeatUsed && sessionActions.quick && sessionActions.archive
+        ? E('button', {
+          type: 'button',
+          className: 'bw-icon-btn',
+          'aria-label': official(node.archived ? 'menu.unarchiveSession' : 'menu.archiveSession') || archiveTip || '',
+          title: hasRowTooltip ? undefined : archiveTip || undefined,
+          onClick: (e) => { e.stopPropagation(); sessionActions.archive(node.id, !node.archived) },
+        }, icon(node.archived ? 'IconUnarchiveOutlineRegular' : 'IconArchiveOutline20', 14))
+        : null
+      const archiveControl = archiveButton && hasRowTooltip && archiveTip
+        ? E(ui.Tooltip, { label: archiveTip, side: 'bottom', align: 'end', delayMs: 500, portal: true }, archiveButton)
+        : archiveButton
       // Hosts that export the marquee pair own travel and the shared title
       // element; hosts without it keep the local fallback.
       const hostTitle = !!ui.MarqueeText && typeof ui.useHoverMarquee === 'function'
@@ -3455,20 +3382,8 @@ window.__ModuleLoader__.load({
                     t: seat.t,
                   })))
                 : null,
-              !quickSeatUsed && sessionActions.pin && !node.archived ? E('button', {
-                type: 'button',
-                className: 'bw-icon-btn',
-                'aria-label': official(node.pinned ? 'menu.unpinSession' : 'menu.pinSession') || '',
-                title: official(node.pinned ? 'actions.unpin' : 'actions.pin') || undefined,
-                onClick: (e) => { e.stopPropagation(); sessionActions.pin(node.id, !node.pinned) },
-              }, icon(node.pinned ? 'IconPinFillRegular' : 'IconPinOutlineRegular', 14)) : null,
-              !quickSeatUsed && sessionActions.quick && sessionActions.archive ? E('button', {
-                type: 'button',
-                className: 'bw-icon-btn',
-                'aria-label': official(node.archived ? 'menu.unarchiveSession' : 'menu.archiveSession') || '',
-                title: official(node.archived ? 'actions.unarchive' : 'actions.archive') || undefined,
-                onClick: (e) => { e.stopPropagation(); sessionActions.archive(node.id, !node.archived) },
-              }, icon(node.archived ? 'IconUnarchiveOutlineRegular' : 'IconArchiveOutline20', 14)) : null,
+              pinControl,
+              archiveControl,
             ),
           )
         : null
@@ -3528,7 +3443,7 @@ window.__ModuleLoader__.load({
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
         leadingMarker
-          ? E('span', { className: cls('bw-row-icon', hideEmptyLeading && 'bw-leading-seat'), title: primary ? primary.label : undefined }, leadingMarker)
+          ? E('span', { className: cls('bw-row-icon', hideEmptyLeading && 'bw-leading-seat'), title: !hoverCard && primary ? primary.label : undefined }, leadingMarker)
           : leadingSpacer
             ? E('span', { className: 'bw-row-icon', 'aria-hidden': true })
             : null,
@@ -3548,7 +3463,7 @@ window.__ModuleLoader__.load({
         excerpt || null,
       )
       if (hoverCard) {
-        const copyText = node.blank || title === '' ? undefined : title
+        const copyText = node.blank || !node.title || node.title === '' ? undefined : node.title
         const copyLabel = official('copy')
         const copiedLabel = official('hover.copied')
         row = E(ui.HoverCard, Object.assign({
@@ -3697,13 +3612,11 @@ window.__ModuleLoader__.load({
         dense: true,
         portal: true,
         listClassName: 'bw-view-options-menu',
-        anchor: E('button', {
-          type: 'button',
-          className: 'bw-icon-btn',
-          'aria-label': t('viewOptions.label'),
-          title: t('viewOptions.label'),
-          onClick: () => { setOpen(v => !v) },
-        }, icon('IconSlidersTwoOutlineRegular', 16)),
+        anchor: toolbarHint(official('viewOptions.label') || t('viewOptions.label'), E('button', {
+          type: 'button', className: 'bw-icon-btn',
+          'aria-label': official('viewOptions.label') || t('viewOptions.label'),
+          onClick: () => setOpen(v => !v),
+        }, icon('IconSlidersTwoOutlineRegular', 16)), { disabled: open }),
       })
     }
 
@@ -4343,20 +4256,32 @@ window.__ModuleLoader__.load({
     }
 
     function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, setStatus, panelId, clearOver }) {
-      const [open, setOpen] = React.useState(false)
-      const statusLabel = key => t('tabs.' + key)
-      const dot = key => statusFilters[key] && typeof ui.StateDot === 'function'
-        ? E(ui.StateDot, { state: statusFilters[key] }) : null
-      const modes = ['tree', 'flat'].map(value => ({
-        value, id: panelId + '-' + value, panelId,
-        label: E('span', { className: 'bw-layout-label', title: statusLabel(value) },
-          icon(value === 'tree' ? 'IconWorkspaceTreeOutlineRegular' : 'IconFlatListOutlineRegular', 14),
-          E('span', null, statusLabel(value))),
-      }))
+      const modes = ['tree', 'flat'].map(value => {
+        const name = t('tabs.' + value)
+        const glyph = icon(value === 'tree' ? 'IconWorkspaceTreeOutlineRegular' : 'IconFlatListOutlineRegular', 16)
+        return {
+          value, id: panelId + '-' + value, panelId,
+          label: glyph ? toolbarHint(name, E('span', { className: 'bw-layout-label', role: 'img', 'aria-label': name }, glyph)) : name,
+        }
+      })
       const value = flat ? 'flat' : 'tree'
-      const statusName = t('tabs.status') + ': ' + statusLabel(status)
       const statusOptions = Object.keys(statusFilters)
-      const change = id => { setOpen(false); setStatus(id) }
+      const walkStatus = (event, index) => {
+        const count = statusOptions.length
+        let next
+        switch (event.key) {
+          case 'ArrowLeft': case 'ArrowUp': next = (index + count - 1) % count; break
+          case 'ArrowRight': case 'ArrowDown': next = (index + 1) % count; break
+          case 'Home': next = 0; break
+          case 'End': next = count - 1; break
+          default: return
+        }
+        event.preventDefault()
+        event.stopPropagation()
+        event.currentTarget.parentElement.querySelectorAll('[role=radio]')[next].focus()
+        if (next !== index) setStatus(statusOptions[next])
+      }
+
       return E('div', { className: 'bw-filters',
         onDragOver: event => { event.stopPropagation(); clearOver() },
         onDrop: event => { event.preventDefault(); event.stopPropagation(); clearOver() },
@@ -4374,15 +4299,17 @@ window.__ModuleLoader__.load({
           typeof ui.SegmentedTabs === 'function'
             ? E(ui.SegmentedTabs, { label: t('tabs.layout'), className: 'bw-layout', items: modes, size: 'sm', value, onChange: layout })
             : E(SegGroup, { label: t('tabs.layout'), value, options: modes.map(m => [m.value, m.label]), onPick: layout }),
-          typeof ui.Menu === 'function' ? E(ui.Menu, {
-            open, onClose: () => setOpen(false), selectedId: status, onSelect: change,
-            items: statusOptions.map(id => ({ id, label: statusLabel(id), icon: dot(id) })),
-            align: 'end', dense: true, portal: true, className: 'bw-status-menu',
-            anchor: E('button', { type: 'button', className: 'bw-status-filter', title: statusName,
-              'aria-label': statusName, 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(v => !v),
-            }, dot(status), E('span', null, statusLabel(status)), icon('IconChevronDownOutline14', 12)),
-          }) : E('select', { value: status, 'aria-label': t('tabs.status'), onChange: e => change(e.target.value) },
-            statusOptions.map(id => E('option', { key: id, value: id }, statusLabel(id)))),
+          E('div', { className: 'bw-status-filter', role: 'radiogroup', 'aria-label': t('tabs.status') },
+            statusOptions.map((key, index) => {
+              const active = key === status
+              const name = t('tabs.' + key)
+              return E(ui.Pill || 'button', {
+                key, role: 'radio', 'aria-checked': active, tabIndex: active ? 0 : -1,
+                ...(ui.Pill ? { active } : { type: 'button' }),
+                onClick: () => { if (!active) setStatus(key) },
+                onKeyDown: event => walkStatus(event, index),
+              }, toolbarHint(name, E('span', null, name), { onlyWhenClipped: true }))
+            })),
         ),
       )
     }
@@ -5430,13 +5357,7 @@ window.__ModuleLoader__.load({
         for (const row of rows) if (row && row.id === id) return row
         return null
       }
-      /**
-       * Feature copy with the command's CURRENT keys appended — the shipped
-       * sidebar shows them in its tooltips (Tooltip shortcutKeys) and this
-       * surface has no tooltip primitive, so the same information rides the
-       * native title/aria-label. Unbound (or a host without the catalog)
-       * keeps the copy alone.
-       */
+      // Text fallback for clients without keycap tooltips.
       const shortcutLabel = (label, id) => {
         const row = shortcutRowOf(id)
         const keys = row && Array.isArray(row.keys) ? row.keys : EMPTY_LIST
@@ -5652,15 +5573,24 @@ window.__ModuleLoader__.load({
         return renameSession(sessionId, title)
       }
 
-      /* ------------ shipped-browser requests (dsh 0.1.7-rc.2) ------------ */
-      // The shipped shortcut layer resolves session.search / workspace.add into
-      // the shipped browser's private request store, whose only consumer is that
-      // component's effect — shadowed here, so this plugin consumes the same
-      // channel (see shippedBrowserFaceOf). Behavior mirrors the shipped
-      // consumer: the search request opens and focuses the field (this tree
-      // filters locally, which is this plugin's documented search surface), and
-      // the add request runs the same flow as the header button. The focus is
-      // deferred one render because the field mounts with the state flip.
+      // The host shortcut channel and toolbar open the same mounted search field.
+      const searchExpanded = searchOpen || query !== ''
+      const searchRoot = React.useRef(null)
+      const closeSearch = () => {
+        searchInputRef.current?.blur()
+        setQuery('')
+        setSearchOpen(false)
+      }
+      React.useEffect(() => {
+        if (!wide || !searchExpanded) return
+        const outside = event => {
+          if (searchRoot.current?.contains(event.target)) return
+          searchInputRef.current?.blur()
+          if (!query.trim()) closeSearch()
+        }
+        document.addEventListener('click', outside, true)
+        return () => document.removeEventListener('click', outside, true)
+      }, [wide, searchExpanded, query])
       const [focusPending, setFocusPending] = React.useState(false)
       const searchInputRef = React.useRef(null)
       const startAddFlowRef = React.useRef(null)
@@ -5679,7 +5609,7 @@ window.__ModuleLoader__.load({
         if (!field) return
         try { field.focus({ preventScroll: true }) } catch (error) { field.focus() }
         setFocusPending(false)
-      }, [focusPending, searchOpen])
+      }, [focusPending, searchOpen, wide])
       React.useEffect(() => {
         if (!addRequested) return
         // Clear the request first: the flow is asynchronous and a re-render
@@ -6333,10 +6263,9 @@ window.__ModuleLoader__.load({
       }
 
       // Official hover-card bodies (Rows.tsx WorkspaceHoverContent /
-      // SessionHoverContent): the palette is FIXED in the shipped card
-      // (#FFFFFF title, #CFD3D6 meta, #ADB2B8 status), and the copy rides
-      // the official 'workspace' dictionary; a missing key degrades to the
-      // aligned bw time label.
+      // SessionHoverContent): copy, created time, relative time, hover seats
+      // and status lines ride the official 'workspace' dictionary; a missing
+      // key degrades to the aligned bw labels.
       const workspaceHoverBody = (workspace) => {
         const folders = workspaceFoldersOf(environmentRows, workspace)
         return E('div', { className: 'bw-hover-card' },
@@ -6346,7 +6275,7 @@ window.__ModuleLoader__.load({
             className: cls('bw-hover-path', index === 0 ? 'bw-hover-path-main' : 'bw-hover-path-extra'),
             'data-bw-folder-role': index === 0 ? 'main' : 'extra',
           }, homePathOf(path, home))),
-          workspace.createdAt ? E('div', { className: 'bw-hover-time' }, workspaceCreatedLabel(workspace.createdAt)) : null,
+          workspace.createdAt !== undefined ? E('div', { className: 'bw-hover-time' }, workspaceCreatedLabel(workspace.createdAt)) : null,
         )
       }
       // Official createdLabel: date.ymd then hover.created around the clock
@@ -7675,7 +7604,7 @@ window.__ModuleLoader__.load({
           reserveLeading: workspaceId !== undefined,
           current: currentId === session.id,
           now,
-          onOpen: (id) => open(id),
+          onOpen: (id) => { if (searching) closeSearch(); open(id) },
           onContextMenu: (e) => openCtx('session', session, e),
           dragEvents: workspaceId && !session.archived ? sessionDragEvents(session, workspaceId) : undefined,
           dragActive: drag !== null,
@@ -7801,10 +7730,9 @@ window.__ModuleLoader__.load({
           dragEvents: workspaceDragEvents(workspace),
           custStyle: rowStyleOf('workspace:' + workspace.workspaceId),
           iconMode: (styleEntry('workspace:' + workspace.workspaceId) || {}).icon || 'solid',
-          // Shipped sidebar parity: the row's new-session affordance names the
-          // current binding (Tooltip shortcutKeys upstream, native title here).
           newSessionLabel: shortcutLabel(t('session.new'), 'session.new'),
           newSessionAria: shortcutAria('session.new'),
+          newSessionKeys: shortcutRowOf('session.new')?.keys,
           pulse,
           t,
           ot: officialT,
@@ -8857,37 +8785,22 @@ window.__ModuleLoader__.load({
       if (!wide) {
         return E('div', { className: 'bw-rail' },
           StyleNode(),
-          E('button', {
-            type: 'button',
-            className: 'bw-rail-btn',
+          toolbarHint(shippedText('search', t('rail.search')), E('button', {
+            type: 'button', className: 'bw-rail-btn',
             'aria-label': shortcutLabel(t('rail.search'), 'session.search'),
             'aria-keyshortcuts': shortcutAria('session.search'),
-            title: shortcutLabel(t('rail.search'), 'session.search'),
             onClick: () => { expandSidebar(); setSearchOpen(true); setFocusPending(true) },
-          }, icon('IconSearchOutline16', 18)),
-          flowAvailable ? E('button', {
-            type: 'button',
-            className: 'bw-rail-btn',
+          }, icon('IconSearchOutline16', 18)), { side: 'right', delayMs: 0, shortcutKeys: shortcutRowOf('session.search')?.keys }),
+          flowAvailable ? toolbarHint(shippedText('workspace.add', t('rail.add')), E('button', {
+            type: 'button', className: 'bw-rail-btn',
             'aria-label': shortcutLabel(t('rail.add'), 'workspace.add'),
             'aria-keyshortcuts': shortcutAria('workspace.add'),
-            title: shortcutLabel(t('rail.add'), 'workspace.add'),
-            onClick: () => { expandSidebar(); startAddFlow() },
-            disabled: flowBusy,
-          }, icon('IconProjectAddOutline16', 18)) : null,
+            onClick: () => { expandSidebar(); startAddFlow() }, disabled: flowBusy,
+          }, icon('IconProjectAddOutline16', 18)), { shortcutKeys: shortcutRowOf('workspace.add')?.keys }) : null,
         )
       }
 
-      // v0.18.0 — "drag it OUT" must never land on nothing. The row level
-      // already covers the workspace row and the root-level session rows; this
-      // catches everything else (the empty space below the tree, the header
-      // gap), so a drop outside every group always means the same thing:
-      // leave the group. Row handlers stopPropagation, so this only fires
-      // where no row claimed the drop.
-      // v0.44.0 (issue #29): the same exit exists for GROUPS. A nested group
-      // dragged anywhere that is not a group row moves up one explicit parent
-      // level (parentId), exactly what a session leaving a group does. Only
-      // NESTED groups arm it: a top-level group gains nothing from dropping on
-      // empty space, so the container must not suggest it does.
+      // Blank space outside the tree is a drop target for leaving a group.
       const sessionCouldLeaveGroup = dragMatches('session') && sessionSlash && drag.source && !!drag.source.groupId
       const sgroupCouldLeaveGroup = dragMatches('sgroup') && sessionSlash && drag.source && groupParent(drag.source.id) !== null
       const couldLeaveGroup = sessionCouldLeaveGroup || sgroupCouldLeaveGroup
@@ -8925,10 +8838,7 @@ window.__ModuleLoader__.load({
       // on screen — a batch of ghosts must never be offered for moving.
       const batchCount = liveSelectionIdsOf().length
 
-      // dsh-ssh and other list integrations seat themselves beside the local
-      // workspaces through this host marker (the same one the stock browser's
-      // list seat carries); without it they fall back to the sidebar scroll area.
-      return E('div', { className: cls('bw-root', couldLeaveGroup && 'bw-root-drop-out'), ...rootDropEvents, 'data-sidebar-list-area': '' },
+      return E('div', { className: cls('bw-root', couldLeaveGroup && 'bw-root-drop-out'), ...rootDropEvents },
         StyleNode(),
         // Copy-session-id notice (the dsh 0.2.1-alpha.5 menu mirror): the
         // official primitives Toast when this host ships it (body portal,
@@ -8952,60 +8862,44 @@ window.__ModuleLoader__.load({
                 }, icon('IconCloseOutline16', 12)),
               )
             : null,
-        E('div', { className: cls('bw-header', (searchOpen || query !== '') && 'bw-header-searching'), 'data-sidebar-workspace-header': '' },
-          E('div', { className: 'bw-header-title' }, t('title')),
-          // Official inline search: expanding takes the whole toolbar row and
-          // hides the title and the trailing action cluster.
-          (searchOpen || query !== '') ? E('div', { className: 'bw-search' },
-            E('button', {
-              type: 'button',
-              className: 'bw-search-btn',
-              'aria-label': shortcutLabel(t('search.placeholder'), 'session.search'),
-              'aria-keyshortcuts': shortcutAria('session.search'),
-              title: shortcutLabel(t('search.placeholder'), 'session.search'),
-              onClick: () => { setFocusPending(true) },
-            }, icon('IconSearchOutlineRegular', 11)),
+        E('div', { className: cls('bw-header', searchExpanded && 'bw-header-searching'), 'data-sidebar-workspace-header': '' },
+          E('div', { className: 'bw-header-title', 'aria-hidden': searchExpanded },
+            shippedText(groupBy === 'flat' ? 'section.sessions' : 'section.workspaces', t('title'))),
+          (workspaceSlash || sessionSlash) ? toolbarHint(newGroupLabel(), E('button', {
+            type: 'button', className: cls('bw-icon-btn', 'bw-newgroup-btn'),
+            'data-bw-drop-key': 'newgroup', 'aria-label': newGroupLabel(),
+            disabled: searchExpanded,
+            onClick: () => setDialog({ kind: 'group-new', layer: defaultNewGroupLayer() }),
+            ...groupDropEvents,
+          }, icon('IconLayersOutlineRegular', 16) || icon('IconFolderOpen16', 16)), { disabled: searchExpanded || drag !== null }) : null,
+          E('div', { className: 'bw-search', ref: searchRoot, onClick: () => {
+            if (typeof closeAddWorkspace === 'function') closeAddWorkspace()
+            setSearchOpen(true)
+            setFocusPending(true)
+          } },
+            toolbarHint(shippedText('search', t('rail.search')), E('button', {
+              type: 'button', className: 'bw-search-btn',
+              'aria-label': shippedText('search.sessions.aria', t('search.placeholder')),
+              'aria-keyshortcuts': shortcutAria('session.search'), 'aria-expanded': searchExpanded,
+            }, icon('IconSearchOutlineRegular', searchExpanded ? 11 : 14)),
+            { shortcutKeys: shortcutRowOf('session.search')?.keys, disabled: searchExpanded }),
             E('input', {
-              ref: searchInputRef,
-              className: 'bw-search-input',
-              type: 'text',
-              value: query,
-              autoFocus: true,
-              placeholder: t('search.placeholder'),
-              onChange: (e) => setQuery(e.target.value),
-              onKeyDown: (e) => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false) } },
-              onBlur: () => { if (query === '') setSearchOpen(false) },
+              ref: searchInputRef, className: 'bw-search-input', type: 'text', value: query,
+              placeholder: shippedText('search.placeholder', t('search.placeholder')),
+              'aria-label': shippedText('search.sessions.aria', t('search.placeholder')),
+              maxLength: SEARCH_QUERY_MAX_CODE_UNITS, tabIndex: searchExpanded ? 0 : -1,
+              'aria-hidden': !searchExpanded,
+              onChange: event => setQuery(sanitizeSearchQuery(event.target.value)),
+              onKeyDown: event => { if (event.key === 'Escape') { event.stopPropagation(); closeSearch() } },
             }),
-            E('button', {
-              type: 'button',
-              className: 'bw-search-clear',
-              'aria-label': t('close'),
-              title: t('close'),
-              onClick: () => { setQuery(''); setSearchOpen(false) },
-            }, icon('IconCloseFillRegular', 14)),
-          ) : null,
-          E('div', { className: 'bw-header-tools' },
-            // Group discoverability: an ICON entry point (v0.17.0 — it used to be
-            // a text button, which crowded the header) that doubles as the row-drop
-            // zone. Its tooltip names the layer(s) the button can actually create
-            // into; the click opens the NEW-group dialog, not the move dialog.
-            (workspaceSlash || sessionSlash) ? E('button', {
-              type: 'button',
-              className: cls('bw-icon-btn', 'bw-newgroup-btn'),
-              'data-bw-drop-key': 'newgroup',
-              'aria-label': newGroupLabel(),
-              title: newGroupLabel(),
-              onClick: () => setDialog({ kind: 'group-new', layer: defaultNewGroupLayer() }),
-              ...groupDropEvents,
-            }, icon('IconFolderOpen16', 16)) : null,
-            (searchOpen || query !== '') ? null : E('button', {
-              type: 'button',
-              className: 'bw-icon-btn',
-              'aria-label': shortcutLabel(t('search.placeholder'), 'session.search'),
-              'aria-keyshortcuts': shortcutAria('session.search'),
-              title: shortcutLabel(t('search.placeholder'), 'session.search'),
-              onClick: () => { setSearchOpen(true); setFocusPending(true) },
-            }, icon('IconSearchOutlineRegular', 14)),
+            searchExpanded ? E('button', {
+              type: 'button', className: 'bw-search-clear', 'aria-label': shippedText('search.clear', t('close')),
+              onClick: event => { event.stopPropagation(); closeSearch() },
+            }, icon('IconCloseFillRegular', 14)) : null,
+          ),
+          E('div', { className: 'bw-header-tools', inert: searchExpanded ? '' : undefined,
+            style: { '--bw-extra-tools': headerActionSeats.length * 32 + 'px' },
+          },
             E(ViewOptionsMenu, {
               groupBy,
               orderBy,
@@ -9021,16 +8915,15 @@ window.__ModuleLoader__.load({
               onToggle: (key, value) => { if (key === 'sessionTitleSlash') actions.setSessionTitleSlash(value) },
               t,
             }),
-            flowAvailable ? E('button', {
-              type: 'button',
-              className: 'bw-icon-btn',
-              'aria-label': shortcutLabel(t('add'), 'workspace.add'),
+            flowAvailable ? toolbarHint(shippedText('workspace.add', t('add')), E('button', {
+              type: 'button', className: 'bw-icon-btn',
+              'aria-label': shippedText('workspace.add', t('add')),
               'aria-keyshortcuts': shortcutAria('workspace.add'),
-              title: shortcutLabel(t('add'), 'workspace.add'),
               onClick: startAddFlow,
               disabled: flowBusy || !!(shortcutStateOf && shortcutStateOf.directoryBusy),
-            }, icon('IconProjectAddOutline16')) : null,
-            headerActionSeats.length > 0 && !(searchOpen || query !== '') ? E('div', {
+            }, icon('IconProjectAddOutlineRegular', 16) || icon('IconProjectAddOutline16', 16)),
+            { shortcutKeys: shortcutRowOf('workspace.add')?.keys, disabled: searchExpanded }) : null,
+            headerActionSeats.length > 0 ? E('div', {
               className: 'bw-header-actions',
               'data-slot': 'sidebar.workspaces.header.action',
               style: { '--bw-header-action-count': String(Math.max(headerActionSeats.length, Number(headerActionCount) || 0)) },
@@ -9074,17 +8967,11 @@ window.__ModuleLoader__.load({
             onClick: clearSelection,
           }, icon('IconCloseOutline16', 12), E('span', null, t('batch.clear'))),
         ) : null,
-        E(AnimatedRows, {
-          className: 'bw-tree',
-          label: t('title'),
-          rowKeys: bodyRowKeys,
-          // Drag reorders rows itself; animating under it fights the gesture.
-          ready: drag === null,
-          // View-replacing switches (search, filter, density, count) settle
-          // instead of gliding — official resetKey semantics.
-          resetKey: JSON.stringify([density, showCount, searching, archivedOnly, normalizedQuery, activeTab, activeStatus, groupBy]),
-          innerRef: treeRef,
-          attrs: { id: panelId, 'data-bw-density': density, ...(showCount ? { 'data-bw-count': '' } : {}), ...(currentHighlightAttr ? { 'data-bw-current-highlight': currentHighlightAttr } : {}) },
+        E(WorkspaceRows, {
+          panelId, treeRef, density, showCount, highlight: currentHighlightAttr,
+          label: shippedText('section.sessions', t('title')), rowKeys: bodyRowKeys,
+          ready: list?.phase === 'ready' && phase === 'ready' && workspaceStreamState !== 'loading' && drag === null,
+          resetKey: JSON.stringify([density, showCount, archivedFilter, normalizedQuery, activeTab, activeStatus, groupBy, orderBy]),
         }, bodyRows),
         dialogElement,
         (ctx !== null && typeof ui.Menu === 'function') ? E(ui.Menu, {

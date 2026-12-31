@@ -1,0 +1,454 @@
+{
+  "schema": 1,
+  "hostVersion": "0.4.1-alpha.1",
+  "files": {
+    "packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx": {
+      "sha256": "01206d2b2fd20c9e5e469bd71bad94a9488e3af342507539536997edd347a4e4",
+      "bytes": 70771
+    },
+    "packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.module.css": {
+      "sha256": "6bfce94a01865da2eb9f933bcfd0fdb0143ef86258af83fc5d8235366d265714",
+      "bytes": 17341
+    },
+    "packages/client/ui-workspace/src/client/rows/Rows.tsx": {
+      "sha256": "1a9d0650e623da8fab7510ea13fc93aec05479acb63f2279f9e0fbb909d6d04f",
+      "bytes": 27275
+    },
+    "packages/client/ui-workspace/src/client/rows/Rows.module.css": {
+      "sha256": "672f775f2ab09494cb6490de88733c2ef2f266a939c4ab7e3093e2ce8ff373ef",
+      "bytes": 12051
+    },
+    "packages/client/ui-workspace/src/client/rows/SearchResultItem.tsx": {
+      "sha256": "409f7e4e6859b316afbe9486c392b6187d4bebadeacbc79828a17d5eaa382e3a",
+      "bytes": 13268
+    },
+    "packages/client/ui-workspace/src/client/rows/WorkspaceDialogs.tsx": {
+      "sha256": "aaf7af703963a972a283e9c946644e569e93e4705bfb1ef3ff5047fe49be59e4",
+      "bytes": 3051
+    },
+    "packages/client/ui-workspace/src/client/WorkspacePicker.tsx": {
+      "sha256": "7f01c58afba60f7b7fb9cb571d9f4ca8d42a53eaf0a04a5d9fbbde0044ffb8a9",
+      "bytes": 18490
+    },
+    "packages/client/ui-workspace/src/client/WorkspacePicker.module.css": {
+      "sha256": "bd1fea15e55afbfacdae5f97c98bb831b080996bf4d920430f1fd31e304abd14",
+      "bytes": 767
+    },
+    "packages/client/ui-workspace/src/client/contract/slots.ts": {
+      "sha256": "f93fc53ee4c38c1a69e68db18f885956cd43519f18997c484bc3399410be11bf",
+      "bytes": 33488
+    },
+    "packages/client/ui-workspace/src/client/index.ts": {
+      "sha256": "da8f6bfa2d06e689c506753703558e978f0f6805803d304a07ff7fc54fec3ff2",
+      "bytes": 28086
+    },
+    "packages/client/ui-workspace/src/client/locales.ts": {
+      "sha256": "fd49aa9bc7f02a200d1eac92114ed724b1cd13a98e372e454ef8aa0f17fbcb4a",
+      "bytes": 80209
+    },
+    "packages/client/ui-workspace/src/client/tree.ts": {
+      "sha256": "9a47b8eb06c8d8d54c2189ba304498553ce5a3d0e26d7c2177cef878e976a95a",
+      "bytes": 30242
+    },
+    "packages/client/ui-workspace/src/client/shortcuts.ts": {
+      "sha256": "c61b6c38f2b6f08757bd8dd808a005cad7e1a9f07c09ebdda57f80cff68943a9",
+      "bytes": 8536
+    },
+    "packages/client/ui-workspace/src/client/session-actions/SessionMenu.tsx": {
+      "sha256": "84eb8c8eff90062837d5ff83c34ca68544c00bd0da544613c5da4136cb8d38f4",
+      "bytes": 821
+    },
+    "packages/client/ui-workspace/src/client/session-actions/context-menus.tsx": {
+      "sha256": "b3534deacad3756f81e8182b3419e36f5371270444f4e874835c5df8d7bab410",
+      "bytes": 5449
+    },
+    "packages/client/ui-workspace/src/client/toast/Toast.tsx": {
+      "sha256": "73c24d641850519093135e56ec6894f23bd5dcdabb918f93c1c37227797092d7",
+      "bytes": 2220
+    },
+    "packages/client/ui-sidebar/src/client/SidebarRoot.tsx": {
+      "sha256": "373b090d6401bb8ea774d3e69b37974fb8ce1e7f5b0d69cdd051b75e886ba4ea",
+      "bytes": 20349
+    },
+    "packages/client/ui-sidebar/src/client/SidebarRoot.module.css": {
+      "sha256": "ddfedae44ef6e34d558d0edc5330a7f81b27caa83f3129a69ea951850a524241",
+      "bytes": 24098
+    },
+    "packages/client/ui-sidebar/src/client/contract/slots.ts": {
+      "sha256": "e9f8cf41683b44107ca240993e1321e7c804e52b9129516c2bb2675ab57ac455",
+      "bytes": 12455
+    },
+    "packages/client/ui-sidebar/src/client/index.ts": {
+      "sha256": "61cc334166a838700602daaf9ad8071af543a8a8960c73ba03087f816501de07",
+      "bytes": 6314
+    },
+    "packages/client/ui-sidebar/src/client/locales.ts": {
+      "sha256": "5faa8a5dc03933efc80b4fb467ffac70f00e164e9597994fceec56dfb5d44593",
+      "bytes": 4734
+    },
+    "packages/client/ui-conversation/src/client/contract/slots.ts": {
+      "sha256": "e91020cd04a57fed0532f854eb8857aa25371b641c0058a5eb40767ecb8d32dc",
+      "bytes": 40326
+    },
+    "packages/client/ui-primitives/src/client/index.ts": {
+      "sha256": "f02a8a5082e38c7db4e110850ff409a37463a1e30a86646e894e21811b690510",
+      "bytes": 9412
+    },
+    "packages/client/ui-primitives/src/client/HoverCardGroup.tsx": {
+      "sha256": "4b150c6dde04ba50466f297f8ffbf040963a1eddcf5a6624eff82cc59ea9d1d8",
+      "bytes": 3349
+    },
+    "packages/client/ui-primitives/src/client/AnimatedRows.tsx": {
+      "sha256": "e54830d7f3ef215287a17a0589305e5c44cccdca29eff035bbbdf66c278a4c84",
+      "bytes": 7270
+    },
+    "packages/client/ui-primitives/src/client/AnimatedRows.module.css": {
+      "sha256": "987b8ae5ad66b19dd0bbdd938c340b14833f075ee99e644940364909841d1190",
+      "bytes": 106
+    },
+    "packages/client/ui-primitives/src/client/Tooltip.tsx": {
+      "sha256": "307694298b234aaf661d2a81372cdb6a48c6444c69d6ed8b098dc3028ebe0556",
+      "bytes": 13904
+    },
+    "packages/client/ui-primitives/src/client/Tooltip.module.css": {
+      "sha256": "a9cca5d85551074a9eba78f2803f8917c0cea7efe175dfce7bb0ed71b555fbeb",
+      "bytes": 1905
+    },
+    "packages/client/ui-primitives/src/client/HoverCard.tsx": {
+      "sha256": "d8b948688085e5716a3fcb8d71a579681d9acf2839e336ae39c1010202d15ac2",
+      "bytes": 17517
+    },
+    "packages/client/ui-primitives/src/client/StateDot.tsx": {
+      "sha256": "763299e4317dfa2794b15f934df35a123c8184136007da4c04bdb2a586cf3c70",
+      "bytes": 3113
+    },
+    "packages/client/ui-primitives/src/client/Menu.tsx": {
+      "sha256": "6a2f08564733f0bd92c4d923cd3f5d66fc1668a56f7c69cdd76fc8b380016732",
+      "bytes": 35843
+    },
+    "packages/client/ui-primitives/src/client/Menu.module.css": {
+      "sha256": "d4d8de6b3bfa1e7c99fe58285b958d9050e4670cde77a79be3a144d1f7b77f5c",
+      "bytes": 13222
+    },
+    "packages/client/ui-theme/src/styles/base.css": {
+      "sha256": "c6416c92c5ccf0c245bf319a9425eb4650d50ebb22be0f7b08c222aef8fdc25c",
+      "bytes": 2470
+    }
+  },
+  "contracts": {
+    "entry": {
+      "workspace": {
+        "version": "0.4.1-alpha.1",
+        "exports": [
+          ".",
+          "./client",
+          "./locale/*.json",
+          "./package.json",
+          "./src/*"
+        ],
+        "platform": "web",
+        "clientInject": [
+          "@deepseek-ai/dsh-api-remote-access",
+          "@deepseek-ai/dsh-api-remotes",
+          "@deepseek-ai/dsh-api-session-controller",
+          "@deepseek-ai/dsh-api-workspace-controller",
+          "@deepseek-ai/dsh-client-connection",
+          "@deepseek-ai/dsh-client-locale",
+          "@deepseek-ai/dsh-client-shortcuts",
+          "@deepseek-ai/dsh-client-ui-context-menu",
+          "@deepseek-ai/dsh-client-ui-conversation",
+          "@deepseek-ai/dsh-client-ui-layout",
+          "@deepseek-ai/dsh-client-ui-renderer",
+          "@deepseek-ai/dsh-client-ui-session",
+          "@deepseek-ai/dsh-client-ui-session-status",
+          "@deepseek-ai/dsh-client-ui-sidebar"
+        ]
+      },
+      "sidebar": {
+        "version": "0.4.1-alpha.1",
+        "exports": [
+          ".",
+          "./client",
+          "./locale/*.json",
+          "./package.json",
+          "./src/*"
+        ],
+        "platform": "web",
+        "clientInject": [
+          "@deepseek-ai/dsh-api-workspace-controller",
+          "@deepseek-ai/dsh-client-locale",
+          "@deepseek-ai/dsh-client-shortcuts",
+          "@deepseek-ai/dsh-client-ui-layout",
+          "@deepseek-ai/dsh-client-ui-renderer",
+          "@deepseek-ai/dsh-client-ui-session",
+          "@deepseek-ai/dsh-client-ui-workspace"
+        ]
+      }
+    },
+    "workspaceEntryExports": [
+      "ArchiveNotice",
+      "apply",
+      "inject"
+    ],
+    "slots": [
+      "conversation.composer",
+      "conversation.composer.bar",
+      "conversation.composer.dock",
+      "conversation.content",
+      "conversation.header",
+      "conversation.header.leading",
+      "conversation.hero.agentPreset",
+      "conversation.hero.brand.mark",
+      "conversation.hero.frame",
+      "conversation.hero.headline",
+      "conversation.hero.options",
+      "conversation.hero.workspace",
+      "conversation.hero.workspace.directoryFlow",
+      "conversation.hero.workspace.mark",
+      "conversation.images.content",
+      "conversation.input.activity",
+      "conversation.input.attachments",
+      "conversation.input.dock",
+      "conversation.input.left",
+      "conversation.input.model",
+      "conversation.input.overlay",
+      "conversation.input.permission",
+      "conversation.input.placeholder",
+      "conversation.input.plan",
+      "conversation.input.reference.icon",
+      "conversation.input.right",
+      "conversation.session",
+      "conversation.session.header",
+      "conversation.session.header.actions",
+      "conversation.session.header.corner",
+      "conversation.session.header.lineage",
+      "conversation.session.header.utilities",
+      "conversation.session.header.views.actions",
+      "conversation.user.text",
+      "conversation.user.text.node",
+      "conversation.view",
+      "sidebar.brand.mark",
+      "sidebar.brand.name",
+      "sidebar.footer.action",
+      "sidebar.left.toggle",
+      "sidebar.panel.icon",
+      "sidebar.panel.trailing",
+      "sidebar.panellist",
+      "sidebar.panellist.actions",
+      "sidebar.panellist.trailing",
+      "sidebar.session.action",
+      "sidebar.session.row.hover",
+      "sidebar.session.row.leading",
+      "sidebar.session.row.trailing",
+      "sidebar.settings",
+      "sidebar.toggle.badge",
+      "sidebar.workspaces",
+      "sidebar.workspaces.directoryFlow",
+      "sidebar.workspaces.header.action",
+      "sidebar.workspaces.session.menu.item",
+      "sidebar.workspaces.session.row.action"
+    ],
+    "localeKeys": {
+      "workspace": [
+        "actions.archive",
+        "actions.newSession",
+        "actions.newSession.aria",
+        "actions.pin",
+        "actions.session.aria",
+        "actions.unarchive",
+        "actions.unpin",
+        "actions.workspace.aria",
+        "archive.confirm.action",
+        "archive.confirm.activity",
+        "archive.confirm.desc",
+        "archive.confirm.jobs.one",
+        "archive.confirm.jobs.other",
+        "archive.confirm.listSeparator",
+        "archive.confirm.other.one",
+        "archive.confirm.other.other",
+        "archive.confirm.pending",
+        "archive.confirm.schedules.one",
+        "archive.confirm.schedules.other",
+        "archive.confirm.subagents.one",
+        "archive.confirm.subagents.other",
+        "archive.confirm.title",
+        "archive.confirm.turn",
+        "date.ymd",
+        "defaultWorkspace.failed",
+        "delete.desc",
+        "delete.pending",
+        "delete.workspace",
+        "draft.initializationFailed",
+        "draft.workspaceRequired",
+        "empty.noMatches",
+        "empty.none",
+        "empty.noneArchived",
+        "empty.viewOthers",
+        "field.sessionName",
+        "field.workspaceName",
+        "filterBy.label",
+        "folderError.retry",
+        "folderError.title",
+        "group.ungrouped",
+        "groupBy.flat",
+        "groupBy.label",
+        "groupBy.workspace",
+        "groupBy.workspaceTree",
+        "hover.copied",
+        "hover.created",
+        "installationDirectory.body",
+        "installationDirectory.folderTitle",
+        "installationDirectory.proceed",
+        "installationDirectory.title",
+        "menu.addWorkspace",
+        "menu.archiveAllSessions",
+        "menu.archiveSession",
+        "menu.fork",
+        "menu.markRead",
+        "menu.markUnread",
+        "menu.pinSession",
+        "menu.sessionId",
+        "menu.unarchiveSession",
+        "menu.unpinSession",
+        "orderBy.label",
+        "orderBy.manual",
+        "orderBy.updated",
+        "picker.loading",
+        "picker.noResults",
+        "picker.search",
+        "project.edit",
+        "project.edit.title",
+        "project.error.foldersInvalid",
+        "project.error.foldersUnavailable",
+        "project.error.gone",
+        "project.error.saveFailed",
+        "project.field.folders",
+        "project.field.foldersHint",
+        "project.folder.add",
+        "project.folder.main",
+        "project.folder.makeMain",
+        "project.folder.remove",
+        "project.folder.unavailable",
+        "project.folder.unavailableReason",
+        "rename",
+        "rename.session.title",
+        "row.archived",
+        "row.pinned",
+        "search.clear",
+        "search.metadataOnly",
+        "search.more",
+        "search.noMatches",
+        "search.pending",
+        "search.placeholder",
+        "search.results.aria",
+        "search.sessions.aria",
+        "section.sessions",
+        "section.workspaces",
+        "session.new",
+        "session.untitled",
+        "sessions.collapse",
+        "sessions.count.one",
+        "sessions.count.other",
+        "sessions.expand",
+        "shortcut.archivedReading",
+        "shortcut.closeDialog",
+        "shortcut.closePanel",
+        "shortcut.directoryBusy",
+        "shortcut.forkFailed",
+        "shortcut.noCompletedTurn",
+        "shortcut.noPicker",
+        "shortcut.noSession",
+        "shortcut.readingUnavailable",
+        "shortcut.toggleRead",
+        "status.compact.answer",
+        "status.compact.approval",
+        "status.compact.planReview",
+        "status.failed",
+        "status.idle",
+        "status.planReview",
+        "status.running",
+        "status.subagentsRunning.one",
+        "status.subagentsRunning.other",
+        "status.unread",
+        "status.waitingAnswer",
+        "status.waitingApproval",
+        "time.ago",
+        "time.days",
+        "time.hours",
+        "time.minutes",
+        "time.months",
+        "time.now",
+        "time.years",
+        "toast.archived",
+        "toast.archivedFilter",
+        "toast.archivedNotOpenable",
+        "toast.archivedOr",
+        "toast.archivedUndo",
+        "toast.createFailed",
+        "toast.forkRequiresOpen",
+        "toast.openForkSource",
+        "toast.pinFailed",
+        "toast.readingFailed",
+        "toast.sessionIdCopied",
+        "toast.sessionIdCopyFailed",
+        "toast.stoppedAndArchived",
+        "toast.unpinFailed",
+        "toast.workspaceSessionsActive.one",
+        "toast.workspaceSessionsActive.other",
+        "toast.workspaceSessionsArchiveFailed",
+        "toast.workspaceSessionsArchived.one",
+        "toast.workspaceSessionsArchived.other",
+        "toast.workspaceSessionsArchivedFilter",
+        "viewOptions.hideArchived",
+        "viewOptions.label",
+        "viewOptions.onlyArchived",
+        "viewOptions.showArchived",
+        "workspace.add"
+      ],
+      "sidebar": [
+        "navigation.label",
+        "panels.label",
+        "panels.more",
+        "panels.unpin",
+        "panels.unpinTooltip",
+        "session.new",
+        "session.new.label",
+        "toggle.collapse",
+        "toggle.open",
+        "version.copied"
+      ]
+    },
+    "cssTokens": {
+      "--workspace-toolbar-height": [
+        "packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.module.css: 36px"
+      ],
+      "--dsh-sidebar-inline-padding": [
+        "packages/client/ui-sidebar/src/client/SidebarRoot.module.css: 8px"
+      ],
+      "--dsh-sidebar-row-padding": [
+        "packages/client/ui-sidebar/src/client/SidebarRoot.module.css: 12px"
+      ],
+      "--dsh-sidebar-label-gap": [
+        "packages/client/ui-sidebar/src/client/SidebarRoot.module.css: 6px"
+      ],
+      "--dsh-sidebar-paint-inset": [
+        "packages/client/ui-sidebar/src/client/SidebarRoot.module.css: 3px"
+      ],
+      "--dsw-radius-xs": [
+        "packages/client/ui-theme/src/styles/base.css: calc(3px * var(--dsw-corner-radius-scale))"
+      ],
+      "--dsw-radius-sm": [
+        "packages/client/ui-theme/src/styles/base.css: calc(6px * var(--dsw-corner-radius-scale))"
+      ],
+      "--dsw-radius-md": [
+        "packages/client/ui-theme/src/styles/base.css: calc(9px * var(--dsw-corner-radius-scale))"
+      ],
+      "--dsw-radius-lg": [
+        "packages/client/ui-theme/src/styles/base.css: calc(12px * var(--dsw-corner-radius-scale))"
+      ],
+      "--dsw-radius-xl": [
+        "packages/client/ui-theme/src/styles/base.css: calc(14px * var(--dsw-corner-radius-scale))"
+      ]
+    }
+  }
+}

@@ -467,7 +467,18 @@ test('official status priority: pending work keeps its running and unread compan
   assert.equal(pending[2].label, 'status.failed')
   assert.equal(h.sessionStatusesOf({ pending: 'plan-review' }, t)[0].trailingLabel, 'status.compact.planReview')
   assert.equal(h.sessionStatusesOf({ pending: 'question' }, t)[0].trailingLabel, 'status.compact.answer')
-  assert.deepEqual(h.sessionStatusesOf({ running: true, subagents: 1 }, t), [{ state: 'ongoing', label: 'status.running' }])
+  assert.deepEqual(h.sessionStatusesOf({ running: true, subagents: 1 }, t), [
+    { state: 'ongoing', label: 'status.running' },
+    { state: 'ongoing', label: 'status.subagentsRunning.one' },
+  ])
+  assert.deepEqual(h.sessionStatusesOf({ running: true, completed: true }, t), [
+    { state: 'ongoing', label: 'status.running' },
+    { state: 'done', label: 'status.unread' },
+  ])
+  assert.deepEqual(h.sessionStatusesOf({ subagents: 2, completed: true, failed: true }, t), [
+    { state: 'ongoing', label: 'status.subagentsRunning.other' },
+    { state: 'error', label: 'status.failed' },
+  ])
   assert.deepEqual(h.sessionStatusesOf({ subagents: 1 }, t), [{ state: 'ongoing', label: 'status.subagentsRunning.one' }])
   assert.deepEqual(h.sessionStatusesOf({ completed: true, failed: true }, t), [{ state: 'error', label: 'status.failed' }])
   assert.deepEqual(h.sessionStatusesOf({ completed: true }, t), [{ state: 'done', label: 'status.unread' }])
@@ -517,6 +528,7 @@ test('hover paths abbreviate a POSIX home and leave Windows paths intact', () =>
   assert.equal(h.homePathOf('/Users/u', '/Users/u'), '~')
   assert.equal(h.homePathOf('/Users/u/', '/Users/u/'), '~')
   assert.equal(h.homePathOf('/Users/u/project', '/Users/u'), '~/project')
+  assert.equal(h.homePathOf('/Users/u/project/', '/Users/u'), '~/project/')
   assert.equal(h.homePathOf('/Users/u2/a', '/Users/u'), '/Users/u2/a')
   assert.equal(h.homePathOf('/Users/u/a', undefined), '/Users/u/a')
   assert.equal(h.homePathOf('/Users/u/a', '/'), '/Users/u/a')

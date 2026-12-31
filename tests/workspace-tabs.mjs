@@ -111,6 +111,56 @@ test('layout switch remembers tree variant; opt-out persists without changing di
   assert.deepEqual(d.expanded, { wg_q: false })
 })
 
+function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [] } = {}) {
+  const E = (type, props, ...children) => ({ type, props, children })
+  const component = new Function('E', 'ui', 'icon', 'SegGroup', 'toolbarHint',
+    block('const statusFilters =', 'function SettingsTabList(') + '\nreturn WorkspaceFilters'
+  )(E, ui, name => E(name, {}), 'SegGroup', (label, element) => element)
+  const changes = []
+  const root = component({ t: key => key, tabs, flat, status, panelId: 'list', dropProps: () => ({}),
+    layout: value => changes.push(['layout', value]), setStatus: value => changes.push(['status', value]) })
+  const [groups, row] = root.children
+  const [layout, choices] = row.children
+  return { groups, layout, choices, radios: choices.children[0], changes }
+}
+
+test('workspace groups sit above independent icon layout and text status controls', () => {
+  const ui = { SegmentedTabs() {}, Pill() {} }
+  const { groups, layout, choices, radios, changes } = renderFilters({ ui, status: 'pending', tabs: [{ id: 'all', name: 'All' }] })
+  assert.equal(groups.props['aria-label'], 'tabs.groups')
+  assert.equal(layout.type, ui.SegmentedTabs)
+  assert.equal(layout.props.value, 'tree')
+  assert.deepEqual(layout.props.items.map(({ label }) => [label.props['aria-label'], label.children[0].type]), [
+    ['tabs.tree', 'IconWorkspaceTreeOutlineRegular'], ['tabs.flat', 'IconFlatListOutlineRegular'],
+  ])
+  assert.equal(choices.props.role, 'radiogroup')
+  assert.deepEqual(radios.map(r => r.children[0].children[0]), ['tabs.all', 'tabs.unread', 'tabs.pending', 'tabs.running', 'tabs.failed'])
+  assert.ok(radios.every(r => r.type === ui.Pill && r.props.role === 'radio'))
+  assert.deepEqual(radios.filter(r => r.props['aria-checked']), [radios[2]])
+  assert.deepEqual(radios.map(r => r.props.tabIndex), [-1, -1, 0, -1, -1])
+  radios[2].props.onClick()
+  radios[4].props.onClick()
+  layout.props.onChange('flat')
+  assert.deepEqual(changes, [['status', 'failed'], ['layout', 'flat']])
+})
+
+test('status radios stay keyboard accessible without primitives, group tabs or a menu', () => {
+  const { groups, radios, changes, layout } = renderFilters({ flat: true })
+  assert.equal(groups, null)
+  assert.equal(layout.props.value, 'flat')
+  assert.ok(radios.every(r => r.type === 'button'))
+  const focus = []
+  const parentElement = { querySelectorAll: () => radios.map((_, i) => ({ focus: () => focus.push(i) })) }
+  const press = (i, key) => radios[i].props.onKeyDown({ key, currentTarget: { parentElement }, preventDefault() {}, stopPropagation() {} })
+  press(0, 'ArrowLeft')
+  press(4, 'ArrowRight')
+  press(0, 'End')
+  press(4, 'Home')
+  press(0, 'Tab')
+  assert.deepEqual(focus, [4, 0, 4, 0])
+  assert.deepEqual(changes.map(([, value]) => value), ['failed', 'all', 'failed', 'all'])
+})
+
 test('a read receipt overrides stale summary completion, including after status removal', () => {
   const unread = new Function(block('const unreadOf =', 'const visiblePendingKind =') + '\nreturn unreadOf')()
   const summary = { completed: true }

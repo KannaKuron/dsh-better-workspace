@@ -197,7 +197,7 @@ test('header directory adoption turns an exception into a false refusal and rele
 
 test('sidebar header action and multi-directory presentation stay wired to the installed host faces', () => {
   assert.match(client, /'data-slot': 'sidebar\.workspaces\.header\.action'/)
-  assert.ok(client.includes("headerActionSeats.length > 0 && !(searchOpen || query !== '')"))
+  assert.ok(client.includes('headerActionSeats.length > 0') && client.includes('inert: searchExpanded'))
   assert.match(client, /addWorkspace: adoptHeaderWorkspace/)
   assert.match(client, /'--bw-header-action-count': String\(Math\.max\(headerActionSeats\.length, Number\(headerActionCount\) \|\| 0\)\)/)
   assert.match(client, /const environmentFace = workspaces && workspaces\.environments\s+&& typeof workspaces\.environments\.getSnapshot === 'function'\s+&& typeof workspaces\.environments\.subscribe === 'function'/) 

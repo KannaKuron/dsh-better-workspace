@@ -20,17 +20,19 @@ disk layer (paths, automatic)         explicit groups (host records)
 
 ### Workspace tabs and status filters
 
+**Toolbar:** the layers icon creates a group, followed by Search, View options, and Add workspace (folder with a plus). The group button appears when either grouping layer is enabled. Add workspace requires a directory picker from the host. Hover over an action for its name and any assigned shortcut.
+
 **Workspace group tabs** is on by default. Turn it off in **Settings → Plugins → Better Workspaces → Tree & list** to hide both the tabs and the quick filters.
 
 <table><tr><th>Tree · All workspaces</th><th>Flat · Pending</th></tr>
 <tr><td valign="top"><img width="288" src="docs/screenshots/7-workspace-tabs.png" alt="Workspace tabs, nested workspaces and session indicators"/></td>
 <td valign="top"><img width="288" src="docs/screenshots/8-workspace-status.png" alt="Flat list of sessions waiting for approval, an answer or a plan review"/>
-<p>The menu on the right filters by the primary indicator shown on each row:</p>
+<p>Choose one status on the right to filter by the primary indicator on each row:</p>
 <ul><li><b>All</b>: any status.</li><li><b>Unread</b>: a green dot for an unread success.</li><li><b>Pending</b>: an amber dot for an approval, question or plan review.</li><li><b>Running</b>: an active session or subagent.</li><li><b>Failed</b>: a red dot for an unread failure.</li></ul>
 <p>For example, choose a group, then select Flat and Pending to see just the sessions that need your input.</p></td></tr></table>
 
 - **Scope:** tabs wrap across lines and represent top-level workspace groups. With no visible groups, only the layout and status controls appear. Ungrouped includes workspaces outside root groups and their descendants, not sessions with no workspace.
-- **Layout:** switch between Tree and Flat without losing the group or status filter. Filtering temporarily expands matching paths without changing saved disclosure states. Search looks across groups and statuses; closing it restores the selection.
+- **Layout and status:** the two icons on the left switch between Tree and Flat. Hover for their names. Click a status on the right or use the arrow keys to change it. Switching layouts preserves the current group and status. Filtering temporarily expands matching paths without changing saved disclosure states. Search looks across groups and statuses; closing it restores the selection.
 - **Move:** drag a workspace onto a group tab, or onto Ungrouped to remove membership. This never edits titles or filesystem nesting. All is not a drop target. Insertion lines leave adjacent rows in place.
 - **Appearance:** workspace and session rows default to 32px, with DSH indicators and hover styling. Text outlines, status glow and enhanced highlighting are opt-in. Customize density, colors and outlines under Appearance. Explicit settings take precedence.
 
@@ -141,6 +143,8 @@ Same `dsh-better-*` family, zero overlap: [dsh-better-sidebar](https://github.co
 - Adding, removing, reordering or setting the main directory of a multi-directory workspace belongs to the host’s official Edit workspace dialog; the plugin only presents the official environment snapshot and supplies the entry point. On a host without that service the workspace shows its single default path. The sidebar.workspaces.header.action list renders only occupants already registered by the host or a third party. Remote-host directory entries come from a registered machine-aware directory-flow occupant (such as dsh-remote); this plugin implements no SSH/remote browsing itself, and without such an occupant the add flow opens only the local official chooser.
 
 ## Develop
+
+`npm test` checks the official source at `DSH_SOURCE_DIR`, a sibling `deepseek-harness` checkout, or `~/project/deepseek-harness`. With no checkout it skips that check. Run `npm run check:workspace-host -- --source <checkout>` to compare explicitly. Review differences in the sidebar and new-session picker before refreshing the baseline with `--update`.
 
 ```bash
 npm test        # smoke + session groups + workspace environments + host group store: manifest / declarations / 21 dictionaries / syntax / pure helpers / slices

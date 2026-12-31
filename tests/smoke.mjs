@@ -1642,9 +1642,8 @@ test('group move: the header "New group" button doubles as the drop slot', () =>
   // v0.17.0: the button is an ICON now and its label tracks the live layers.
   assert.match(text, /'aria-label': newGroupLabel\(\)/, 'header button is labelled by the live layers')
   assert.match(text, /const newGroupLabel = \(\) => \(workspaceSlash && sessionSlash \? t\('group\.new\.both'\)/, 'both layers live -> "session or workspace"')
-  assert.match(text, /\}, icon\('IconFolderOpen16', 16\)\) : null,/, 'rendered as an icon button')
-  // The button exists only while at least one name layer is ON.
-  assert.match(text, /\(workspaceSlash \|\| sessionSlash\) \? E\('button', \{/, 'header button follows the switches')
+  assert.ok(text.includes("icon('IconLayersOutlineRegular', 16) || icon('IconFolderOpen16', 16)"))
+  assert.ok(text.includes("(workspaceSlash || sessionSlash) ? toolbarHint(newGroupLabel(), E('button'"))
   assert.match(text, /'data-bw-drop-key': 'newgroup'/, 'the header button is the imperative drop target')
   // The slot refuses rows whose layer is off — while hovering AND on drop.
   assert.match(text, /if \(drag\.kind === 'workspace' && !workspaceSlash\) return/, 'hover refused on a disk-only workspace layer')
@@ -1844,10 +1843,7 @@ test('group dialog dropdowns: primitives Menu, native control only as the Menu-l
   // The group dialog routes BOTH dropdowns through it.
   assert.match(text, /menuReady\s*\?\s*E\(MenuPicker, \{/, 'the target list uses the picker')
   assert.match(text, /\(menuReady && hintList\.length > 0\)\s*\?\s*E\(MenuPicker, \{/, 'the group-path suggestions use the picker')
-  // Native controls survive ONLY as the fallback: one select per dialog that
-  // hosts a picker (group-move since v0.16, workspace-preset since v0.32),
-  // and the datalist is gone for good (its popup could not be styled at all).
-  assert.equal((text.match(/E\('select', \{/g) || []).length, 3, 'only two dialog and one status picker fallback')
+  assert.equal((text.match(/E\('select', \{/g) || []).length, 2, 'only the dialog picker fallbacks')
   assert.doesNotMatch(text, /E\('datalist'/, 'the datalist is gone')
   assert.doesNotMatch(text, /list: 'bw-group-paths'/, 'no field is wired to a native suggestion list')
 })
@@ -2438,7 +2434,8 @@ test('current session highlight: toggleable effect, 4 configurable styles, and c
   assert.match(client, /t\('settings\.currentHighlightStyle'\)/)
   assert.match(client, /E\(HighlightPreview,/)
   assert.match(client, /disabled: !currentHighlight/)
-  assert.match(client, /'data-bw-current-highlight': currentHighlightAttr/)
+  assert.ok(client.includes('highlight: currentHighlightAttr'))
+  assert.ok(client.includes("'data-bw-current-highlight': highlight || undefined"))
   // All non-default modes are styled in client.styles.js without mutating default rules.
   for (const mode of ['minimal', 'pill', 'tint', 'outline']) {
     assert.ok(styles.includes(`data-bw-current-highlight="${mode}"`), 'missing highlight mode CSS: ' + mode)
@@ -3084,10 +3081,9 @@ test('issue #52: last-updated orders workspace containers and groups to the acti
     'a blocked folder edge must not fall back to an implicit into drop just because over was cleared')
 })
 
-test('issue #51: the sidebar root exposes the official sidebar list mount point', () => {
+test('sidebar integrations mount at the native workspace scroller', () => {
   const text = clientText()
-  assert.match(text, /cls\('bw-root', couldLeaveGroup && 'bw-root-drop-out'\), \.\.\.rootDropEvents, 'data-sidebar-list-area': '' \}/,
-    'dsh-ssh seats its remote-project list inside the workspace tree through this marker, not the scrollport')
+  assert.ok(text.includes("className: 'bw-tree', id: panelId, ref: treeRef, 'data-sidebar-list-area': ''"))
   assert.equal((text.match(/'data-sidebar-list-area'/g) || []).length, 1,
     'one mount marker on the single sidebar root')
 })
@@ -3310,7 +3306,7 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     const noop = () => undefined, t = key => key, openCtx = noop, wsHasCurrent = noop
     const wsDropHalf = noop, wsRootDropActive = noop, wsGroupIntoActive = noop
     const workspaceDragEvents = noop, rowStyleOf = noop, styleEntry = noop
-    const shortcutLabel = noop, shortcutAria = noop, workspaceHoverBody = undefined
+    const shortcutRowOf = noop, shortcutLabel = noop, shortcutAria = noop, workspaceHoverBody = undefined
     const ctx = null, activeContextMenu = null, startSession = noop
     const useContextMenu = undefined, useContextMenuOpener = undefined, useContextMenuTarget = undefined
     const renderFactorySlot = undefined
@@ -3392,7 +3388,7 @@ test('v0.48.0: session position places own sessions before or after nested works
     const noop = () => undefined, t = key => key, openCtx = noop, wsHasCurrent = noop
     const wsDropHalf = noop, wsRootDropActive = noop, wsGroupIntoActive = noop
     const workspaceDragEvents = noop, rowStyleOf = noop, styleEntry = noop
-    const shortcutLabel = noop, shortcutAria = noop, workspaceHoverBody = undefined
+    const shortcutRowOf = noop, shortcutLabel = noop, shortcutAria = noop, workspaceHoverBody = undefined
     const ctx = null, activeContextMenu = null, startSession = noop
     const useContextMenu = undefined, useContextMenuOpener = undefined, useContextMenuTarget = undefined
     const renderFactorySlot = undefined
@@ -3815,9 +3811,8 @@ test('v0.54.2: session-row quick actions sit inside a display:contents wrapper',
   const wrapper = strip.indexOf("E('span', { className: 'bw-row-quick-actions' }")
   assert.ok(wrapper > strip.indexOf('factoryButton,'), 'the quick-action wrapper follows the shared menu factory')
   assert.ok(strip.indexOf('sessionActions.rowActionSeat.map(') > wrapper, 'the row.action seat is inside the wrapper')
-  assert.ok(strip.indexOf('!quickSeatUsed && sessionActions.pin') > wrapper, 'the fallback pin sits inside the wrapper')
-  assert.ok(strip.indexOf('!quickSeatUsed && sessionActions.quick && sessionActions.archive') > wrapper,
-    'the fallback archive sits inside the wrapper')
+  assert.ok(strip.indexOf('pinControl,') > wrapper, 'the fallback pin sits inside the wrapper')
+  assert.ok(strip.indexOf('archiveControl,') > wrapper, 'the fallback archive sits inside the wrapper')
   assert.ok(styles.includes('.bw-row-quick-actions{display:contents}'),
     'the wrapper must stay layout-transparent so row actions remain flex children of the actions strip')
 })

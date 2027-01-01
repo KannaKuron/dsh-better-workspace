@@ -19,7 +19,7 @@ const logic = new Function('storeKit', [
   block('const shellText =', 'const officialLabel ='),
   block('const sessionStatusLabels =', 'const PULSE_RANK ='),
   block('const statusFilters =', 'function WorkspaceFilters('),
-  'return { buildTree, orderWorkspaceTreeByRecency, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore, tabLightStateOfRows, tabLightsOfTabs, TAB_LIGHT_RANK, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, isSortableTabId }',
+  'return { buildTree, orderWorkspaceTreeByRecency, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore, tabLightStateOfRows, tabLightsOfTabs, TAB_LIGHT_RANK, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, isSortableTabId, bindSessionTab }',
 ].join('\n'))({ defineStore: x => x })
 const { buildTree, workspaceScope, statusProjection, tabMoveOf } = logic
 
@@ -38,6 +38,48 @@ const parents = logic.diskParentMapOf(items)
 const tabsFor = level => logic.workspaceTabsOf(level, parents, key => key)
 const tabIds = level => tabsFor(level).map(tab => tab.id)
 const roots = ['all', 'workspace:a', 'workspace:b', 'workspace:c']
+
+test('new session follows the active workspace, not the previous blank', () => {
+  const proto = { startSession(id, options) { return [id ?? this.current, options] } }
+  const nav = Object.assign(Object.create(proto), { current: 'a' })
+  const registry = { getSnapshot: () => ({ phase: 'ready', items }) }
+  for (const id of ['b', 'c', 'b']) {
+    const release = logic.bindSessionTab(nav, registry, 'workspace:' + id)
+    assert.deepEqual(nav.startSession(), [id, undefined]) // shortcut
+    assert.deepEqual(nav.startSession(undefined), [id, undefined]) // sidebar
+    assert.deepEqual(nav.startSession('child'), ['child', undefined])
+    const options = { prompt: 'keep' }
+    assert.deepEqual(nav.startSession(undefined, options), ['a', options])
+    release()
+    assert.equal(Object.hasOwn(nav, 'startSession'), false)
+  }
+  for (const tab of ['all', 'ungrouped', 'wg_p', 'workspace:deleted']) {
+    const release = logic.bindSessionTab(nav, registry, tab)
+    assert.deepEqual(nav.startSession(), ['a', undefined])
+    release?.()
+  }
+})
+
+test('a removed target falls back immediately and cleanup respects later wrappers', () => {
+  const snapshot = { phase: 'ready', items }
+  const registry = { getSnapshot: () => snapshot }
+  const nav = { startSession: id => id ?? 'native' }
+  const original = nav.startSession
+  const reset = logic.bindSessionTab(nav, registry, 'workspace:b')
+  reset()
+  assert.equal(nav.startSession, original)
+  const release = logic.bindSessionTab(nav, registry, 'workspace:b')
+  snapshot.items = []
+  assert.equal(nav.startSession(), 'native')
+  snapshot.items = items
+  const wrapped = nav.startSession
+  const later = () => wrapped()
+  nav.startSession = later
+  assert.equal(nav.startSession(), 'b')
+  release()
+  assert.equal(nav.startSession, later)
+  assert.equal(nav.startSession(), 'native')
+})
 
 test('only live root group members switch workspace tabs to group tabs and back', () => {
   const empty = applyGroupOps(emptyGroupStore(), [create('wg_p'), create('wg_sub', 'wg_p')])

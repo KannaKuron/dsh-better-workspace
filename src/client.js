@@ -4343,6 +4343,34 @@ window.__ModuleLoader__.load({
     }
 
     const workspaceTabPrefix = 'workspace:'
+    // Sidebar passes undefined; session.new calls the same service with no args.
+    // Scope the default to the mounted tab, never to the persisted filter alone.
+    const bindSessionTab = (navigation, registry, tab) => {
+      if (!tab.startsWith(workspaceTabPrefix) || typeof registry?.getSnapshot !== 'function') return
+      const id = tab.slice(workspaceTabPrefix.length)
+      const own = Object.getOwnPropertyDescriptor(navigation, 'startSession')
+      const original = navigation.startSession
+      if (!id || typeof original !== 'function' || (own ? !own.writable : !Object.isExtensible(navigation))) return
+      let active = true
+      function startSession(...args) {
+        if (active && args[0] === undefined && args[1] === undefined) {
+          const snapshot = registry.getSnapshot()
+          if (snapshot.phase === 'ready' && snapshot.items.some(item => item.workspaceId === id)) args[0] = id
+        }
+        return original.apply(this, args)
+      }
+      if (!Reflect.defineProperty(navigation, 'startSession', own ? { value: startSession }
+        : { configurable: true, writable: true, value: startSession })) return
+      return () => {
+        active = false
+        // Cordis may proxy each method read. Compare the actual descriptor,
+        // and leave any newer wrapper installed by another plugin alone.
+        if (Object.getOwnPropertyDescriptor(navigation, 'startSession')?.value !== startSession) return
+        if (own) Object.defineProperty(navigation, 'startSession', own)
+        else delete navigation.startSession
+      }
+    }
+
     const groupHasMembers = group => group.workspaces.length > 0 || group.folders.some(groupHasMembers)
     const workspaceTabsOf = (tree, parents, t) => {
       const all = { id: 'all', name: t('tabs.all') }
@@ -6208,7 +6236,7 @@ window.__ModuleLoader__.load({
         officialT,
         presetFaceOf, environmentFaceOf,
         contentSearch,
-        contextMenuFaceOf, setMenuBridge,
+        contextMenuFaceOf, setMenuBridge, bindNewSessionTab,
         t,
       } = props
       // Issue #13: local reads and writes go through OUR store instance, never
@@ -7270,6 +7298,7 @@ window.__ModuleLoader__.load({
       const showFilters = showTabs || showBar
       const selectedTab = tabs.some(tab => tab.id === workspaceTab) ? workspaceTab : 'all'
       const activeTab = tabsEnabled ? selectedTab : 'all'
+      React.useLayoutEffect(() => bindNewSessionTab?.(activeTab), [bindNewSessionTab, activeTab])
       const activeStatus = filterBarEnabled ? statusFilter : 'all'
       const filtering = searching || activeStatus !== 'all'
       const scoped = React.useMemo(() => workspaceScope(tree, activeTab, diskParentMap), [tree, activeTab, diskParentMap])
@@ -10743,7 +10772,9 @@ window.__ModuleLoader__.load({
         && typeof workspaces.environments.subscribe === 'function'
         ? workspaces.environments
         : null
+      const bindNewSessionTab = tab => bindSessionTab(uiWorkspace, workspaces.list, tab)
       const browserInjected = () => ({
+        bindNewSessionTab,
         // Official 'workspace' dictionary translate (menu copy follows upstream);
         // null when the bind failed — the menu then uses the aligned bw copy.
         officialT,

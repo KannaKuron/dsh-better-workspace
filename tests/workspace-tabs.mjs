@@ -19,7 +19,7 @@ const logic = new Function('storeKit', [
   block('const shellText =', 'const officialLabel ='),
   block('const sessionStatusLabels =', 'const PULSE_RANK ='),
   block('const statusFilters =', 'function WorkspaceFilters('),
-  'return { buildTree, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore, tabLightStateOfRows, tabLightsOfTabs, TAB_LIGHT_RANK, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, isSortableTabId }',
+  'return { buildTree, orderWorkspaceTreeByRecency, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore, tabLightStateOfRows, tabLightsOfTabs, TAB_LIGHT_RANK, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, isSortableTabId }',
 ].join('\n'))({ defineStore: x => x })
 const { buildTree, workspaceScope, statusProjection, tabMoveOf } = logic
 
@@ -51,6 +51,31 @@ test('only live root group members switch workspace tabs to group tabs and back'
   const nested = applyGroupOps(empty, [create('wg_disk', null, 'a'), put('child', 'wg_disk')])
   assert.deepEqual(tabIds(render(nested)), roots)
   assert.deepEqual([...workspaceScope(render(nested), 'workspace:a', parents).ids], ['a', 'child', 'grand'])
+})
+
+test('recency view option auto-orders workspace and group capsules from the shared sorted tree', () => {
+  // Workspace-only tabs follow orderWorkspaceTreeByRecency root order.
+  const plain = buildTree(items, 'disk', {}, {}, emptyGroupStore())
+  const activity = new Map([['a', 100], ['b', 500], ['c', 300]])
+  const sortedPlain = logic.orderWorkspaceTreeByRecency(plain, id => activity.get(id))
+  const t = key => key === 'tabs.all' ? '全部' : key === 'tabs.ungrouped' ? '未分组' : key
+  const pTabs = logic.workspaceTabsOf(sortedPlain, logic.diskParentMapOf(items), t)
+  assert.deepEqual(pTabs.map(x => x.id), ['all', 'workspace:b', 'workspace:c', 'workspace:a'], 'workspace capsules follow recency order')
+
+  // Group tabs follow recency-sorted tree.folders order; ties keep manual group order.
+  const gStore = applyGroupOps(emptyGroupStore(), [
+    { type: 'createGroup', kind: 'workspace', id: 'g1', parentId: null, scopeKey: '', name: 'G1' },
+    { type: 'createGroup', kind: 'workspace', id: 'g2', parentId: null, scopeKey: '', name: 'G2' },
+    { type: 'createGroup', kind: 'workspace', id: 'g3', parentId: null, scopeKey: '', name: 'G3' },
+    { type: 'assignWorkspace', workspaceId: 'a', groupId: 'g1' },
+    { type: 'assignWorkspace', workspaceId: 'b', groupId: 'g2' },
+    { type: 'assignWorkspace', workspaceId: 'c', groupId: 'g3' },
+  ])
+  const gTree = buildTree(items, 'disk-slash', {}, {}, gStore)
+  const sortedG = logic.orderWorkspaceTreeByRecency(gTree, id => activity.get(id))
+  assert.deepEqual(sortedG.folders.map(f => f.id), ['g2', 'g3', 'g1'])
+  const gTabs = logic.workspaceTabsOf(sortedG, logic.diskParentMapOf(items), t)
+  assert.deepEqual(gTabs.map(x => x.id), ['all', 'g2', 'g3', 'g1', 'ungrouped'], 'group capsules follow recency order of groups')
 })
 
 test('renames update workspace labels without changing selection or splitting slashes', () => {
@@ -218,11 +243,18 @@ test('layout switch remembers tree variant; opt-out persists without changing di
   assert.deepEqual(d.expanded, { wg_q: false })
 })
 
-function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [], counts, current = 'all', showTabs, showBar, tabLights, showTabLights, showStatusLights, shortLabels = false, tabIcons = false, tabIconSpecs } = {}) {
-  const E = (type, props, ...children) => ({ type, props, children })
+function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [], counts, current = 'all', showTabs, showBar, tabLights, showTabLights, showStatusLights, shortLabels = false, tabIcons = false, tabIconSpecs, workspacesById } = {}) {
+  let idSeq = 0
+  const E = (type, props, ...children) => {
+    if (typeof type === 'function' && type.name === 'WorkspaceTabPill') {
+      return type({ ...(props || {}), children })
+    }
+    return { type, props, children }
+  }
   const ReactStub = {
     useState: value => [typeof value === 'function' ? value() : value, () => {}],
     useRef: value => ({ current: value }),
+    useId: () => 'wid-' + (++idSeq),
     useCallback: fn => fn, useMemo: fn => fn(), useEffect() {}, useLayoutEffect() {},
   }
   const { WorkspaceFilters, TabStrip } = new Function('React', 'E', 'ui', 'icon', 'SegGroup', 'toolbarHint',
@@ -230,7 +262,7 @@ function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [], count
   )(ReactStub, E, ui, (name, size) => E(name, { size }), 'SegGroup', (label, element) => element)
   const changes = []
   const root = WorkspaceFilters({ t: key => key, tabs, current, flat, status, counts, panelId: 'list', showTabs, showBar, tabLights, showTabLights, showStatusLights,
-    shortLabels, tabIcons, tabIconSpecs,
+    shortLabels, tabIcons, tabIconSpecs, workspacesById,
     dropProps: () => ({ onDrop() {} }), select: id => changes.push(['scope', id]),
     layout: value => changes.push(['layout', value]), setStatus: value => changes.push(['status', value]) })
   const stripEl = root.children[0]
@@ -238,10 +270,10 @@ function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [], count
   const row = root.children[1] || null
   const [layout, choices] = row ? row.children : []
   const vp = groups ? groups.children[0] : null
-  const pills = vp ? (Array.isArray(vp.children[0]) ? vp.children[0] : []) : []
+  const vpInner = vp && Array.isArray(vp.children[0]) ? vp.children[0] : (vp ? vp.children : [])
+  const pills = vp ? vpInner : []
   return { groups, pills, row, layout, choices, radios: choices ? choices.children[0] : [], changes }
 }
-
 test('workspace tabs and the layout/status bar hide independently', () => {
   const ui = { SegmentedTabs() {}, Pill() {} }
   const tabs = [{ id: 'all', name: 'All' }]

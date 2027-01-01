@@ -2156,6 +2156,69 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // Exact state machine + Modal spec mirror of official WorkspaceDialogs.tsx
+    // (ui-workspace rows/WorkspaceDialogs.tsx is not exported nor mounted in
+    // shell.overlay when our plugin shadows WorkspaceBrowser). Uses official
+    // 'workspace' dictionary copy + tone="warning" + two outline buttons with
+    // red delete label + deleting lock + inline error + commit-list settle.
+    function WorkspaceDeleteDialog({ request, workspaces, deleteWorkspace, onSettle, t, ot }) {
+      const [deleting, setDeleting] = React.useState(false)
+      const [committedId, setCommittedId] = React.useState(null)
+      const [err, setErr] = React.useState(null)
+      React.useEffect(() => {
+        if (committedId === null || (workspaces || []).some(w => w && w.workspaceId === committedId)) return
+        setDeleting(false)
+        setCommittedId(null)
+        onSettle()
+      }, [committedId, workspaces, onSettle])
+      const closeDelete = () => { if (deleting) return; setErr(null); onSettle() }
+      const confirmDelete = () => {
+        if (deleting || typeof deleteWorkspace !== 'function') return
+        setDeleting(true)
+        setCommittedId(null)
+        setErr(null)
+        Promise.resolve(deleteWorkspace(request.workspaceId)).then(() => {
+          setCommittedId(request.workspaceId)
+        }, (reason) => {
+          setDeleting(false)
+          setErr(reason instanceof Error ? reason.message : String(reason))
+        })
+      }
+      const wt = (key, params, fallback) => {
+        if (typeof ot === 'function') {
+          try { const v = ot(key, params); if (typeof v === 'string' && v !== '' && v !== key) return v } catch { /* fallback */ }
+        }
+        return fallback
+      }
+      const titleText = wt('delete.workspace', undefined, t('ws.delete.title'))
+      const descText = wt('delete.desc', { name: request.displayTitle }, t('ws.delete.body', { name: request.displayTitle }))
+      const closeText = wt('close', undefined, t('close'))
+      const cancelText = wt('cancel', undefined, t('cancel'))
+      const deleteText = wt('delete', undefined, t('menu.delete'))
+      const pendingText = wt('delete.pending', undefined, titleText)
+      return E(ui.Modal, {
+        open: true,
+        onClose: closeDelete,
+        closeLabel: closeText,
+        tone: 'warning',
+        title: titleText,
+        description: descText,
+        footer: E(React.Fragment, null,
+          E(BTN, { variant: 'outline', disabled: deleting, onClick: closeDelete }, cancelText),
+          E(BTN, {
+            variant: 'outline',
+            className: 'bw-delete-action',
+            style: { color: deleting ? undefined : 'var(--dsw-alias-state-error-primary)' },
+            disabled: deleting,
+            onClick: confirmDelete,
+          }, deleteText),
+        ),
+      },
+        deleting ? E('div', { role: 'status', style: { fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' } }, pendingText) : null,
+        err !== null ? E('div', { role: 'alert', style: { marginTop: '8px', fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-state-error-primary)' } }, err) : null,
+      )
+    }
+
     function ConfirmDialog({ title, body, confirmLabel, onConfirm, onClose, t }) {
       return E(ui.Modal, {
         open: true,
@@ -4463,13 +4526,21 @@ window.__ModuleLoader__.load({
       const color = customColor || (special ? '' : resolveColor(stableAutoColorTokenOf(key, slotCount), dark))
       return { key, mode, color }
     }
-    const tabMeasureOfElements = (elements) => {
+    // Measure viewport-relative bounding tops, NOT offsetTop: HoverCard wraps
+    // workspace capsules in a position:relative <span>, so offsetTop inside it
+    // is 0 on every row. Bounding tops relative to the viewport are invariant
+    // to offsetParent wrappers.
+    const tabMeasureOfElements = (elements, viewportTop) => {
+      const list = elements || []
+      const baseTop = Number.isFinite(viewportTop) ? viewportTop : 0
       const tops = []
       let pillH = 0
-      for (const el of elements || []) {
-        if (!el || typeof el.offsetTop !== 'number') continue
-        if (!tops.some(top => Math.abs(top - el.offsetTop) <= 4)) tops.push(el.offsetTop)
-        if (el.offsetHeight > pillH) pillH = el.offsetHeight
+      for (const el of list) {
+        if (!el || typeof el.getBoundingClientRect !== 'function') continue
+        const top = Math.round(el.getBoundingClientRect().top - baseTop)
+        const h = Math.round(el.getBoundingClientRect().height)
+        if (!tops.some(v => Math.abs(v - top) <= 4)) tops.push(top)
+        if (h > pillH) pillH = h
       }
       tops.sort((a, b) => a - b)
       return { tops, pillH }
@@ -4526,12 +4597,12 @@ window.__ModuleLoader__.load({
 
     function TabResizeGripSvg() {
       return E('svg', {
-        className: 'bw-tabs-grip-svg', width: 11, height: 9, viewBox: '0 0 12 10', fill: 'none',
-        stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round', 'aria-hidden': 'true',
+        className: 'bw-tabs-grip-svg', width: 10, height: 10, viewBox: '0 0 10 10', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', 'aria-hidden': 'true',
       },
-        E('path', { d: 'M5.5 9.5L11 4' }),
-        E('path', { d: 'M8.5 9.5L11 7' }),
-        E('path', { d: 'M2.5 9.5L11 1' }))
+        E('path', { d: 'M1 9L9 1' }),
+        E('path', { d: 'M4 9L9 4' }),
+        E('path', { d: 'M7 9L9 7' }))
     }
 
     const TAB_LONG_PRESS_MS = 260
@@ -4568,12 +4639,129 @@ window.__ModuleLoader__.load({
     }
     const hiddenTabsCount = (vp, lastVisibleTop) => {
       if (!vp || typeof vp.querySelectorAll !== 'function' || lastVisibleTop < 0) return 0
+      const vpTop = typeof vp.getBoundingClientRect === 'function' ? vp.getBoundingClientRect().top : 0
       let hidden = 0
-      for (const el of vp.querySelectorAll('.bw-tab')) { if (el.offsetTop > lastVisibleTop + 4) hidden += 1 }
+      for (const el of vp.querySelectorAll('.bw-tab')) { if (el.getBoundingClientRect().top - vpTop > lastVisibleTop + 4) hidden += 1 }
       return hidden
     }
 
-    function TabStrip({ t, tabs, current, select, dropProps, tabLights, showTabLights = true, tabIcons = true, tabIconSpecs, tabRows = TAB_ROW_DEFAULT, onRowsChange, onTabContextMenu, badgeVariant = 'list', onTabReorder, reorderEnabled = true }) {
+    // One capsule for a workspace tab: the exact same official HoverCard
+    // (workspaceHoverBody, 800ms, grouped, copyText, menuOpen suppression) and
+    // the exact same contextMenus 'workspace' trigger target as WorkspaceRow.
+    // Group / all / ungrouped tabs have no backing Workspace and keep the
+    // local icon menu without a workspace hover card.
+    // Mirror official Rows.tsx WorkspaceHoverContent + createdLabel 1:1:
+    // single abbreviated workspace.path, unpadded month/day, official CSS
+    // tokens and gap (Rows.module.css:412-437). Inner component is not exported
+    // by official package, so its exact 3-div DOM + inline styles live here.
+    const officialCapsulePath = (p, home) => {
+      if (typeof p !== 'string' || p === '') return undefined
+      if (!home || /^[A-Za-z]:[\/]/.test(p) || p.indexOf('\\\\') === 0) return p
+      const root = String(home).replace(/\/+$/, '')
+      if (root !== '' && p === root) return '~'
+      if (root !== '' && p.indexOf(root + '/') === 0) return '~' + p.slice(root.length)
+      return p
+    }
+    const officialCapsuleHoverBody = (workspace, fallbackPath, home, ot) => {
+      const label = String(workspace.title || workspace.leaf || workspace.path || fallbackPath || '')
+      const cwd = officialCapsulePath(typeof workspace.path === 'string' && workspace.path !== '' ? workspace.path : fallbackPath, home)
+      const rawCreated = workspace.createdAt
+      const d = rawCreated === undefined || rawCreated === null || rawCreated === '' ? null : new Date(rawCreated)
+      const okTime = d !== null && !Number.isNaN(d.getTime())
+      const askOt = (key, params, fallback) => {
+        if (typeof ot === 'function') {
+          try { const v = ot(key, params); if (typeof v === 'string' && v !== '' && v !== key) return v } catch { /* fallback */ }
+        }
+        return fallback
+      }
+      const pad2 = (v) => String(v).padStart(2, '0')
+      const ymd = okTime ? askOt('date.ymd', { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() }, d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate()) : ''
+      const createdLine = okTime ? askOt('hover.created', { time: ymd + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) }, ymd) : ''
+      return E('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+        E('div', { style: { fontSize: '14px', lineHeight: '20px', color: 'var(--dsw-alias-hovercard-label-primary)', overflowWrap: 'break-word' } }, label),
+        E('div', { style: { fontSize: '12px', lineHeight: '16px', color: 'var(--dsw-alias-hovercard-label-secondary)', wordBreak: 'break-all' } }, cwd),
+        E('div', { style: { fontSize: '12px', lineHeight: '16px', color: 'var(--dsw-alias-hovercard-label-secondary)' } }, createdLine),
+      )
+    }
+
+    function WorkspaceTabPill({
+      tab, workspace, active, glyph, labelChild, light, pillClass, sortableHere,
+      reorderActive, hoverBody, home, officialT, copyFallback, activeContextMenu,
+      onSelect, onContextMenu, startPress, movePress, endPress,
+      useContextMenu, useContextMenuOpener, useContextMenuTarget, dropProps,
+    }) {
+      const title = workspace ? String(workspace.title || workspace.leaf || tab.name) : tab.name
+      const menuTarget = workspace && workspace.workspaceId !== undefined && workspace.path
+        ? { kind: 'workspace', value: { workspaceId: workspace.workspaceId, path: String(workspace.path), displayTitle: title } }
+        : undefined
+      const noMenu = () => null
+      const useMenu = typeof useContextMenu === 'function' ? useContextMenu : noMenu
+      const useMenuOpener = typeof useContextMenuOpener === 'function' ? useContextMenuOpener : noMenu
+      const useMenuTarget = typeof useContextMenuTarget === 'function' ? useContextMenuTarget : noMenu
+      const menuHook = useMenu()
+      const openerId = React.useId ? React.useId() : 'bw-tab-' + tab.id
+      const openerOpen = useMenuOpener(value => value === openerId)
+      const targetOpen = useMenuTarget(value => !!(workspace && value && value.kind === 'workspace' && value.value && value.value.workspaceId === workspace.workspaceId))
+      const menuOpen = openerOpen === true || targetOpen === true || !!(activeContextMenu && workspace && activeContextMenu.kind === 'workspace' && activeContextMenu.value && activeContextMenu.value.workspaceId === workspace.workspaceId)
+      const localContextMenu = (event) => {
+        if (reorderActive) { event.preventDefault(); event.stopPropagation(); return }
+        event.preventDefault()
+        event.stopPropagation()
+        if (typeof onContextMenu === 'function') onContextMenu(tab, event)
+      }
+      // getTriggerProps runs handlers.onContextMenu first and bails on
+      // defaultPrevented: pass a cancel-only hook so active reorder suppresses
+      // the popup, while a normal right-click opens the official menu natively.
+      const trigger = menuTarget && menuHook && typeof menuHook.getTriggerProps === 'function'
+        ? menuHook.getTriggerProps(menuTarget, { onContextMenu: (event) => { if (reorderActive) event.preventDefault() } }, openerId)
+        : { onContextMenu: localContextMenu }
+      const copyLabel = officialTabLabel(officialT, 'copy', copyFallback && copyFallback.copy)
+      const copiedLabel = officialTabLabel(officialT, 'hover.copied', copyFallback && copyFallback.copied)
+      const resolvedPillClass = menuOpen ? pillClass + ' bw-tab-menu-open' : pillClass
+      const pill = E(ui.Pill || 'button', {
+        key: tab.id, className: resolvedPillClass, 'aria-pressed': active, 'aria-description': workspace && workspace.path ? String(workspace.path) : (tab.path || undefined),
+        'data-bw-tab-id': tab.id,
+        draggable: false,
+        title: typeof ui.HoverCard === 'function' || typeof ui.Tooltip === 'function' ? undefined : (tab.path ? tab.name + '\n' + tab.path : tab.name),
+        ...(ui.Pill ? { active } : { type: 'button' }),
+        onClick: () => onSelect(tab.id),
+        onDragStart: (event) => event.preventDefault(),
+        ...trigger,
+        ...(sortableHere ? {
+          onPointerDown: (event) => startPress(tab, event),
+          onPointerMove: (event) => movePress(event),
+          onPointerUp: (event) => endPress(false, event),
+          onPointerCancel: (event) => endPress(true, event),
+        } : {}),
+        ...(tab.drop && typeof dropProps === 'function' ? dropProps(tab.id, tab.name) : {}),
+      },
+        glyph,
+        labelChild,
+        light && typeof ui.StateDot === 'function' ? E(ui.StateDot, { className: 'bw-tab-light', state: light, size: 9 }) : null,
+      )
+      // Only real workspaces carry the official workspace hover card; the
+      // ungrouped/all virtual tabs intentionally have none (Rows.tsx).
+      if (workspace && typeof ui.HoverCard === 'function') {
+        const isCopyable = workspace.path && copyLabel && copiedLabel
+        return E(ui.HoverCard, {
+          key: tab.id,
+          anchor: pill,
+          content: officialCapsuleHoverBody(workspace, tab.path, home, officialT),
+          openDelayMs: 800,
+          grouped: true,
+          disabled: menuOpen || reorderActive,
+          ...(isCopyable ? { copyText: String(workspace.path), copyLabel, copiedLabel } : {}),
+        })
+      }
+      return pill
+    }
+
+    function TabStrip({
+      t, tabs, current, select, dropProps, tabLights, showTabLights = true, tabIcons = true, tabIconSpecs,
+      tabRows = TAB_ROW_DEFAULT, onRowsChange, onTabContextMenu, badgeVariant = 'list', onTabReorder,
+      onTabReorderStart, reorderEnabled = true, workspacesById, hoverBody, home, officialT,
+      useContextMenu, useContextMenuOpener, useContextMenuTarget, activeContextMenu,
+    }) {
       const vpRef = React.useRef(null)
       const [expanded, setExpanded] = React.useState(false)
       const [measure, setMeasure] = React.useState({ tops: [], pillH: 24 })
@@ -4585,21 +4773,21 @@ window.__ModuleLoader__.load({
       const suppressClickRef = React.useRef(false)
       const measureRef = React.useRef(measure)
       const measureTimerRef = React.useRef(null)
+      const callbacksRef = React.useRef({ onTabReorder, onTabReorderStart })
+      callbacksRef.current = { onTabReorder, onTabReorderStart }
       const effRows = tabRowsOf({ tabRows: dragRows !== null ? dragRows : tabRows })
+      const reorderActive = reorder !== null
       const overflow = measure.tops.length > effRows
-      const isExpanded = expanded && overflow
+      // Long-press sorting expands EVERY row without clipping (user m02443).
+      const isExpanded = reorderActive || (expanded && overflow)
       const vpHeight = tabVpHeightForRows(measure.tops, measure.pillH, effRows)
 
-      // Measure outside React's commit/layout-effect phase. Calling setState
-      // synchronously from an unconditional useLayoutEffect let a pending lane
-      // bypass React's eager bailout on nested commits and loop past React's
-      // 50-nested-update guard (Error #185) on cold boot / sidebar resize
-      // (v0.60.0 incident). rAF/setTimeout callbacks run with a clean render
-      // context, and measureRef coalesces same-value updates.
+      // Measure outside React's commit/layout-effect phase (v0.60.1 rule).
       const syncMeasureNow = React.useCallback(() => {
         const vp = vpRef.current
         if (!vp || typeof vp.querySelectorAll !== 'function') return
-        const next = tabMeasureOfElements(Array.from(vp.querySelectorAll('.bw-tab')))
+        const vpTop = typeof vp.getBoundingClientRect === 'function' ? vp.getBoundingClientRect().top : 0
+        const next = tabMeasureOfElements(Array.from(vp.querySelectorAll('.bw-tab')), vpTop)
         const prev = measureRef.current
         if (prev.pillH === next.pillH && prev.tops.length === next.tops.length && prev.tops.every((v, i) => v === next.tops[i])) return
         measureRef.current = next
@@ -4615,25 +4803,13 @@ window.__ModuleLoader__.load({
         }
       }, [syncMeasureNow])
 
-      React.useLayoutEffect(() => { scheduleMeasure() }, [tabs, tabIcons, expanded, effRows, scheduleMeasure])
+      React.useLayoutEffect(() => { scheduleMeasure() }, [tabs, tabIcons, expanded, effRows, reorderActive, scheduleMeasure])
       React.useEffect(() => {
         if (typeof ResizeObserver !== 'function' || !vpRef.current) return undefined
         const ro = new ResizeObserver(() => scheduleMeasure())
         ro.observe(vpRef.current)
         return () => ro.disconnect()
       }, [scheduleMeasure])
-      // Cancel pending measure + long-press timers when the tab strip unmounts.
-      React.useEffect(() => () => {
-        const mt = measureTimerRef.current
-        if (mt !== null) {
-          clearTimeout(mt)
-          if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(mt)
-          measureTimerRef.current = null
-        }
-        const p = pressRef.current
-        if (p && p.timer) clearTimeout(p.timer)
-        pressRef.current = null
-      }, [])
 
       const setReorderBoth = React.useCallback((next) => {
         reorderRef.current = next
@@ -4655,68 +4831,114 @@ window.__ModuleLoader__.load({
         return reorderTargetOf(x, y, rects, session.id)
       }
 
-      const activateLongPress = (session) => {
-        if (pressRef.current !== session || session.active) return
-        session.active = true
-        suppressClickRef.current = true
-        try { if (typeof window !== 'undefined' && window.getSelection) window.getSelection().removeAllRanges() } catch { /* best effort */ }
-        const target = computeTargetAt(session, session.startX, session.startY)
-        setReorderBoth({ sourceId: session.id, targetId: target ? target.targetId : null, zone: target ? target.zone : null })
+      const detachPressListeners = (session) => {
+        if (!session || !session.winBound) return
+        session.winBound = false
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('pointermove', session.onWinMove, true)
+          window.removeEventListener('pointerup', session.onWinUp, true)
+          window.removeEventListener('pointercancel', session.onWinCancel, true)
+          window.removeEventListener('contextmenu', session.onWinContext, true)
+        }
       }
 
-      const startTabPress = (tab, event) => {
-        if (!reorderEnabled || typeof onTabReorder !== 'function' || !isSortableTabId(tab.id)) return
-        if (event.button !== undefined && event.button !== 0) return
-        if (pressRef.current && pressRef.current.timer) clearTimeout(pressRef.current.timer)
-        const handle = event.currentTarget
-        const session = { id: tab.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, handle, active: false, timer: null }
-        session.timer = setTimeout(() => activateLongPress(session), TAB_LONG_PRESS_MS)
-        pressRef.current = session
-        try { handle.setPointerCapture(event.pointerId) } catch { /* synthetic event */ }
-      }
-
-      const moveTabPress = (tab, event) => {
+      const moveActivePress = (event) => {
         const d = pressRef.current
-        if (!d || d.id !== tab.id || event.pointerId !== d.pointerId) return
+        if (!d) return
+        if (d.pointerId !== undefined && event.pointerId !== undefined && event.pointerId !== d.pointerId) return
         if (!d.active) {
           const moved = Math.hypot(event.clientX - d.startX, event.clientY - d.startY)
           if (moved > TAB_PRESS_SLOP_PX) {
             if (d.timer) clearTimeout(d.timer)
+            detachPressListeners(d)
+            try { d.handle.releasePointerCapture(d.pointerId) } catch { /* released */ }
             pressRef.current = null
             suppressClickRef.current = true
             setTimeout(() => { suppressClickRef.current = false }, 60)
           }
           return
         }
-        event.preventDefault()
+        if (event.cancelable) event.preventDefault()
         const target = computeTargetAt(d, event.clientX, event.clientY)
         const next = { sourceId: d.id, targetId: target ? target.targetId : null, zone: target ? target.zone : null }
         const prev = reorderRef.current
         if (!prev || prev.sourceId !== next.sourceId || prev.targetId !== next.targetId || prev.zone !== next.zone) setReorderBoth(next)
       }
 
-      const endTabPress = (tab, event, cancelled = false) => {
+      const endActivePress = (cancelled, event) => {
         const d = pressRef.current
-        if (!d || d.id !== tab.id || event.pointerId !== d.pointerId) return
+        if (!d) return
+        if (event && d.pointerId !== undefined && event.pointerId !== undefined && event.pointerId !== d.pointerId) return
         pressRef.current = null
         if (d.timer) clearTimeout(d.timer)
+        detachPressListeners(d)
         try { d.handle.releasePointerCapture(d.pointerId) } catch { /* already released */ }
         if (d.active) {
           const cur = reorderRef.current
           setReorderBoth(null)
-          setTimeout(() => { suppressClickRef.current = false }, 80)
-          if (!cancelled && cur && cur.targetId && cur.targetId !== cur.sourceId && typeof onTabReorder === 'function') {
-            onTabReorder(cur.sourceId, cur.targetId, cur.zone)
+          suppressClickRef.current = true
+          setTimeout(() => { suppressClickRef.current = false }, 120)
+          const reorderFn = callbacksRef.current.onTabReorder
+          if (!cancelled && cur && cur.targetId && cur.targetId !== cur.sourceId && typeof reorderFn === 'function') {
+            reorderFn(cur.sourceId, cur.targetId, cur.zone || 'before')
           }
         }
       }
 
+      const activateLongPress = (session) => {
+        if (pressRef.current !== session || session.active) return
+        session.active = true
+        suppressClickRef.current = true
+        try { if (typeof window !== 'undefined' && window.getSelection) window.getSelection().removeAllRanges() } catch { /* best effort */ }
+        // Switch recency mode to manual so both tree and tabs share the order
+        // being edited, and expand all rows immediately for hit testing.
+        if (typeof callbacksRef.current.onTabReorderStart === 'function') callbacksRef.current.onTabReorderStart()
+        setExpanded(true)
+        setReorderBoth({ sourceId: session.id, targetId: null, zone: null })
+      }
+
+      const startTabPress = (tab, event) => {
+        if (!reorderEnabled || typeof onTabReorder !== 'function' || !isSortableTabId(tab.id)) return
+        if (event.button !== undefined && event.button !== 0) return
+        if (pressRef.current) endActivePress(true, event)
+        const handle = event.currentTarget
+        const session = { id: tab.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, handle, active: false, timer: null, winBound: false }
+        session.onWinMove = (ev) => moveActivePress(ev)
+        session.onWinUp = (ev) => endActivePress(false, ev)
+        session.onWinCancel = (ev) => endActivePress(true, ev)
+        session.onWinContext = (ev) => { ev.preventDefault() }
+        session.timer = setTimeout(() => activateLongPress(session), TAB_LONG_PRESS_MS)
+        pressRef.current = session
+        try { handle.setPointerCapture(event.pointerId) } catch { /* synthetic event */ }
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          session.winBound = true
+          window.addEventListener('pointermove', session.onWinMove, { capture: true, passive: false })
+          window.addEventListener('pointerup', session.onWinUp, true)
+          window.addEventListener('pointercancel', session.onWinCancel, true)
+          window.addEventListener('contextmenu', session.onWinContext, true)
+        }
+      }
+
+      React.useEffect(() => () => {
+        const mt = measureTimerRef.current
+        if (mt !== null) {
+          clearTimeout(mt)
+          if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(mt)
+          measureTimerRef.current = null
+        }
+        const p = pressRef.current
+        if (p) {
+          if (p.timer) clearTimeout(p.timer)
+          detachPressListeners(p)
+        }
+        pressRef.current = null
+      }, [])
+
       const clickTab = (id) => {
-        if (suppressClickRef.current) { suppressClickRef.current = false; return }
+        if (suppressClickRef.current || reorderRef.current) { suppressClickRef.current = false; return }
         select(id)
       }
 
-      // Bottom-right corner handle resizing (commits row count once on release).
       const startHandleDrag = (event) => {
         if (event.button !== undefined && event.button !== 0) return
         event.preventDefault()
@@ -4753,59 +4975,57 @@ window.__ModuleLoader__.load({
       const lastVisibleTop = visibleRowCap > 0 ? measure.tops[visibleRowCap - 1] : -1
       const hiddenCount = isExpanded || lastVisibleTop < 0 ? 0 : hiddenTabsCount(vpRef.current, lastVisibleTop)
 
+      const pillNodes = tabs.map((tab) => {
+        const { id, name } = tab
+        const active = id === current
+        const hint = tab.path ? name + '\n' + tab.path : name
+        const light = showTabLights && id !== 'all' && tabLights ? tabLights[id] : null
+        const spec = tabIconSpecs ? tabIconSpecs[id] : null
+        const glyph = tabIcons && spec ? tabIconGlyphEl(spec.mode, spec.color) : null
+        const isWsTab = id.startsWith(workspaceTabPrefix)
+        const ws = isWsTab && workspacesById ? (workspacesById[id.slice(workspaceTabPrefix.length)] || null) : null
+        // Non-workspace pills keep the compact clipped-only label tooltip;
+        // workspace pills carry the full official HoverCard instead.
+        const labelChild = !ws && typeof ui.Tooltip === 'function'
+          ? toolbarHint(hint, E('span', { className: 'bw-tab-label' }, name), { onlyWhenClipped: true })
+          : E('span', { className: 'bw-tab-label' }, name)
+        const isSource = reorder && reorder.sourceId === id
+        const isDropTarget = reorder && reorder.targetId === id && reorder.targetId !== reorder.sourceId
+        const pillClass = 'bw-tab' + (isSource ? ' bw-tab-reorder-source' : '') +
+          (isDropTarget && reorder.zone !== 'after' ? ' bw-tab-drop-before' : '') +
+          (isDropTarget && reorder.zone === 'after' ? ' bw-tab-drop-after' : '')
+        const sortableHere = reorderEnabled && typeof onTabReorder === 'function' && isSortableTabId(id)
+        return E(WorkspaceTabPill, {
+          key: id, tab, workspace: ws, active, glyph, labelChild, light, pillClass, sortableHere,
+          reorderActive, hoverBody, home, officialT, copyFallback: null, activeContextMenu,
+          onSelect: clickTab, onContextMenu: onTabContextMenu,
+          startPress: startTabPress, movePress: moveActivePress, endPress: endActivePress,
+          useContextMenu, useContextMenuOpener, useContextMenuTarget, dropProps,
+        })
+      })
+
+      const hoverGroup = typeof ui.HoverCardGroup === 'function'
+        ? E(ui.HoverCardGroup, { as: 'span', className: 'bw-tabs-hover-group' }, pillNodes)
+        : pillNodes
+
       return E('div', {
         className: 'bw-tabs', role: 'group',
         'aria-label': byWorkspace ? t('title') : t('tabs.groups'),
         'data-bw-expanded': isExpanded ? 'true' : 'false',
         'data-bw-rows': String(effRows),
+        'data-bw-reorder': reorderActive ? 'true' : 'false',
         style: { height: isExpanded ? 'auto' : (vpHeight + 2) + 'px' },
       },
         E('div', {
           ref: vpRef, className: 'bw-tabs-viewport',
           style: {
             height: isExpanded ? 'auto' : vpHeight + 'px',
-            maxHeight: isExpanded ? '360px' : undefined,
-            overflowY: isExpanded ? 'auto' : 'hidden',
+            maxHeight: isExpanded ? (reorderActive ? 'none' : '360px') : undefined,
+            overflowY: isExpanded ? (reorderActive ? 'visible' : 'auto') : 'hidden',
             clipPath: isExpanded ? 'none' : 'inset(0 0 6px 0)',
+            touchAction: reorderActive ? 'none' : undefined,
           },
-        }, tabs.map(({ id, name, path, drop }) => {
-          const active = id === current
-          const hint = path ? name + '\n' + path : name
-          const light = showTabLights && id !== 'all' && tabLights ? tabLights[id] : null
-          const spec = tabIconSpecs ? tabIconSpecs[id] : null
-          const glyph = tabIcons && spec ? tabIconGlyphEl(spec.mode, spec.color) : null
-          const labelSpan = E('span', { className: 'bw-tab-label' }, name)
-          const isSource = reorder && reorder.sourceId === id
-          const isDropTarget = reorder && reorder.targetId === id && reorder.targetId !== reorder.sourceId
-          const pillClass = 'bw-tab' + (isSource ? ' bw-tab-reorder-source' : '') +
-            (isDropTarget && reorder.zone !== 'after' ? ' bw-tab-drop-before' : '') +
-            (isDropTarget && reorder.zone === 'after' ? ' bw-tab-drop-after' : '')
-          const sortableHere = reorderEnabled && typeof onTabReorder === 'function' && isSortableTabId(id)
-          return E(ui.Pill || 'button', {
-            key: id, className: pillClass, 'aria-pressed': active, 'aria-description': path || undefined,
-            'data-bw-tab-id': id,
-            draggable: false,
-            title: typeof ui.Tooltip === 'function' ? undefined : hint,
-            ...(ui.Pill ? { active } : { type: 'button' }),
-            onClick: () => clickTab(id),
-            onDragStart: (event) => event.preventDefault(),
-            onContextMenu: typeof onTabContextMenu === 'function' ? (event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              if (reorderRef.current) return // a long-press drag is in progress: never open the icon menu
-              onTabContextMenu({ id, name, path, drop }, event)
-            } : undefined,
-            onPointerDown: sortableHere ? (event) => startTabPress({ id }, event) : undefined,
-            onPointerMove: sortableHere ? (event) => moveTabPress({ id }, event) : undefined,
-            onPointerUp: sortableHere ? (event) => endTabPress({ id }, event) : undefined,
-            onPointerCancel: sortableHere ? (event) => endTabPress({ id }, event, true) : undefined,
-            ...(drop ? dropProps(id, name) : {}),
-          },
-            glyph,
-            typeof ui.Tooltip === 'function' ? toolbarHint(hint, labelSpan, { onlyWhenClipped: !path }) : labelSpan,
-            light && typeof ui.StateDot === 'function' ? E(ui.StateDot, { className: 'bw-tab-light', state: light, size: 9 }) : null,
-          )
-        })),
+        }, hoverGroup),
         E('span', {
           className: 'bw-tabs-resize', role: 'separator', 'aria-orientation': 'horizontal',
           'aria-label': t('tabs.resizeHint'), title: t('tabs.resizeHint'),
@@ -4825,7 +5045,13 @@ window.__ModuleLoader__.load({
         ) : null,
       )
     }
-    function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, counts = {}, setStatus, panelId, filterRef, clearOver, showTabs = true, showBar = true, tabLights, showTabLights = true, showStatusLights = true, tabIcons = true, tabIconSpecs, tabRows = 2, onTabRowsChange, onTabContextMenu, shortLabels = true, expBadgeIcon = 'list', onTabReorder, reorderEnabled = true }) {
+
+    const officialTabLabel = (ot, key, fallback) => {
+      const value = typeof ot === 'function' ? ot(key) : null
+      return typeof value === 'string' && value !== '' && value !== key ? value : (fallback || '')
+    }
+
+    function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, counts = {}, setStatus, panelId, filterRef, clearOver, showTabs = true, showBar = true, tabLights, showTabLights = true, showStatusLights = true, tabIcons = true, tabIconSpecs, tabRows = 2, onTabRowsChange, onTabContextMenu, shortLabels = true, expBadgeIcon = 'list', onTabReorder, onTabReorderStart, reorderEnabled = true, workspacesById, hoverBody, home, officialT, useContextMenu, useContextMenuOpener, useContextMenuTarget, activeContextMenu }) {
       const modes = ['tree', 'flat'].map(value => {
         const name = t('tabs.' + value)
         const glyph = icon(value === 'tree' ? 'IconWorkspaceTreeOutlineRegular' : 'IconFlatListOutlineRegular', 16)
@@ -4859,7 +5085,8 @@ window.__ModuleLoader__.load({
         showTabs && tabs.length ? E(TabStrip, {
           key: 'tabs-strip', t, tabs, current, select, dropProps, tabLights, showTabLights, tabIcons, tabIconSpecs,
           tabRows, onRowsChange: onTabRowsChange, onTabContextMenu, badgeVariant: expBadgeIcon,
-          onTabReorder, reorderEnabled,
+          onTabReorder, onTabReorderStart, reorderEnabled, workspacesById, hoverBody, home, officialT,
+          useContextMenu, useContextMenuOpener, useContextMenuTarget, activeContextMenu,
         }) : null,
         showBar ? E('div', { className: 'bw-view-switch' },
           typeof ui.SegmentedTabs === 'function'
@@ -6819,7 +7046,19 @@ window.__ModuleLoader__.load({
         for (const tab of tabs) specs[tab.id] = tabIconSpecOf(tab, stylingMap, autoDarkTheme, resolveColorValue, AUTO_COLOR_SLOTS.length)
         return specs
       }, [tabsEnabled, tabIconsEnabled, tabs, stylingMap, autoDarkTheme])
-      const onTabContextMenu = (tab, event) => openCtx('tab', { id: tab.id, name: tab.name, path: tab.path }, event)
+      const onTabContextMenu = (tab, event) => {
+        if (tab && typeof tab.id === 'string' && tab.id.startsWith(workspaceTabPrefix)) {
+          const ws = (items || []).find(w => w.workspaceId === tab.id.slice(workspaceTabPrefix.length))
+          if (ws) { openCtx('workspace', ws, event); return }
+        }
+        openCtx('tab', { id: tab && tab.id, name: tab && tab.name, path: tab && tab.path }, event)
+      }
+      const tabWorkspacesById = React.useMemo(() => {
+        const map = {}
+        for (const w of (items || [])) if (w && w.workspaceId !== undefined) map[w.workspaceId] = w
+        return map
+      }, [items])
+      const onTabReorderStart = () => { if (orderBy !== 'manual') actions.setOrderBy('manual') }
       const contentHitMap = new Map(remoteSearch.items.map(item => [item.sessionId, item]))
       const search = searching ? { query: normalizedQuery, hits: contentHitMap, limit: searchPage.limit } : null
       const projection = showFilters || searching ? statusProjection(scoped, ageVisible, activeStatus, loose, search) : null
@@ -7866,7 +8105,6 @@ window.__ModuleLoader__.load({
       // tree also forbids same-container manual reorder, so tabs refuse too.
       const commitTabReorder = (sourceId, targetId, zone) => {
         if (!sourceId || !targetId || sourceId === targetId) return
-        if (orderBy === 'updated') return
         if (!isSortableTabId(sourceId) || !isSortableTabId(targetId)) return
         if (sourceId.startsWith(workspaceTabPrefix) || targetId.startsWith(workspaceTabPrefix)) {
           if (!sourceId.startsWith(workspaceTabPrefix) || !targetId.startsWith(workspaceTabPrefix)) return
@@ -9205,14 +9443,17 @@ window.__ModuleLoader__.load({
           onClose: () => setDialog(null),
           t,
         })
-        if (dialog.kind === 'ws-delete') return E(ConfirmDialog, {
-          key: 'ws-delete',
-          title: t('ws.delete.title'),
-          body: t('ws.delete.body', { name: dialog.workspace.title || dialog.workspace.leaf }),
-          onConfirm: () => submitWorkspaceDelete(dialog.workspace),
-          onClose: () => { settleWorkspaceRequest(); setDialog(null) },
-          t,
-        })
+        if (dialog.kind === 'ws-delete') {
+          const name = String(dialog.workspace.title || dialog.workspace.leaf || '')
+          return E(WorkspaceDeleteDialog, {
+            key: 'ws-delete/' + String(dialog.workspace.workspaceId || ''),
+            request: { workspaceId: dialog.workspace.workspaceId, displayTitle: name },
+            workspaces: storedItems || [],
+            deleteWorkspace,
+            onSettle: () => { setDialog(null); settleWorkspaceRequest() },
+            t, ot: officialT,
+          })
+        }
         if (dialog.kind === 'sess-rename') return E(TextDialog, {
           key: 'sess-rename',
           title: t('menu.rename'),
@@ -9687,7 +9928,9 @@ window.__ModuleLoader__.load({
           showTabs, showBar, tabLights, showTabLights: tabStatusLightsEnabled, showStatusLights: filterStatusLightsEnabled,
           tabIcons: tabIconsEnabled, tabIconSpecs, tabRows: tabRowsSetting, onTabRowsChange, onTabContextMenu,
           shortLabels: shortStatusLabelsEnabled, expBadgeIcon: expBadgeIconSetting,
-          onTabReorder: commitTabReorder, reorderEnabled: orderBy !== 'updated',
+          onTabReorder: commitTabReorder, onTabReorderStart, reorderEnabled: true,
+          workspacesById: tabWorkspacesById, hoverBody: workspaceHoverBody, home, officialT,
+          useContextMenu, useContextMenuOpener, useContextMenuTarget, activeContextMenu,
           select: id => { if (id !== activeTab) { clearSelection(); setWorkspaceTab(id) } },
           layout: mode => actions.setGroupBy(mode === 'flat' ? 'flat' : branchLayout),
           setStatus: value => { clearSelection(); setStatusFilter(value) },

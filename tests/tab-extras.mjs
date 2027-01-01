@@ -78,6 +78,8 @@ function mountStrip(props = {}) {
   const states = []
   const refs = []
   let hookIndex = 0
+  let idSeq = 0
+  const winListeners = new Map()
   let layoutEffects = []
   let dirty = false
   let tree = null
@@ -90,12 +92,13 @@ function mountStrip(props = {}) {
     right: 5 + (i % 4) * 68 + 60,
   }))
   const vpDom = {
+    getBoundingClientRect: () => ({ top: 0, left: 0, width: 260, height: 64 }),
     querySelectorAll: (selector) => {
       assert.equal(selector, '.bw-tab')
       return propsNow.tabs.map((tab, i) => {
         const g = geometry[i] || geometry[0] || { top: 6, h: 24, left: 5, right: 65 }
         return {
-          offsetTop: g.top,
+          offsetTop: 0,
           offsetHeight: g.h,
           getBoundingClientRect: () => ({ left: g.left, right: g.right, top: g.top, bottom: g.top + g.h, width: g.right - g.left, height: g.h }),
         }
@@ -118,6 +121,7 @@ function mountStrip(props = {}) {
       if (!(i in refs)) refs[i] = { current: initial }
       return refs[i]
     },
+    useId() { idSeq += 1; return 'tid-' + idSeq },
     useCallback: fn => fn,
     useMemo: fn => fn(),
     useEffect() { hookIndex++ },
@@ -126,23 +130,33 @@ function mountStrip(props = {}) {
 
   const E = (type, p, ...children) => {
     if (p && p.ref && typeof p.ref === 'object') p.ref.current = vpDom
+    if (typeof type === 'function' && type.name === 'WorkspaceTabPill') return type({ ...(p || {}), children })
     return { type, props: p || {}, children }
   }
-  const ui = { Pill: 'Pill', StateDot: 'StateDot' }
+  const ui = propsNow.ui || { Pill: 'Pill', StateDot: 'StateDot' }
   const icon = (name, size) => E('svg', { 'data-icon': name, 'data-size': size })
   const toolbarHint = (label, element) => element
 
   const factory = new Function('React', 'E', 'ui', 'icon', 'SegGroup', 'toolbarHint', 'setTimeout', 'clearTimeout', 'window',
     block('const statusFilters =', 'function SettingsTabList(') + '\nreturn { TabStrip, tabRowsOf, tabVpHeightForRows }')
-  const compiled = factory(React, E, ui, icon, 'SegGroup', toolbarHint, fakeSetTimeout, fakeClearTimeout, {
+  const windowObj = {
     getSelection: () => ({ removeAllRanges() {} }),
-  })
+    addEventListener: (type, fn) => {
+      if (!winListeners.has(type)) winListeners.set(type, new Set())
+      winListeners.get(type).add(fn)
+    },
+    removeEventListener: (type, fn) => {
+      if (winListeners.has(type)) winListeners.get(type).delete(fn)
+    },
+  }
+  const compiled = factory(React, E, ui, icon, 'SegGroup', toolbarHint, fakeSetTimeout, fakeClearTimeout, windowObj)
 
   const flush = () => {
     let guard = 0
     do {
       dirty = false
       hookIndex = 0
+      idSeq = 0
       layoutEffects = []
       tree = compiled.TabStrip(propsNow)
       const effects = layoutEffects
@@ -210,8 +224,13 @@ function mountStrip(props = {}) {
   flush()
   assert.equal(dirty, false, 'initial layout effect only schedules async measure, never sync setState')
   advance(20)
+  const winFire = (type, extra = {}) => {
+    const ev = { type, pointerId: 1, clientX: 0, clientY: 18, cancelable: true, preventDefault() {}, stopPropagation() {}, ...extra }
+    for (const fn of Array.from(winListeners.get(type) || [])) fn(ev)
+    flush()
+  }
   return {
-    advance, flush, pills, pillAt, fire, setGeometry, handleEl, badgeEl,
+    advance, flush, pills, pillAt, fire, setGeometry, handleEl, badgeEl, winFire,
     root: () => tree,
     click: (index) => fire(index, 'onClick'),
     handleDown: (extra) => { handleEl().props.onPointerDown(pointerEvent(0, extra)); flush() },
@@ -262,6 +281,24 @@ test('tabStyleKeyOf and tabIconSpecOf share tree styling keys without tinting tr
   assert.ok(/^auto:(?:[0-9]|1[0-2])$/.test(logic.stableAutoColorTokenOf('workspace:a', 13)))
 })
 
+test('tabMeasureOfElements and tabVpHeightForRows compute exact row-snapped heights', () => {
+  const mk = (top, height = 24) => ({ offsetTop: top, offsetHeight: height, getBoundingClientRect: () => ({ top: top + 100, height }) })
+  const els = [mk(6), mk(6), mk(34), mk(34), mk(62), mk(90)]
+  const m = logic.tabMeasureOfElements(els, 100)
+  assert.deepEqual(m.tops, [6, 34, 62, 90])
+  assert.equal(m.pillH, 24)
+  assert.equal(logic.tabVpHeightForRows(m.tops, m.pillH, 1), 36)
+  assert.equal(logic.tabVpHeightForRows(m.tops, m.pillH, 2), 64)
+  assert.equal(logic.tabVpHeightForRows(m.tops, m.pillH, 3), 92)
+})
+test('wrapped pills with relative offsetParent still group into distinct rows', () => {
+  const wrapped = [
+    { getBoundingClientRect: () => ({ top: 106, height: 24 }), offsetTop: 0 },
+    { getBoundingClientRect: () => ({ top: 134, height: 24 }), offsetTop: 0 },
+  ]
+  assert.deepEqual(logic.tabMeasureOfElements(wrapped, 100), { tops: [6, 34], pillH: 24 }, 'offsetTop=0 inside HoverCard span must not collapse rows')
+})
+
 test('reorderTargetOf midpoint insertion, row grouping and fixed endpoints', () => {
   assert.equal(logic.isSortableTabId('all'), false)
   assert.equal(logic.isSortableTabId('ungrouped'), false)
@@ -285,21 +322,6 @@ test('reorderTargetOf midpoint insertion, row grouping and fixed endpoints', () 
   assert.deepEqual(logic.reorderTargetOf(200, 500, rects, 'd'), { targetId: 'c', zone: 'after' })
   assert.notEqual(logic.reorderTargetOf(60, 18, rects, 'a').targetId, 'a')
   assert.equal(logic.reorderTargetOf(10, 10, [{ id: 'a', left: 0, right: 50, top: 0, bottom: 20, sortable: true }], 'a'), null)
-})
-
-test('tabMeasureOfElements and tabVpHeightForRows compute exact row-snapped heights', () => {
-  const els = [
-    { offsetTop: 6, offsetHeight: 24 }, { offsetTop: 7, offsetHeight: 24 },
-    { offsetTop: 34, offsetHeight: 24 },
-    { offsetTop: 62, offsetHeight: 24 },
-    { offsetTop: 90, offsetHeight: 24 },
-  ]
-  const m = logic.tabMeasureOfElements(els)
-  assert.deepEqual(m.tops, [6, 34, 62, 90])
-  assert.equal(m.pillH, 24)
-  assert.equal(logic.tabVpHeightForRows(m.tops, m.pillH, 1), 36)
-  assert.equal(logic.tabVpHeightForRows(m.tops, m.pillH, 2), 64)
-  assert.equal(logic.tabVpHeightForRows(m.tops, m.pillH, 3), 92)
 })
 
 test('long-press gesture: short click selects, long-press drag commits once and never misfires click', () => {
@@ -337,7 +359,7 @@ test('long-press gesture: short click selects, long-press drag commits once and 
   assert.deepEqual(commits, [['wg_a', 'wg_b', 'before']], 'one commit on release with source/target/zone')
   m.click(1)
   assert.deepEqual(selected, ['wg_a'], 'post-drag click was swallowed')
-  m.advance(100)
+  m.advance(150)
   m.click(1)
   assert.deepEqual(selected, ['wg_a', 'wg_a'], 'later normal click works again')
 
@@ -440,6 +462,144 @@ test('v0.60.1 regression: slot entries abdicate via host SlotErrorBoundary and v
   assert.ok(vpCss && vpCss.includes('align-content:flex-start'), 'viewport aligns flex lines to start so offsetTop is independent of vpHeight')
 })
 
+
+test('workspace capsules render the exact official HoverCard and official workspace menu target', () => {
+  const ws = { workspaceId: 'ws1', title: 'AI视频生成', leaf: 'AI视频生成', path: 'E:\\H3', createdAt: 1763717660000, sessionIds: [] }
+  const targets = []
+  const opened = []
+  const fakeGetTriggerProps = (target, handlers, opener) => ({
+    tabIndex: 0,
+    onContextMenu: (ev) => { if (ev && ev.defaultPrevented) return; opened.push([target, handlers, opener]); if (ev) ev.preventDefault() },
+    onKeyDown: (ev) => { if (handlers && handlers.onKeyDown) handlers.onKeyDown(ev); if (ev && ev.key === 'ContextMenu') opened.push(['kbd', target]) },
+  })
+  const useMenuHook = () => ({ getTriggerProps: fakeGetTriggerProps })
+  const HoverCardFn = function HoverCard() {}
+  const HoverCardGroupFn = function HoverCardGroup() {}
+  const ui = { Pill: 'Pill', StateDot: 'StateDot', HoverCard: HoverCardFn, HoverCardGroup: HoverCardGroupFn }
+  const hoverBody = (w) => ({ type: 'HoverContent', props: { workspace: w } })
+  const otParams = []
+  const officialT = (key, params) => { otParams.push([key, params]); return key === 'copy' ? '复制' : key === 'hover.copied' ? '已复制' : key === 'date.ymd' ? (params.y + '年' + params.m + '月' + params.d + '日') : key === 'hover.created' ? ('创建于 ' + params.time) : '' }
+  const m = mountStrip({
+    ui,
+    tabs: [{ id: 'all', name: '全部' }, { id: 'workspace:ws1', name: 'AI视频生成', path: ws.path }, { id: 'ungrouped', name: '未分组' }],
+    workspacesById: { ws1: ws }, hoverBody, officialT, useContextMenu: useMenuHook,
+  })
+  const cards = findAll(m.root(), n => n.type === HoverCardFn)
+  assert.equal(cards.length, 1, 'only the workspace tab gets a HoverCard; all/ungrouped never do')
+  const card = cards[0]
+  assert.equal(card.props.openDelayMs, 800)
+  assert.equal(card.props.grouped, true)
+  assert.equal(card.props.disabled, false)
+  assert.equal(card.props.copyText, 'E:\\H3')
+  assert.equal(card.props.copyLabel, '复制')
+  assert.equal(card.props.copiedLabel, '已复制')
+  const body = card.props.content
+  assert.equal(body.type, 'div')
+  assert.equal(body.props.style.gap, '8px')
+  const rows = body.children
+  assert.equal(rows.length, 3, 'exact 3 lines like official WorkspaceHoverContent: title, single path, created time')
+  assert.equal(rows[0].children[0], 'AI视频生成')
+  assert.equal(rows[1].children[0], 'E:\\H3', 'single workspace.path not multi-folder list')
+  const ymParams = otParams.find(p => p[0] === 'date.ymd')[1]
+  assert.equal(typeof ymParams.m, 'number', 'month/day not zero-padded like official createdLabel')
+  assert.ok(String(rows[2].children[0]).startsWith('创建于 '), 'created line localized via official workspace dictionary')
+  const cardPill = card.props.anchor
+  assert.equal(cardPill.type, 'Pill')
+  assert.equal(typeof cardPill.props.onContextMenu, 'function')
+  assert.equal(typeof cardPill.props.onKeyDown, 'function', 'official keyboard ContextMenu/Shift+F10 trigger present')
+  cardPill.props.onContextMenu({ preventDefault() {}, stopPropagation() {} })
+  assert.equal(opened.length, 1, 'right click on workspace capsule goes to official getTriggerProps menu')
+  assert.deepEqual(opened[0][0], { kind: 'workspace', value: { workspaceId: 'ws1', path: 'E:\\H3', displayTitle: 'AI视频生成' } })
+
+  // When the official menu for this workspace is open, hover card suppresses like official row.
+  const mOpen = mountStrip({
+    ui, tabs: m.root() ? [{ id: 'all', name: '全部' }, { id: 'workspace:ws1', name: 'AI视频生成', path: ws.path }] : [],
+    workspacesById: { ws1: ws }, hoverBody, officialT, useContextMenu: useMenuHook,
+    activeContextMenu: { kind: 'workspace', value: { workspaceId: 'ws1' } },
+  })
+  assert.equal(findAll(mOpen.root(), n => n.type === HoverCardFn)[0].props.disabled, true)
+})
+
+test('WorkspaceDeleteDialog mirrors official WorkspaceDialogs Modal spec and state machine', () => {
+  const states = []
+  let hookIdx = 0
+  const effects = []
+  const ReactStub = {
+    Fragment: 'Fragment',
+    useState: (init) => { const i = hookIdx++; if (!(i in states)) states[i] = init; return [states[i], v => { states[i] = typeof v === 'function' ? v(states[i]) : v }] },
+    useEffect: (fn) => { effects.push(fn) },
+  }
+  const E = (type, p, ...children) => ({ type, props: p || {}, children })
+  const ui = { Modal: 'Modal', Button: 'Button' }
+  const BTN = (p) => E('Button', p)
+  const cls = (...a) => a.filter(Boolean).join(' ')
+  const slice = source.slice(source.indexOf('    function WorkspaceDeleteDialog('), source.indexOf('    function ConfirmDialog('))
+  const Comp = new Function('React', 'E', 'ui', 'BTN', 'cls', slice + '\nreturn WorkspaceDeleteDialog')(ReactStub, E, ui, BTN, cls)
+  let settled = 0, deletedId = null, resolveDel
+  const ot = (key, params) => key === 'delete.workspace' ? '删除工作区' : key === 'delete.desc' ? ('将把“' + params.name + '”从工作区列表中移除。文件夹与会话记录会保留，其会话将显示在“未分组”下。') : key === 'close' ? '关闭' : key === 'cancel' ? '取消' : key === 'delete' ? '删除' : key === 'delete.pending' ? '正在删除工作区…' : key
+  const props = { request: { workspaceId: 'w9', displayTitle: 'AI视频生成' }, workspaces: [{ workspaceId: 'w9' }],
+    deleteWorkspace: (id) => { deletedId = id; return new Promise(r => { resolveDel = r }) }, onSettle: () => { settled += 1 }, t: k => k, ot }
+  const run = () => { hookIdx = 0; effects.length = 0; const v = Comp(props); const e = effects.slice(); for (const fn of e) fn(); return v }
+  let vnode = run()
+  assert.equal(vnode.type, 'Modal')
+  assert.equal(vnode.props.tone, 'warning')
+  assert.equal(vnode.props.title, '删除工作区')
+  assert.equal(vnode.props.description, '将把“AI视频生成”从工作区列表中移除。文件夹与会话记录会保留，其会话将显示在“未分组”下。')
+  assert.equal(vnode.props.closeLabel, '关闭')
+  const btns = vnode.props.footer.children
+  assert.equal(btns.length, 2)
+  assert.equal(btns[0].props.variant, 'outline')
+  assert.equal(btns[1].props.variant, 'outline')
+  assert.equal(btns[1].children[0], '删除')
+  assert.ok(String(btns[1].props.style.color).includes('error-primary'))
+
+  vnode.props.footer.children[1].props.onClick()
+  assert.equal(deletedId, 'w9')
+  vnode = run()
+  assert.equal(vnode.props.footer.children[1].props.disabled, true)
+  const statusDivs = vnode.children.filter(Boolean).filter(x => x && x.props && x.props.role === 'status')
+  assert.equal(statusDivs.length, 1, 'deleting shows 正在删除工作区… status')
+  vnode.props.onClose()
+  assert.equal(settled, 0, 'close blocked while deleting')
+  resolveDel()
+})
+
+test('long-press from recency mode calls onTabReorderStart, expands all rows and drags via window listeners', () => {
+  const commits = []
+  const starts = []
+  const tabs = [{ id: 'all', name: 'All' }]
+  for (let i = 1; i <= 10; i += 1) tabs.push({ id: 'wg_' + i, name: 'G' + i })
+  tabs.push({ id: 'ungrouped', name: 'U' })
+  const m = mountStrip({
+    tabs, tabRows: 2,
+    onTabReorderStart: () => starts.push('manual'),
+    onTabReorder: (s, t, z) => commits.push([s, t, z]),
+  })
+  assert.equal(m.root().props['data-bw-expanded'], 'false', 'starts collapsed at 2 rows')
+  m.fire(2, 'onPointerDown', { clientX: 141, clientY: 18 })
+  m.advance(260)
+  assert.deepEqual(starts, ['manual'], 'activation switches sorting mode to manual')
+  assert.equal(m.root().props['data-bw-reorder'], 'true')
+  assert.equal(m.root().props['data-bw-expanded'], 'true')
+  assert.equal(m.root().props.style.height, 'auto', 'outer box height is auto so zero extra rows')
+  const vp = findAll(m.root(), n => n.props && n.props.className === 'bw-tabs-viewport')[0]
+  assert.equal(vp.props.style.overflowY, 'visible')
+  assert.equal(vp.props.style.maxHeight, 'none')
+  assert.equal(vp.props.style.clipPath, 'none')
+  assert.equal(vp.props.style.touchAction, 'none')
+
+  // Row 3 pills (indices 9, 10) live at top=62, beyond the 2-row collapsed budget.
+  const before = commits.length
+  m.winFire('pointermove', { clientX: 75, clientY: 70 })
+  assert.equal(commits.length, before, 'window move never commits early')
+  m.winFire('pointerup', { clientX: 75, clientY: 70 })
+  assert.equal(commits.length, 1, 'window pointerup commits once even off source pill')
+  assert.equal(commits[0][0], 'wg_2', 'source is held pill wg_2')
+  assert.ok(commits[0][1] && commits[0][1] !== 'wg_2', 'dropped on a real target including hidden row')
+  assert.equal(m.root().props['data-bw-reorder'], 'false', 'reorder mode exits after drop')
+  m.winFire('pointerup', { clientX: 75, clientY: 70 })
+  assert.equal(commits.length, 1, 'listeners detached so repeated pointerup never double-commits')
+})
 test('short status labels render dual MID/TINY spans with full labels on aria-label while off keeps single span', () => {
   const E = (type, p, ...children) => ({ type, props: p || {}, children })
   const ReactStub = {
@@ -467,7 +627,7 @@ test('short status labels render dual MID/TINY spans with full labels on aria-la
   assert.equal(findAll(radiosOff[0], n => n.props && n.props.className === 'bw-status-mid').length, 0)
 })
 
-test('commitTabReorder reuses tree commit functions and respects fixed endpoints and recency order', async () => {
+test('commitTabReorder reuses tree commit functions, respects fixed endpoints and manual order', async () => {
   const slice = block('      const commitTabReorder = (sourceId, targetId, zone) => {', '      const moveFolderToLevelEnd =')
   const make = (opts = {}) => {
     const calls = { group: [], ws: [], fail: [] }
@@ -511,7 +671,8 @@ test('commitTabReorder reuses tree commit functions and respects fixed endpoints
   recency.fn('wg_a', 'wg_b', 'before')
   recency.fn('workspace:w2', 'workspace:w1', 'before')
   await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(recency.calls.group.length + recency.calls.ws.length, 0)
+  assert.equal(recency.calls.group.length, 1, 'commit no longer silently drops manual drag on recency')
+  assert.equal(recency.calls.ws.length, 1)
 
   const cross = make({ tabs: wsTabs })
   cross.fn('workspace:w1', 'wg_a', 'before')
@@ -534,7 +695,9 @@ test('source invariants: no TDZ on tabs in effects, icon auto-distribute preserv
   assert.ok(source.includes("if (ctx.kind === 'tab') return ["))
   assert.ok(source.includes("id === 'tab-random-icon'"))
   assert.ok(source.includes("id === 'tab-customize-icon'"))
-  assert.ok(source.includes("onContextMenu: typeof onTabContextMenu === 'function'"))
+  assert.ok(source.includes('menuHook.getTriggerProps(menuTarget'), 'workspace capsule binds official menu trigger')
+  assert.ok(source.includes('E(ui.HoverCard, {'), 'workspace capsule uses official HoverCard')
+  assert.ok(source.includes("openCtx('workspace', ws, event)"), 'capsule fallback context menu routes workspace tabs to official workspace menu')
   assert.ok(styles.includes('.bw-tab-icon{'))
   assert.ok(styles.includes('.bw-tabs-resize{'))
   assert.ok(styles.includes('user-select:none'))

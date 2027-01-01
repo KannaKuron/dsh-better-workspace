@@ -382,8 +382,8 @@ test('alpha.3: the official context menu owns session/workspace rows (v0.38.0)',
   // folder and session-group rows keep the local trigger helper.
   assert.equal((text.match(/\.\.\.menuTriggerProps\(onContextMenu\)/g) || []).length, 2,
     'folder and session-group rows keep the local keyboard trigger')
-  assert.equal((text.match(/\.\.\.trigger,/g) || []).length, 2,
-    'session and workspace rows use the shared trigger')
+  assert.equal((text.match(/\.\.\.trigger,/g) || []).length, 3,
+    'session, workspace rows and workspace capsules use the shared trigger')
   assert.match(text, /menuHook\.getTriggerProps\(menuTarget, \{ tabIndex: 0, onKeyDown: rowKeyDown \}, openerId\)/)
   assert.match(text, /const menuPointOf = \(e\) => \{/)
   assert.match(text, /return rect \? \{ x: rect\.left, y: rect\.bottom \} : \{ x, y \}/)

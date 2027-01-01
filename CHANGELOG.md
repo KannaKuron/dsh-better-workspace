@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.61.7 — 2027-01-02
+
+**feat**
+
+- **会话状态灯默认改为悬浮在每个会话左上角（角标呼吸灯），不再挤开标题；可一键还原 DSH 原生（用户 m00595 + m00639 两次明确要求）**：
+  - 用户实测反馈：行内行首插入状态灯会把部分会话的标题往右挤、和上下无灯行错位不美观，要求不管是进行中还是待处理/未读/失败，默认都放到每个会话的左上角显示，并同样提供单独入口变回 DSH 原生。
+  - 新增 `prefs.sessionCornerLamp`（默认 `true`，含 `init` 默认值、`!== false` 读取容错与 `sessionCornerLampEnabled` 透传 `SessionRow`）。开启（默认）时，四种非空闲状态统一由 `cornerLamp` 以 `position: absolute` 悬浮在 `.bw-session-row` 左上角（`top:0; inset-inline-start:calc(var(--bw-indent,0px) + 2px)`，9×9 外盒、`pointer-events:none`）：进行中为与上两处同款的**灰白呼吸灯** `ongoingBreathDot(E, 'bw-row-corner-light')`，待处理/未读/失败为官方 `StateDot`（`size: 9`）+ 呼吸柔光。行内 `leadingMarker` 只保留原有非状态类 `markNode`（leading 座位），状态灯**完全不占 flex 行内空间、不触发 `bw-has-leading` 或 `:has(> .bw-row-icon)` 缩进变化**。
+  - 设置 → 外观新增独立开关「会话左上角状态灯」（`settings.sessionCornerLamp` + `.hint`，zh/en + 19 门 `LOCALES` 共 21 门词典全部配齐、键集一致）。`reset` 写 `false` 且 `plugin` 为 `false` → 按钮显示「还原 DSH 默认」：点击或关闭开关立即隐藏左上角灯，行首恢复纯官方 `ui.StateDot`（进行中为 DSH 原生环状旋转环，其余为官方实心灯）。
+- **状态灯呼吸效果补齐与统一（用户 m00551 反馈「这两个没呼吸效果」）**：
+  - 原因：用户圈出的两颗绿灯是 `done`（完成未读）状态的 `StateDot`，胶囊灯的非进行中状态此前完全没有呼吸动画，所以看着是死点；截图那一刻会话恰好刚回复完已从运行态退回完成态。
+  - 现将**下排筛选灯、未选中胶囊灯（`.bw-tab-light`）以及左上角角标灯**的非进行中状态（绿 `done` / 琥珀 `warning` / 红 `error`）统一接入同一组呼吸动画：色核 `bw-status-core-breathe`（`opacity: .45 ↔ 1` 明显明暗呼吸）+ 柔光 `bw-status-halo-breathe`（`opacity: 0 ↔ .95`），1.8s `ease-in-out` 同节拍；灰白呼吸灯柔光 `bw-ongoing-halo` 增强到 `0 ↔ .85`。
+  - 全部沿用 v0.61.6 的 `::before` 径向渐变光晕（`inset:-7px`、盒内提前 100% 透明）纯 `opacity` 方案，**零方形边界**；`ongoing` 被 `:not` 选择器排除，不会给灰白呼吸灯或原生旋转环误套实心呼吸；选中胶囊依旧不显示灯（v0.61.5 规则不变），`prefers-reduced-motion` 下静止柔和显示。
+- **验证记录**：
+  - `npm test` 269 项（268 pass / 0 fail / 1 skip）全绿；冒烟断言 21 门词典键集一致、`init().prefs` 含 `sessionCornerLamp: true`、开关与「还原 DSH 默认」绑定；`tests/setting-resets.mjs` 验证外观设置 reset 计数（9→10）与 reset 写 `false` 恢复原生行首灯。
+  - 代码切片 + 真实 Chromium 渲染实测（官方 `StateDot.module.css` + 插件 `CSS_TEXT`）：① 默认 `sessionCornerLamp=true` 时四种状态均输出 `bw-row-corner-light`，行内 `leadingMarker` 不塞状态灯；② 空闲、进行中、待处理、未读、失败 5 行实测标题左缘相对行左偏移**全部精确为 `46px`**（完全一致、零挤压错位），左上角灯 `position:absolute`、`9×9` 落在行左上角且右缘远离标题文字；③ 四种灯呼吸动画均生效，`ongoing` 灰白呼吸灯与色灯光晕外圈像素与背景偏差 **0**（无方形边界）；④ `sessionCornerLamp=false` 时 `cornerLamp` 为 `null`、行内精确还原官方 `ui.StateDot`（`ongoing` 旋转环）。临时验证脚本与隔离环境在收尾时清理干净。
+  - Release: https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.61.7
+
 ## v0.61.6 — 2027-01-02
 
 **fix**

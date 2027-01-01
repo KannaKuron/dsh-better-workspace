@@ -1350,7 +1350,7 @@ window.__ModuleLoader__.load({
 
     const createViewStore = () => storeKit.defineStore({
       // Hydration replaces this record, so selectors also supply missing defaults.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, workspaceTab: 'all', statusFilter: 'all', folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, sessionCornerLamp: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, workspaceTab: 'all', statusFilter: 'all', folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       persist: 'dsh.betterWorkspace.view.v1',
       actions: {
         setExpanded: (d, key, value) => { if (!d.expanded) d.expanded = {}; d.expanded[key] = value },
@@ -3279,7 +3279,7 @@ window.__ModuleLoader__.load({
           ? E('mark', { key: 'h' + index, className: 'bw-search-mark' }, part.text)
           : E('span', { key: 't' + index }, part.text)))
     }
-    const SessionRow = React.memo(function SessionRow({ node, depth, reserveLeading, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, excerpt, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    const SessionRow = React.memo(function SessionRow({ node, depth, reserveLeading, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionCornerLamp = true, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, excerpt, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = node.leaf || node.title
       // Archived rows answer every status entry as unread-free (official
       // {...node, completed:false}) and drop the idle placeholder.
@@ -3345,11 +3345,22 @@ window.__ModuleLoader__.load({
       // title aligns with the workspace or session-group header, even when a
       // registered seat renders null. Ungrouped top-level and flat-list rows
       // reserve a cell only for a visible marker; their empty wrappers collapse.
-      const leadingMarker = showStatus && typeof ui.StateDot === 'function'
-        ? (state === 'ongoing' && breathing
-          ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
-          : E(ui.StateDot, { state: primary.state }))
-        : markNode
+      // Default (sessionCornerLamp=true): all non-idle status lamps float at the
+      // session row's top-left corner (position:absolute, never taking flex space
+      // or changing leading layout classes) so titles never get pushed sideways.
+      // sessionCornerLamp=false (or Reset DSH) restores native inline StateDot.
+      const leadingMarker = sessionCornerLamp
+        ? markNode
+        : (showStatus && typeof ui.StateDot === 'function'
+          ? (state === 'ongoing' && breathing
+            ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
+            : E(ui.StateDot, { state: primary.state }))
+          : markNode)
+      const cornerLamp = !sessionCornerLamp || !showStatus
+        ? null
+        : (state === 'ongoing'
+          ? ongoingBreathDot(E, 'bw-row-corner-light')
+          : (typeof ui.StateDot === 'function' ? E(ui.StateDot, { className: 'bw-row-corner-light', state: primary.state, size: 9 }) : null))
       const { spacer: leadingSpacer, hasLeading, hideIfEmpty: hideEmptyLeading } = leadingSeatLayout(reserveLeading, leadingMarker, selecting)
       // Official alpha.2 row-trailing strip: a list seat nested INSIDE the
       // row, between the time cell and the pin marker, hidden while the hover
@@ -3508,6 +3519,7 @@ window.__ModuleLoader__.load({
             onClick: (e) => { e.stopPropagation(); if (typeof onSelectToggle === 'function') onSelectToggle(node.id) },
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
+        cornerLamp,
         leadingMarker
           ? E('span', { className: cls('bw-row-icon', hideEmptyLeading && 'bw-leading-seat'), title: !hoverCard && primary ? primary.label : undefined }, leadingMarker)
           : leadingSpacer
@@ -5591,6 +5603,7 @@ window.__ModuleLoader__.load({
       const filterBar = prefs.filterBar !== false
       const filterStatusLights = prefs.filterStatusLights !== false
       const tabStatusLights = prefs.tabStatusLights !== false
+      const sessionCornerLamp = prefs.sessionCornerLamp !== false
       const tabIcons = prefs.tabIcons !== false
       const shortStatusLabels = prefs.shortStatusLabels !== false
       const tabRows = tabRowsOf(prefs)
@@ -5752,6 +5765,9 @@ window.__ModuleLoader__.load({
         toggleSetting(t('settings.filterStatusLights'), filterStatusLights,
           value => setPref('filterStatusLights', value), t('settings.filterStatusLights.hint'),
           reset(() => setPref('filterStatusLights', false))),
+        toggleSetting(t('settings.sessionCornerLamp'), sessionCornerLamp,
+          value => setPref('sessionCornerLamp', value), t('settings.sessionCornerLamp.hint'),
+          reset(() => setPref('sessionCornerLamp', false))),
         segSetting(t('settings.density'), density,
           ['compact', 'comfortable', 'roomy'].map((mode) => [mode, t('settings.density.' + mode)]),
           value => setPref('density', value), t('settings.density.hint'),
@@ -6340,6 +6356,7 @@ window.__ModuleLoader__.load({
       const filterBarEnabled = prefsMap.filterBar !== false
       const filterStatusLightsEnabled = prefsMap.filterStatusLights !== false
       const tabStatusLightsEnabled = prefsMap.tabStatusLights !== false
+      const sessionCornerLampEnabled = prefsMap.sessionCornerLamp !== false
       const tabIconsEnabled = prefsMap.tabIcons !== false
       const shortStatusLabelsEnabled = prefsMap.shortStatusLabels !== false
       const tabRowsSetting = tabRowsOf(prefsMap)
@@ -8745,6 +8762,7 @@ window.__ModuleLoader__.load({
           useContextMenuTarget,
           renderFactorySlot,
           breathing: statusPulse,
+          sessionCornerLamp: sessionCornerLampEnabled,
           // Batch selection wiring (v0.44.0, issue #29): a selection is scoped
           // to ONE workspace, so only rows of that workspace answer to it.
           selecting: scope != null && selection !== null && selection.workspaceId === scope,

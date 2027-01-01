@@ -545,7 +545,10 @@ test('workspace tab lamps light specific tabs only, never All, and can be hidden
   assert.equal(selQ[2].children[2], null, 'selected tab hides red error lamp too')
   assert.equal(selQ[1].children[2].props.className, 'bw-tab-light bw-ongoing-dot', 'switching back to All/other re-shows breathing lamp on unselected tab')
   // Session rows themselves keep the official StateDot (including ongoing spinner).
-  assert.ok(source.includes('const leadingMarker = showStatus && typeof ui.StateDot === \'function\''), 'session row leading StateDot stays intact')
+  assert.ok(source.includes('const leadingMarker = sessionCornerLamp'), 'session leading inline marker yields to corner lamp by default')
+  assert.ok(source.includes("ongoingBreathDot(E, 'bw-row-corner-light')"), 'corner ongoing lamp is grey-white breathing dot')
+  assert.ok(source.includes("E(ui.StateDot, { className: 'bw-row-corner-light', state: primary.state, size: 9 })"), 'corner non-ongoing lamp uses 9px StateDot')
+  assert.ok(source.includes('sessionCornerLamp: sessionCornerLampEnabled'), 'sessionCornerLamp pref is passed to session rows')
 })
 
 test('workspace tab lamps are persisted, default on and independently switchable', () => {
@@ -568,8 +571,11 @@ test('one outlined selector row keeps lights out of layout and respects reduced 
   assert.equal(css.includes('bw-status-breathe'), false, 'old filter drop-shadow keyframes removed so halos never clip into squares')
   assert.equal(css.includes('animation:bw-status-halo-breathe'), true)
   assert.ok(css.includes('.bw-status-filter .bw-status-light{position:absolute;top:-4px;inset-inline-end:0;z-index:1;pointer-events:none;background:transparent}'), 'status light outer box has no opaque backing disc')
-  assert.ok(css.includes('.bw-status-filter .bw-status-light:not(.bw-ongoing-dot)::before{content:"";position:absolute;inset:-7px;border-radius:50%'), 'halo lives on oversized ::before radial gradient')
-  assert.ok(css.includes('transparent 78%);opacity:.4}'), 'halo reaches fully transparent inside its box edges')
+  assert.ok(css.includes('content:"";position:absolute;inset:-7px;border-radius:50%') && css.includes('.bw-status-filter .bw-status-light:not(.bw-ongoing-dot)::before'), 'halo lives on oversized ::before radial gradient')
+  assert.ok(css.includes('transparent 78%);opacity:.35}'), 'halo reaches fully transparent inside its box edges')
+  assert.ok(css.includes('.bw-tab-light:not(.bw-ongoing-dot)::before'), 'capsule tab solid status lamps breathe too')
+  assert.ok(css.includes('.bw-session-row > .bw-row-corner-light:not(.bw-ongoing-dot)::before'), 'session leading solid status dots breathe too')
+  assert.ok(css.includes('@keyframes bw-status-core-breathe{0%,100%{opacity:.45}50%{opacity:1}}'), 'core opacity swing clearly visible')
   assert.ok(css.split('\n').filter(l => l.trim().startsWith("'")).filter(l => l.includes('bw-status-light') || l.includes('bw-ongoing')).every(l => !/(?:^|[;{])filter\s*:/.test(l)), 'no CSS filter property on status lamp rules')
   // Only the selected capsule in the lower bar has a grey background: no track fill.
   assert.ok(css.includes('.bw-view-switch .bw-layout,.bw-view-switch .bw-seg,.bw-status-filter{min-width:0;border-radius:999px;corner-shape:round;background:transparent}'))

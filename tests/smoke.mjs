@@ -1102,7 +1102,7 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   assert.match(text, /setWorkspaceGroupMode: \(d, value\)/)
   assert.match(text, /setUngroupedOpen: \(d, value\)/)
   // v0.31.0: init bakes prefs.appearance (stroke ships OFF) for fresh installs.
-  assert.match(text, /prefs: \{ sessionLimit: 'dsh', sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false \}/)
+  assert.match(text, /prefs: \{ sessionLimit: 'dsh', sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, sessionCornerLamp: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false \}/)
   assert.match(text, /useStore\(s => s\.ungroupedOpen\) !== false/)
   for (const action of ['setGroupBy', 'setOrderBy', 'setSessionTitleSlash', 'setWorkspaceTitleSlash']) {
     assert.ok(text.includes(action + ': (d, value)'), 'store action ' + action)
@@ -2161,7 +2161,8 @@ test('leading seat: every shipped occupant renders, with or without inject (v0.2
   assert.match(text, /const markNode = !showStatus && !node\.archived && !node\.blank && leading\.length > 0/)
   // Workspace-tree rows reserve a cell while idle; outside that tree, only a
   // real dot or a seat that paints content shifts the title.
-  assert.match(text, /const leadingMarker = showStatus && typeof ui\.StateDot === 'function'/)
+  assert.match(text, /const leadingMarker = sessionCornerLamp/)
+  assert.match(text, /ongoingBreathDot\(E, 'bw-row-corner-light'\)/)
   assert.match(text, /const \{ spacer: leadingSpacer, hasLeading, hideIfEmpty: hideEmptyLeading \} = leadingSeatLayout\(reserveLeading, leadingMarker, selecting\)/)
   assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', hideEmptyLeading && 'bw-leading-seat'\)/)
   // Every foreign occupant renders behind the render-crash boundary.
@@ -4014,6 +4015,9 @@ test('v0.59.0: workspace tabs and the layout/status bar have independent setting
   assert.match(client, /const filterStatusLights = prefs\.filterStatusLights !== false/)
   assert.match(settings, /toggleSetting\(t\('settings\.tabStatusLights'\), tabStatusLights,/)
   assert.match(settings, /toggleSetting\(t\('settings\.filterStatusLights'\), filterStatusLights,/)
+  assert.match(settings, /toggleSetting\(t\('settings\.sessionCornerLamp'\), sessionCornerLamp,/)
+  assert.ok(settings.includes("reset(() => setPref('sessionCornerLamp', false))"), 'sessionCornerLamp reset restores DSH default false')
+  assert.ok(client.includes('sessionCornerLamp: sessionCornerLampEnabled'))
   assert.match(client, /className: 'bw-tab-light', state: light, size: 9/)
   assert.match(client, /showStatusLights && count && typeof ui\.StateDot === 'function'/)
   assert.ok(styles.includes('.bw-tabs .bw-tab-light{position:absolute;top:-4px;inset-inline-end:-3px;z-index:1;pointer-events:none}'))

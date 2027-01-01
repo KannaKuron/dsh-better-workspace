@@ -123,21 +123,23 @@ window.__ModuleLoader__.load({
       '.bw-view-switch .bw-seg-btn,.bw-status-filter [role=radio]{flex:1 1 auto;display:flex;align-items:center;border:0;cursor:pointer;line-height:18px}',
       '.bw-status-filter [role=radio]{position:relative;overflow:visible;padding-inline:1px}',
       '.bw-status-filter .bw-status-light{position:absolute;top:-4px;inset-inline-end:0;z-index:1;pointer-events:none;background:transparent}',
-      // Soft halo on ::before: radial gradient reaches fully transparent inside
-      // its own box and only opacity animates. Never use filter:drop-shadow on the
-      // 10px outer box (clips halo into a hard square) or a bg-layer backing disc.
-      '.bw-status-filter .bw-status-light:not(.bw-ongoing-dot)::before{content:"";position:absolute;inset:-7px;border-radius:50%;pointer-events:none;background:radial-gradient(circle closest-side,currentColor 0%,color-mix(in srgb,currentColor 50%,transparent) 30%,color-mix(in srgb,currentColor 18%,transparent) 55%,transparent 78%);opacity:.4}',
-      '@keyframes bw-status-halo-breathe{0%,100%{opacity:.08}50%{opacity:.88}}',
-      '@keyframes bw-status-core-breathe{0%,100%{opacity:.84}50%{opacity:1}}',
-      '@media (prefers-reduced-motion:no-preference){.bw-status-filter .bw-status-light:not(.bw-ongoing-dot)::before{animation:bw-status-halo-breathe 2s ease-in-out infinite}.bw-status-filter .bw-status-light:not(.bw-ongoing-dot)::after{animation:bw-status-core-breathe 2s ease-in-out infinite}}',
-      '.bw-ongoing-dot{display:inline-block;flex:none;border-radius:50%;background:transparent;--bw-ongoing-dim:rgba(156,156,156,.40);--bw-ongoing-bright:#f5f5f5;--bw-ongoing-halo-base:#f5f5f5;--bw-ongoing-rest:rgba(192,192,192,.78)}',
+      // Solid status breathing (green done / amber warning / red error) shared by
+      // filter lamps, unselected capsule lamps and session leading solid dots.
+      // Halo lives on oversized ::before radial gradient fading to transparent
+      // inside its own box; animation only touches opacity (never filter/box-shadow).
+      '.bw-status-filter .bw-status-light:not(.bw-ongoing-dot)::before,.bw-tab-light:not(.bw-ongoing-dot)::before,.bw-session-row > .bw-row-corner-light:not(.bw-ongoing-dot)::before{content:"";position:absolute;inset:-7px;border-radius:50%;pointer-events:none;background:radial-gradient(circle closest-side,currentColor 0%,color-mix(in srgb,currentColor 52%,transparent) 30%,color-mix(in srgb,currentColor 18%,transparent) 56%,transparent 78%);opacity:.35}',
+      '@keyframes bw-status-halo-breathe{0%,100%{opacity:0}50%{opacity:.95}}',
+      '@keyframes bw-status-core-breathe{0%,100%{opacity:.45}50%{opacity:1}}',
+      '@media (prefers-reduced-motion:no-preference){.bw-status-filter .bw-status-light:not(.bw-ongoing-dot)::before,.bw-tab-light:not(.bw-ongoing-dot)::before,.bw-session-row > .bw-row-corner-light:not(.bw-ongoing-dot)::before{animation:bw-status-halo-breathe 1.8s ease-in-out infinite}.bw-status-filter .bw-status-light:not(.bw-ongoing-dot)::after,.bw-tab-light:not(.bw-ongoing-dot)::after,.bw-session-row > .bw-row-corner-light:not(.bw-ongoing-dot)::after{animation:bw-status-core-breathe 1.8s ease-in-out infinite}}',
+      '.bw-ongoing-dot{position:relative;display:inline-block;flex:none;border-radius:50%;background:transparent;--bw-ongoing-dim:rgba(156,156,156,.40);--bw-ongoing-bright:#f5f5f5;--bw-ongoing-halo-base:#f5f5f5;--bw-ongoing-rest:rgba(192,192,192,.78)}',
       '.bw-tab-light.bw-ongoing-dot{width:9px;height:9px}',
       '.bw-status-light.bw-ongoing-dot{width:10px;height:10px}',
+      '.bw-session-row > .bw-row-corner-light{position:absolute;top:0;inset-inline-start:calc(var(--bw-indent,0px) + 2px);z-index:2;pointer-events:none;width:9px;height:9px}',
       'body:not([data-ds-dark-theme]) .bw-ongoing-dot{--bw-ongoing-dim:rgba(110,110,110,.40);--bw-ongoing-bright:#ffffff;--bw-ongoing-halo-base:#8a8a8a;--bw-ongoing-rest:rgba(150,150,150,.75)}',
-      '.bw-ongoing-dot::before{content:"";position:absolute;inset:-7px;border-radius:50%;pointer-events:none;background:radial-gradient(circle closest-side,var(--bw-ongoing-halo-base) 0%,color-mix(in srgb,var(--bw-ongoing-halo-base) 42%,transparent) 32%,color-mix(in srgb,var(--bw-ongoing-halo-base) 14%,transparent) 56%,transparent 78%);opacity:.25}',
+      '.bw-ongoing-dot::before{content:"";position:absolute;inset:-7px;border-radius:50%;pointer-events:none;background:radial-gradient(circle closest-side,var(--bw-ongoing-halo-base) 0%,color-mix(in srgb,var(--bw-ongoing-halo-base) 42%,transparent) 32%,color-mix(in srgb,var(--bw-ongoing-halo-base) 14%,transparent) 56%,transparent 78%);opacity:.3}',
       '.bw-ongoing-dot::after{content:"";position:absolute;inset:20%;border-radius:50%;corner-shape:round;background-color:var(--bw-ongoing-rest)}',
       '@keyframes bw-ongoing-breathe{0%,100%{background-color:var(--bw-ongoing-dim)}50%{background-color:var(--bw-ongoing-bright)}}',
-      '@keyframes bw-ongoing-halo{0%,100%{opacity:.04}50%{opacity:.62}}',
+      '@keyframes bw-ongoing-halo{0%,100%{opacity:0}50%{opacity:.85}}',
       '@media (prefers-reduced-motion:no-preference){.bw-ongoing-dot::after{animation:bw-ongoing-breathe 1.8s ease-in-out infinite}.bw-ongoing-dot::before{animation:bw-ongoing-halo 1.8s ease-in-out infinite}}',
       '.bw-status-filter:lang(en){--bw-status-size:clamp(11px,4cqi,12px)}',
       '.bw-status-filter [role=radio][aria-checked=false]:not(:hover){background:transparent;color:var(--dsw-alias-label-secondary)}',

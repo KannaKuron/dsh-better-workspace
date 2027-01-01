@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
       '.bw-tab-icon-emoji{font-size:12px}',
       '.bw-tab-label{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       // Bottom-right resize grip sits in the bottom padding strip below the last visible row
-      '.bw-tabs-resize{position:absolute;inset-inline-end:6px;bottom:2px;width:12px;height:10px;display:flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary,#9a9a9a);cursor:ns-resize;z-index:15;touch-action:none;user-select:none;opacity:.7;transition:opacity 120ms ease,color 120ms ease}',
+      '.bw-tabs-resize{position:absolute;inset-inline-end:3px;bottom:3px;width:12px;height:12px;display:flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary,#9a9a9a);cursor:ns-resize;z-index:15;touch-action:none;user-select:none;opacity:.7;transition:opacity 120ms ease,color 120ms ease}',
       '.bw-tabs-resize::before{content:"";position:absolute;inset:-5px}',
       '.bw-tabs-resize:hover{opacity:1;color:var(--dsw-alias-label-primary,#e6e6e6)}',
       '.bw-tabs-grip-svg{display:block}',

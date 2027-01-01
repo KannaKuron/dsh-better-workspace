@@ -600,6 +600,17 @@ test('long-press from recency mode calls onTabReorderStart, expands all rows and
   m.winFire('pointerup', { clientX: 75, clientY: 70 })
   assert.equal(commits.length, 1, 'listeners detached so repeated pointerup never double-commits')
 })
+test('resize grip is square and symmetrically inset from right and bottom inner borders', () => {
+  const m = styles.split('\n').find(l => l.includes("'.bw-tabs-resize{"))
+  assert.ok(m, 'resize rule present')
+  const end = /inset-inline-end:(\d+(?:\.\d+)?)px/.exec(m)
+  const bot = /(?:^|[;{])bottom:(\d+(?:\.\d+)?)px/.exec(m)
+  assert.ok(end && bot, 'both insets specified')
+  assert.equal(Number(end[1]), Number(bot[1]), 'right inset equals bottom inset so grip is not skewed down/left')
+  assert.ok(m.includes('width:12px;height:12px'), 'square container')
+  assert.ok(source.includes("viewBox: '0 0 12 12'"), 'square viewBox')
+})
+
 test('short status labels render dual MID/TINY spans with full labels on aria-label while off keeps single span', () => {
   const E = (type, p, ...children) => ({ type, props: p || {}, children })
   const ReactStub = {

@@ -4597,12 +4597,12 @@ window.__ModuleLoader__.load({
 
     function TabResizeGripSvg() {
       return E('svg', {
-        className: 'bw-tabs-grip-svg', width: 10, height: 10, viewBox: '0 0 10 10', fill: 'none',
+        className: 'bw-tabs-grip-svg', width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none',
         stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', 'aria-hidden': 'true',
       },
-        E('path', { d: 'M1 9L9 1' }),
-        E('path', { d: 'M4 9L9 4' }),
-        E('path', { d: 'M7 9L9 7' }))
+        E('path', { d: 'M2 10L10 2' }),
+        E('path', { d: 'M5 10L10 5' }),
+        E('path', { d: 'M8 10L10 8' }))
     }
 
     const TAB_LONG_PRESS_MS = 260

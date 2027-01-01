@@ -1,4 +1,14 @@
-# Changelog — dsh-better-workspace
+# Changelog
+
+## v0.60.3 — 2027-01-01
+
+**fix**
+- **右下角拖拽手柄残余偏移根修（用户 v0.60.2 实测截图 m02880/m02882「还是偏移了一些」）**：
+  - 根因（10 倍最近邻放大真机像素实证）：v0.60.2 手柄容器 CSS 为 `inset-inline-end:6px; bottom:2px` 且 `width:12px;height:10px` 非正方形，SVG 为 `10×10`（`viewBox='0 0 10 10'`、路径 `M1 9L9 1` 等），导致手柄相对外框右内边间距约 6px、底内边间距仅约 1.5px，沿右下角 45° 角平分线向下偏了约 4px，斜纹挤在底边框上、离右边远，在小尺寸与 DPR=1.25 下看起来像偏斜/错位。
+  - 修复：容器改为正方形 `width:12px;height:12px`，定位改为左右/底部相等的 `inset-inline-end:3px;bottom:3px`；SVG 改 `width=12 height=12 viewBox='0 0 12 12'`，三条严格平行 45° 线 `M2 10L10 2`、`M5 10L10 5`、`M8 10L10 8`（bottom 端统一落在 `y=10`、right 端统一落在 `x=10`），斜纹图形重心精确落在角平分线上。
+  - 验证：新增单测断言 `.bw-tabs-resize` 的 `inset-inline-end` 与 `bottom` 数值相等且容器为正方形、`viewBox` 为 `'0 0 12 12'`；`npm test` 263 项（262 pass / 0 fail / 1 skip）全绿；Playwright 在 DPR=1.25（与桌面客户端一致）实测 `innerRightGap=3.0px`、`innerBottomGap=3.0px` 完全相等，10 倍放大像素图确认对称贴合圆角框内。
+  - Release: https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.60.3
+ — dsh-better-workspace
 
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。

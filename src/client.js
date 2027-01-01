@@ -2364,7 +2364,7 @@ window.__ModuleLoader__.load({
       const submit = () => {
         const clean = String(name).trim()
         if (clean === '') { setError(t('group.new.empty')); return }
-        if (!picked) { setError(t('group.new.pickFirst')); return }
+        if (!picked) { setError(plan.hint); return }
         onConfirm(kind, picked.scope, picked.parentId || '', clean)
       }
       const renderNodes = (list, depth) => {
@@ -2412,16 +2412,14 @@ window.__ModuleLoader__.load({
       },
         E('div', { className: 'bw-modal-body' },
           kinds.length > 1 ? E('div', { className: 'bw-seg', role: 'radiogroup', 'aria-label': t('group.new.title') },
-            E('button', {
-              type: 'button', role: 'radio', 'aria-checked': kind === 'session' ? 'true' : 'false',
-              className: cls('bw-seg-btn', kind === 'session' && 'bw-seg-btn-on'),
-              onClick: () => { setKind('session'); setPicked(null) },
-            }, t('group.new.sess')),
-            E('button', {
-              type: 'button', role: 'radio', 'aria-checked': kind === 'workspace' ? 'true' : 'false',
-              className: cls('bw-seg-btn', kind === 'workspace' && 'bw-seg-btn-on'),
-              onClick: () => { setKind('workspace'); setPicked(null) },
-            }, t('group.new.ws')),
+            kinds.map((layer) => E('button', {
+              key: layer, type: 'button', role: 'radio', 'aria-checked': kind === layer ? 'true' : 'false',
+              className: 'bw-seg-btn',
+              onClick: () => {
+                if (layer === kind) return
+                setKind(layer); setPicked(null); setError('')
+              },
+            }, layer === 'session' ? t('group.new.sess') : t('group.new.ws'))),
           ) : null,
           E('div', { className: 'bw-gn-hint' }, plan.hint || t('group.new.where')),
           E('div', { className: 'bw-gn-tree', role: 'tree', 'aria-label': t('group.new.where') },
@@ -2432,12 +2430,11 @@ window.__ModuleLoader__.load({
               value: name,
               autoFocus: true,
               placeholder: t('group.new.placeholder'),
-              'aria-label': t('group.new.title'),
+              'aria-label': t('group.new.placeholder'),
               onChange: (e) => { setName(e.target.value); setError('') },
-              onKeyDown: (e) => { if (e.key === 'Enter') submit() },
+              onKeyDown: (e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit() },
             }),
           ),
-          E('div', { className: 'bw-hint' }, t('group.new.nameHint')),
           error !== '' ? E('div', { className: 'bw-error-text', role: 'alert' }, error) : null,
         ),
       )
@@ -2470,80 +2467,48 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /**
-     * "Move to group…": the discoverable front door for the name-projection
-     * grouping this plugin has always had (no empty groups — moving an entry
-     * just rewrites its title prefix). Two shapes share one dialog:
-     * - a free target (the header "New group" button, or a row drop on it)
-     *   locks the entry and only asks for the group name;
-     * - the picker shape (header button click) asks which entry first.
-     * Both dropdowns are MenuPicker (see its note): a native select's popup and
-     * a native datalist's suggestions are drawn by the OS and ignore the panel
-     * theme, which is exactly what users reported here.
-     */
-    function GroupDialog({ title, hint, initial, targets, groupPaths, onConfirm, onClose, t }) {
-      const hasTargets = Array.isArray(targets) && targets.length > 0
-      const [value, setValue] = React.useState(initial || '')
-      const [targetValue, setTargetValue] = React.useState(hasTargets ? targets[0].value : '')
-      const inputRef = React.useRef(null)
-      React.useEffect(() => { if (inputRef.current) { inputRef.current.focus(); inputRef.current.select() } }, [])
-      const commit = () => onConfirm(hasTargets ? targetValue : undefined, value)
-      const hintList = Array.isArray(groupPaths) ? groupPaths.filter((p) => p !== '') : []
-      const menuReady = typeof ui.Menu === 'function'
+    // Existing destinations are selected by id; typed names are always literal.
+    function GroupDialog({ options, onConfirm, onClose, t }) {
+      const [picked, setPicked] = React.useState(undefined)
+      const [value, setValue] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
+      const [failed, setFailed] = React.useState(false)
+      const name = value.trim()
+      const selected = options.find(row => row.id === picked)
+      const canSubmit = !busy && (!!selected || !!name)
+      const commit = async () => {
+        if (!canSubmit) return
+        setBusy(true)
+        try {
+          if (await onConfirm(selected ? { id: selected.id } : { name })) { onClose(); return }
+        } catch { /* Keep the selection available for retry. */ }
+        setBusy(false); setFailed(true)
+      }
       return E(ui.Modal, {
-        open: true,
-        onClose,
-        closeLabel: t('close'),
-        title,
+        open: true, title: t('group.move.title'), closeLabel: t('close'),
+        onClose: () => { if (!busy) onClose() },
         footer: E('div', { className: 'bw-modal-actions' },
-          E(BTN, { variant: 'outline', onClick: onClose }, t('cancel')),
-          E(BTN, { variant: 'primary', onClick: commit }, t('confirm')),
+          E(BTN, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
+          E(BTN, { variant: 'primary', disabled: !canSubmit, onClick: commit }, t('confirm')),
         ),
-      },
+      }, StyleNode(),
         E('div', { className: 'bw-modal-body' },
-          hasTargets
-            ? E('div', { className: 'bw-field' },
-              menuReady
-                ? E(MenuPicker, {
-                  options: targets.map((item) => ({ value: item.value, label: item.label })),
-                  value: targetValue,
-                  onPick: setTargetValue,
-                  t,
-                })
-                : E('select', {
-                  className: 'bw-input',
-                  defaultValue: targets[0].value,
-                  onChange: (e) => setTargetValue(e.target.value),
-                }, targets.map((item) => E('option', { key: String(item.value), value: String(item.value) }, item.label))),
-            )
-            : null,
-          E('div', { className: 'bw-field' },
-            E('div', { className: 'bw-combo' },
-              E('input', {
-                ref: inputRef,
-                className: 'bw-input',
-                value,
-                onChange: (e) => setValue(e.target.value),
-                onKeyDown: (e) => { if (e.key === 'Enter') commit() },
-              }),
-              // The old datalist's suggestions, as a real menu: one chevron
-              // button beside the field. Typing a brand-new group name still
-              // works exactly as before.
-              (menuReady && hintList.length > 0)
-                ? E(MenuPicker, {
-                  options: hintList.map((path) => ({ value: path, label: path })),
-                  value,
-                  onPick: setValue,
-                  chevronOnly: true,
-                  title: t('group.pick'),
-                  t,
-                })
-                : null,
-            ),
-            hint ? E('div', { className: 'bw-hint' }, hint) : null,
-          ),
+          options.length ? E('div', { className: 'bw-gn-tree', role: 'group', 'aria-label': t('group.pick') },
+            options.map(row => E('button', {
+              key: row.id === null ? 'root' : 'group:' + row.id, type: 'button', disabled: busy,
+              className: cls('bw-gn-row bw-destination', selected === row && 'bw-gn-row-on'),
+              'aria-pressed': selected === row, title: row.label,
+              onClick: () => { setPicked(row.id); setValue(''); setFailed(false) },
+            }, E('span', { className: 'bw-gn-label' }, row.label))),
+          ) : E('div', { className: 'bw-gn-hint' }, t('group.move.empty')),
+          E('input', {
+            className: 'bw-input bw-gn-input', value, autoFocus: !options.length, disabled: busy,
+            placeholder: t('group.new.independent'), 'aria-label': t('group.new.independent'),
+            onChange: e => { setValue(e.target.value); setPicked(undefined); setFailed(false) },
+            onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit() },
+          }),
+          failed ? E('div', { className: 'bw-error-text', role: 'alert' }, t('group.saveFailed')) : null,
         ),
-        StyleNode(),
       )
     }
 
@@ -6428,6 +6393,16 @@ window.__ModuleLoader__.load({
         return override || archivedFilter
       }
       const archivedSet = React.useMemo(() => new Set(archivedSessionIds), [archivedSessionIds])
+      // The host can omit unindexed archived sessions from workspace.sessionIds.
+      // Count their explicit memberships without treating real empty groups as hidden.
+      const groupMemberIds = React.useMemo(() => {
+        const byWorkspace = new Map()
+        for (const [id, member] of Object.entries(groups.sessionMembers || {})) {
+          if (!byWorkspace.has(member.workspaceId)) byWorkspace.set(member.workspaceId, [])
+          byWorkspace.get(member.workspaceId).push(id)
+        }
+        return byWorkspace
+      }, [groups])
       const pinnedSet = React.useMemo(() => new Set(pinnedSessionIds), [pinnedSessionIds])
       const subCounts = React.useMemo(
         () => subagentRunningCounts(list ? list.byId : {}, statusMap),
@@ -7597,89 +7572,6 @@ window.__ModuleLoader__.load({
       }
 
       /* -------------------------- group helpers ------------------------ */
-      // v0.47.0: groups are explicit records in the host store, never a
-      // projection of a title's "/". These helpers read the group snapshot and
-      // turn user-typed paths ("A/B") into record ids only at explicit
-      // create/move time.
-
-      /** Name path of a group record ("A/B"), walked through parentId. */
-      const groupPathOf = (groupId) => {
-        if (!groupId) return ''
-        const state = getGroupState()
-        const segs = []
-        let guard = 0
-        let id = groupId
-        while (id && guard < 64) {
-          const rec = groupRecordOf(state, id)
-          if (!rec) break
-          segs.unshift(rec.name)
-          id = rec.parentId
-          guard += 1
-        }
-        return segs.join('/')
-      }
-      const groupNamesAt = (kind, scope, parentId) => siblingGroupIdsOf(getGroupState(), kind, scope, parentId)
-        .map((id) => { const rec = groupRecordOf(getGroupState(), id); return rec ? rec.name : '' })
-        .filter((name) => name !== '')
-      /** Find an existing group by name path inside one scope. */
-      const findGroupByPath = (kind, scope, path) => {
-        const segs = String(path || '').split('/').filter((seg) => seg !== '')
-        let parentId = null
-        let current = null
-        for (const seg of segs) {
-          const state = getGroupState()
-          const found = siblingGroupIdsOf(state, kind, scope, parentId)
-            .find((id) => { const rec = groupRecordOf(state, id); return rec && rec.name === seg })
-          if (!found) return null
-          current = found
-          parentId = found
-        }
-        return current
-      }
-      /**
-       * Resolve a typed name path to a group id, creating missing levels as
-       * explicit records. The whole chain is one mutate so a half path never
-       * lands. '' means the root level (null).
-       */
-      const ensureGroupPath = async (kind, scope, path) => {
-        const segs = String(path || '').split('/').filter((seg) => seg !== '')
-        if (segs.length === 0) return null
-        const state = getGroupState()
-        let parentId = null
-        const ops = []
-        for (const seg of segs) {
-          const found = siblingGroupIdsOf(state, kind, scope, parentId)
-            .find((id) => { const rec = groupRecordOf(state, id); return rec && rec.name === seg })
-          if (found) { parentId = found; continue }
-          const id = newGroupId(kind)
-          ops.push({ type: 'createGroup', kind, scopeKey: scope, workspaceId: scope, parentId, name: seg, id })
-          parentId = id
-        }
-        if (ops.length > 0) {
-          const ok = await commitGroupOps(ops)
-          if (!ok) throw new Error('group store rejected the new group path')
-        }
-        return parentId
-      }
-      /** Every existing group path of one kind (or both), deduplicated. */
-      const collectGroupPaths = (kind) => {
-        const state = getGroupState()
-        const out = new Set()
-        const add = (bag) => {
-          for (const id of Object.keys(bag || {})) {
-            const path = groupPathOf(id)
-            if (path) out.add(path)
-          }
-        }
-        if (kind !== 'session') add(state.workspaceGroups)
-        if (kind !== 'workspace') add(state.sessionGroups)
-        return [...out].sort()
-      }
-      /**
-       * Which name layer the header picker may target. The two switches gate
-       * independently, so the picker narrows to whichever layer is ON.
-       */
-      const pickerKindOf = () => workspaceSlash && sessionSlash ? undefined : (workspaceSlash ? 'workspace' : 'session')
       const newGroupLayers = () => (workspaceSlash && sessionSlash ? ['session', 'workspace'] : (workspaceSlash ? ['workspace'] : ['session']))
       const defaultNewGroupLayer = () => (workspaceSlash && !sessionSlash ? 'workspace' : 'session')
       const newGroupLabel = () => (workspaceSlash && sessionSlash ? t('group.new.both') : (workspaceSlash ? t('group.new.ws') : t('group.new.sess')))
@@ -7715,7 +7607,19 @@ window.__ModuleLoader__.load({
         for (const f of node.folders || []) { const found = workspaceLevelScopeOf(f, workspaceId); if (found !== null) return found }
         return null
       }
-      const sessGroupNodesOf = (workspaceId) => groupChildNodes('session', workspaceId, null)
+      // Match the sidebar before pagination. A genuinely empty group is still a valid parent.
+      const sessGroupNodesOf = (workspaceId) => {
+        const workspace = items.find(w => w.workspaceId === workspaceId)
+        const state = getGroupState()
+        if (!workspace || !sessionGroupsOf(state, workspaceId).length) return []
+        const tree = buildSessionTree(ageVisible(workspace), true, null, workspaceId, null, state)
+        const visible = hideFilteredSessionGroups(tree, tree, state, workspaceId, groupMemberIds.get(workspaceId))
+        const toNode = group => ({
+          id: group.id, scope: workspaceId, parentId: group.id, label: group.name, kind: 'sgroup',
+          children: group.groups.map(toNode),
+        })
+        return visible.groups.map(toNode)
+      }
       const newGroupTreeOf = (kind) => {
         const treeView = groupBy === 'workspace-tree'
           || (groupBy === 'workspace' && workspaceGroupMode !== 'disk')
@@ -7756,90 +7660,54 @@ window.__ModuleLoader__.load({
         }
         return { hint: t('group.new.pickWorkspace'), nodes: flat }
       }
-      /**
-       * Picker entries for the header button: every workspace, then its
-       * sessions — each list present only while its OWN name layer is on.
-       */
-      const targetListOf = () => {
-        const out = []
-        for (const workspace of items || []) {
-          const name = String(workspace.title || workspace.leaf || workspace.workspaceId || '')
-          if (workspaceSlash) out.push({ value: 'ws:' + workspace.workspaceId, label: name })
-          if (sessionSlash) for (const session of sessionsOf(workspace)) {
-            out.push({ value: 'sess:' + session.id, label: name + ' › ' + String(session.title || session.leaf || '') })
+      const movePlanOf = target => {
+        const state = getGroupState()
+        const movingGroup = target.kind === 'folder' || target.kind === 'sgroup'
+        const kind = target.kind === 'workspace' || target.kind === 'folder' ? 'workspace' : 'session'
+        const scope = movingGroup ? groupScopeOf(state, target.groupId)
+          : kind === 'session' ? target.workspaceId : workspaceLevelScopeOf(rawTree, target.id)
+        const nodes = kind === 'workspace' ? groupChildNodes(kind, scope, null) : sessGroupNodesOf(scope)
+        const options = []
+        const add = (rows, prefix) => {
+          for (const row of rows) {
+            if (movingGroup && row.id === target.groupId) continue
+            const label = prefix + row.label
+            options.push({ id: row.id, label })
+            add(row.children, label + ' › ')
           }
         }
-        return out
+        add(nodes, '')
+        const grouped = movingGroup ? groupParentOf(state, target.groupId)
+          : kind === 'workspace' ? workspaceGroupIdOf(state, target.id, scope)
+            : (target.ids || [target.id]).some(id => sessionGroupIdOf(state, id))
+        if (grouped) options.unshift({ id: null, label: movingGroup ? t('group.new.root') : t('group.ungrouped') })
+        return { kind, scope, options, movingGroup }
       }
-      /** Rehydrate one 'ws:<id>' / 'sess:<id>' picker value (null when the row vanished). */
-      const targetOfValue = (value) => {
-        const text = String(value || '')
-        if (text.startsWith('sess:')) {
-          const id = text.slice(5)
-          for (const workspace of items || []) {
-            const row = sessionsOf(workspace).find((s) => s.id === id)
-            if (row) return { kind: 'session', id: row.id, title: row.title, workspaceId: workspace.workspaceId }
+      const submitGroupMove = async (target, destination) => {
+        const { kind, scope, options, movingGroup } = movePlanOf(target)
+        if (scope == null) return false
+        const ops = []
+        let groupId = destination.id
+        if (destination.name) {
+          const state = getGroupState()
+          groupId = options.find(row => row.id && !groupParentOf(state, row.id)
+            && groupRecordOf(state, row.id).name === destination.name)?.id
+          if (!groupId) {
+            groupId = newGroupId(kind)
+            const owner = kind === 'session' ? { workspaceId: scope } : { scopeKey: scope }
+            ops.push({ type: 'createGroup', kind, ...owner, id: groupId, name: destination.name, parentId: null })
           }
-          return null
+        } else if (!options.some(row => row.id === groupId)) return false
+        if (movingGroup) ops.push({ type: 'moveGroup', groupId: target.groupId, parentId: groupId })
+        else if (kind === 'workspace') ops.push({ type: 'assignWorkspace', workspaceId: target.id, groupId })
+        else {
+          const ids = target.kind === 'batch' ? target.ids : [target.id]
+          if (!ids.length) return false
+          for (const sessionId of ids) ops.push({ type: 'assignSession', sessionId, workspaceId: scope, groupId })
         }
-        if (text.startsWith('ws:')) {
-          const id = text.slice(3)
-          const workspace = (items || []).find((w) => w.workspaceId === id)
-          if (workspace) {
-            const scopeKey = workspaceLevelScopeOf(rawTree, id)
-            return { kind: 'workspace', id: workspace.workspaceId, title: workspace.title || workspace.leaf, scopeKey: scopeKey === null ? '' : scopeKey, groupId: workspaceGroupIdOf(getGroupState(), id, scopeKey === null ? '' : scopeKey) }
-          }
-        }
-        return null
-      }
-      /**
-       * Commit one explicit "move to group". The typed name is a group PATH
-       * here (deliberate, dialog-only); missing levels are created as records.
-       * No session or workspace TITLE is ever rewritten — a title's "/" is
-       * ordinary text in v0.47.0.
-       */
-      const submitGroupMove = (target, rawGroup) => {
-        if (!target) { setDialog(null); return }
-        const path = String(rawGroup || '').trim()
-        Promise.resolve()
-          .then(async () => {
-            if (target.kind === 'batch') {
-              const workspace = (items || []).find((w) => w.workspaceId === target.workspaceId)
-              if (!workspace) return
-              const groupId = await ensureGroupPath('session', target.workspaceId, path)
-              const ids = (target.ids || []).filter(Boolean)
-              if (ids.length === 0) return
-              const ops = ids.map((sessionId) => ({ type: 'assignSession', sessionId, workspaceId: target.workspaceId, groupId }))
-              await commitGroupOps(ops)
-              setSelection(null)
-              return
-            }
-            if (target.kind === 'session') {
-              const workspaceId = target.workspaceId
-              if (!workspaceId) return
-              const groupId = await ensureGroupPath('session', workspaceId, path)
-              if (groupId === (target.groupId || null)) return
-              await commitGroupOps([{ type: 'assignSession', sessionId: target.id, workspaceId, groupId }])
-              return
-            }
-            if (target.kind === 'workspace') {
-              const scope = target.scopeKey === undefined ? '' : target.scopeKey
-              const groupId = await ensureGroupPath('workspace', scope, path)
-              if (groupId === (target.groupId || null)) return
-              await commitGroupOps([{ type: 'assignWorkspace', workspaceId: target.id, groupId }])
-              return
-            }
-            const groupId = target.groupId || target.id
-            const rec = groupRecordOf(getGroupState(), groupId)
-            if (!rec) return
-            const kind = groupKindOf(getGroupState(), groupId)
-            const scope = groupScopeOf(getGroupState(), groupId)
-            const dest = await ensureGroupPath(kind, scope, path)
-            if (dest === groupId) return
-            await commitGroupOps([{ type: 'moveGroup', groupId, parentId: dest }])
-          })
-          .then(() => setDialog(null))
-          .catch(fail)
+        const ok = await commitGroupOps(ops)
+        if (ok && target.kind === 'batch') setSelection(null)
+        return ok
       }
 
       /* ------------------------- drag & drop -------------------------- */
@@ -8654,9 +8522,7 @@ window.__ModuleLoader__.load({
           // for a row whose name layer is off (see the header render guard).
           if (drag.kind === 'workspace' && !workspaceSlash) return
           if (drag.kind === 'session' && !sessionSlash) return
-          // v0.44.0 (issue #29): a whole group can be dropped here too — the
-          // dialog then re-homes it under a name and its members follow the
-          // prefix (submitGroupMove's sgroup branch).
+          // A session group can also be reparented here.
           if (drag.kind === 'sgroup' && !sessionSlash) return
           event.preventDefault()
           event.stopPropagation()
@@ -8682,9 +8548,9 @@ window.__ModuleLoader__.load({
             : drag.kind === 'session'
             ? { kind: 'session', id: source.sessionId, title: source.title || source.leaf, workspaceId: source.workspaceId }
             : drag.kind === 'sgroup'
-              ? { kind: 'sgroup', path: source.path, title: source.path, workspaceId: source.workspaceId }
-              : { kind: 'workspace', id: source.workspaceId, title: source.folderPath ? source.folderPath + '/' + source.leaf : source.leaf }
-          setDialog({ kind: 'group-move', target, initial: '', groupPaths: collectGroupPaths(target.kind) })
+              ? { kind: 'sgroup', groupId: source.path, workspaceId: source.workspaceId }
+              : { kind: 'workspace', id: source.workspaceId }
+          setDialog({ kind: 'group-move', target })
           endDrag()
         },
       }
@@ -8767,7 +8633,7 @@ window.__ModuleLoader__.load({
           && limitSessionsForRender(full, sessionLimit, false, currentId, 0, countActive).hidden > 0
         const fullTree = buildSessionTree(full, sessionSlash, sessFolders, id, sessionGroupOrderMap)
         const limitedTree = buildSessionTree(limited.rows, sessionSlash, sessFolders, id, sessionGroupOrderMap)
-        const out = renderSessionNode(hideFilteredSessionGroups(limitedTree, fullTree, getGroupState(), id, workspace.sessionIds), id, depth)
+        const out = renderSessionNode(hideFilteredSessionGroups(limitedTree, fullTree, getGroupState(), id, groupMemberIds.get(id)), id, depth)
         if (limited.hidden > 0 || showLess) {
           out.push(E('button', {
             key: 'lim-' + id,
@@ -9596,14 +9462,10 @@ window.__ModuleLoader__.load({
           return
         }
         if (id === 'move-group') {
-          // Lock the clicked row as the dialog target; the group name starts
-          // at its CURRENT group so "retype to move elsewhere" is one edit.
-          const target = kind === 'folder' ? { kind: 'folder', groupId: payload.path || payload.id, title: payload.name || groupNameOf(payload.path || payload.id) }
-            : kind === 'workspace' ? { kind: 'workspace', id: payload.workspaceId, title: payload.title || payload.leaf, scopeKey: workspaceLevelScopeOf(rawTree, payload.workspaceId) || '', groupId: payload.groupId || null }
-              : kind === 'session' ? { kind: 'session', id: payload.id, title: payload.title, workspaceId: payload.workspaceId, groupId: payload.groupId || null }
-                : { kind: 'sgroup', groupId: payload.path || payload.id, title: payload.name || groupNameOf(payload.path || payload.id), workspaceId: payload.workspaceId }
-          const current = target.kind === 'folder' || target.kind === 'sgroup' ? groupPathOf(target.groupId) : groupPathOf(target.groupId)
-          setDialog({ kind: 'group-move', target, initial: current, groupPaths: collectGroupPaths(target.kind) })
+          const target = kind === 'workspace' ? { kind, id: payload.workspaceId }
+            : kind === 'session' ? { kind, id: payload.id, workspaceId: payload.workspaceId }
+              : { kind, groupId: payload.path || payload.id }
+          setDialog({ kind: 'group-move', target })
         }
         else if (kind === 'folder' && id === 'rename-folder') setDialog({ kind: 'folder-rename', groupId: payload.path || payload.id, name: payload.name })
         else if (kind === 'folder' && id === 'delete-folder') setDialog({ kind: 'folder-delete', groupId: payload.path || payload.id, name: payload.name })
@@ -9639,17 +9501,11 @@ window.__ModuleLoader__.load({
           setCustomize({ kind, entryKey: keyOf(kind, payload), name })
         },
         moveGroup: (kind, payload) => {
-          const title = kind === 'workspace' ? (payload.title || payload.leaf) : payload.title
-          const workspace = kind === 'session' ? (items || []).find((w) => sessionsOf(w).some((row) => row.id === payload.id)) : undefined
-          const target = kind === 'workspace'
-            ? { kind: 'workspace', id: payload.workspaceId, title, scopeKey: workspaceLevelScopeOf(rawTree, payload.workspaceId) || '', groupId: payload.groupId || null }
-            : { kind: 'session', id: payload.id, title, workspaceId: workspace ? workspace.workspaceId : payload.workspaceId, groupId: payload.groupId || sessionGroupIdOf(getGroupState(), payload.id) }
-          setDialog({
-            kind: 'group-move',
-            target,
-            initial: groupPathOf(target.groupId),
-            groupPaths: collectGroupPaths(kind),
-          })
+          const workspace = kind === 'session' && !payload.workspaceId
+            ? items.find(w => (w.sessionIds || []).includes(payload.id)) : null
+          const target = kind === 'workspace' ? { kind, id: payload.workspaceId }
+            : { kind, id: payload.id, workspaceId: payload.workspaceId || workspace?.workspaceId }
+          setDialog({ kind: 'group-move', target })
         },
         moveOut: moveSessionOut,
         // Batch selection through the official shared menu (v0.44.0, issue
@@ -9800,14 +9656,8 @@ window.__ModuleLoader__.load({
         })
         if (dialog.kind === 'group-move') return E(GroupDialog, {
           key: 'group-move',
-          title: t('group.move.title'),
-          hint: t('group.move.hint'),
-          initial: dialog.initial || '',
-          // targets present = the picker shape (header button / drop slot);
-          // absent = the row was locked by the context menu or a drop.
-          targets: dialog.targets || null,
-          groupPaths: dialog.groupPaths || [],
-          onConfirm: (tv, gv) => submitGroupMove(dialog.targets ? targetOfValue(tv) : dialog.target, gv),
+          options: movePlanOf(dialog.target).options,
+          onConfirm: destination => submitGroupMove(dialog.target, destination),
           onClose: () => setDialog(null),
           t,
         })
@@ -10219,8 +10069,6 @@ window.__ModuleLoader__.load({
             onClick: () => setDialog({
               kind: 'group-move',
               target: { kind: 'batch', ids: liveSelectionIdsOf(), workspaceId: selection.workspaceId },
-              initial: '',
-              groupPaths: collectGroupPaths('session'),
             }),
           }, icon('IconFolderOpenOutline16', 14), E('span', null, t('menu.moveToGroup'))),
           E('button', {

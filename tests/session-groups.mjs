@@ -266,7 +266,7 @@ test('the rendered session tree folds filtered groups at its full pre-limit tree
   const text = clientText()
   assert.match(text, /const fullTree = buildSessionTree\(full, sessionSlash, sessFolders, id, sessionGroupOrderMap\)/)
   assert.match(text, /const limitedTree = buildSessionTree\(limited\.rows, sessionSlash, sessFolders, id, sessionGroupOrderMap\)/)
-  assert.match(text, /renderSessionNode\(hideFilteredSessionGroups\(limitedTree, fullTree, getGroupState\(\), id, workspace\.sessionIds\), id, depth\)/)
+  assert.match(text, /renderSessionNode\(hideFilteredSessionGroups\(limitedTree, fullTree, getGroupState\(\), id, groupMemberIds\.get\(id\)\), id, depth\)/)
 })
 
 test('v0.44.0: group-by-names off keeps every row flat (order is irrelevant)', () => {
@@ -371,14 +371,11 @@ test('v0.47.0: multi-select files several sessions into one group', () => {
   assert.match(text, /const toggleSelected = \(workspaceId, sessionId\) => setSelection\(/)
   // The batch branch ensures one target group and assigns every picked id in
   // ONE atomic mutate — no per-row title rewrite.
-  assert.match(text, /if \(target\.kind === 'batch'\) \{/)
-  assert.match(text, /const groupId = await ensureGroupPath\('session', target\.workspaceId, path\)/)
-  assert.match(text, /const ops = ids\.map\(\(sessionId\) => \(\{ type: 'assignSession', sessionId, workspaceId: target\.workspaceId, groupId \}\)\)/)
-  assert.match(text, /await commitGroupOps\(ops\)/)
-  const batchAt = text.indexOf("if (target.kind === 'batch') {")
-  const ensureAt = text.indexOf("const groupId = await ensureGroupPath('session', target.workspaceId, path)")
-  assert.ok(batchAt !== -1 && ensureAt !== -1 && batchAt < ensureAt, 'the batch branch owns its own target resolution')
-  assert.doesNotMatch(text.slice(batchAt, ensureAt + 400), /renameByUser|retitleGroupMember|safeLeaf/)
+  const batch = text.slice(text.indexOf('const submitGroupMove = async'), text.indexOf('/* ------------------------- drag & drop'))
+  assert.ok(batch.includes("target.kind === 'batch' ? target.ids : [target.id]"))
+  assert.ok(batch.includes("for (const sessionId of ids) ops.push({ type: 'assignSession'"))
+  assert.equal(batch.split('commitGroupOps(ops)').length, 2)
+  assert.doesNotMatch(batch, /renameByUser|retitleGroupMember|safeLeaf/)
   // The row asks for selection instead of navigating while a pick is open.
   assert.match(text, /if \(selecting && typeof onSelectToggle === 'function'\) \{ onSelectToggle\(node\.id\); return \}/)
   // Dragging one selected row carries the whole bag.

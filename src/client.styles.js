@@ -70,7 +70,6 @@ window.__ModuleLoader__.load({
       '.bw-select-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.bw-select-chevron{flex:none;display:inline-flex;align-items:center;color:var(--dsw-alias-label-quaternary,#8a8a8a);font-size:10px;line-height:1}',
       '.bw-select-icon{width:26px;flex:none;justify-content:center;padding:0}',
-      '.bw-combo{display:flex;align-items:center;gap:6px}',
       // The Menu root is a <span>; these make it fill the field, or sit inline
       // as the chevron-only button beside an input.
       '.bw-menu-block{display:block;width:100%}',
@@ -146,7 +145,9 @@ window.__ModuleLoader__.load({
       '.bw-seg{display:flex;gap:0;width:fit-content;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:7px;overflow:hidden}',
       '.bw-seg-btn{border:none;background:transparent;color:var(--dsw-alias-label-secondary,#b8b8b8);font:inherit;font-size:13px;padding:5px 14px;cursor:pointer}',
       '.bw-seg-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,#e6e6e6)}',
-      '.bw-seg-btn-on{background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.16));color:var(--dsw-alias-label-primary,#e6e6e6);font-weight:500}',
+      '.bw-modal-body .bw-seg[role=radiogroup]{gap:2px;padding:2px;border-radius:9px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}',
+      '.bw-modal-body .bw-seg-btn[role=radio]{border:0;min-height:28px;height:auto;padding:4px 12px}',
+      '.bw-modal-body .bw-seg-btn[aria-checked=true]{background:var(--dsw-alias-label-primary,#e6e6e6);color:var(--dsw-alias-bg-layer-2,#29292c);font-weight:600}',
       '.bw-seg-btn+.bw-seg-btn{border-left:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25))}',
       '.bw-gn-hint{font-size:12px;color:var(--dsw-alias-label-tertiary,#9a9a9a)}',
       // A container-only node (a workspace name-group in the session layer):

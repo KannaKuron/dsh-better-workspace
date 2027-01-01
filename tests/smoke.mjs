@@ -1564,6 +1564,7 @@ test('workspace overflow progressively shows five rows, then offers one local re
     const sessionSlash = false, sessFolders = {};
     const buildSessionTree = sessions => ({ sessions, groups: [] });
     const getGroupState = () => ({});
+    const groupMemberIds = new Map()
     const hideFilteredSessionGroups = tree => tree;
     const sessionGroupOrderMap = {}, sessionGroupOpen = () => true;
     const renderSessionRow = session => session.title;
@@ -1628,12 +1629,9 @@ test('group move: one shared menu entry on every row kind, one dialog for both e
   assert.match(text, /const sgroupItems = sessionSlash \? \[groupItem\] : \[\]/, 'session rows gate on the session layer')
   assert.equal((text.match(/\.\.\.wsGroupItems,/g) || []).length, 2, 'workspace + folder branches')
   assert.equal((text.match(/\.\.\.sgroupItems,/g) || []).length, 2, 'session + session-group branches')
-  // One dialog serves the row menu (target locked) and the header picker.
-  assert.match(text, /if \(dialog\.kind === 'group-move'\) return E\(GroupDialog/, 'dialog wiring')
-  assert.match(text, /targets: dialog\.targets \|\| null/)
-  assert.match(text, /onConfirm: \(tv, gv\) => submitGroupMove\(dialog\.targets \? targetOfValue\(tv\) : dialog\.target, gv\)/)
-  // Module-level component: an inline definition would remount and drop input.
-  assert.match(text, /function GroupDialog\(\{ title, hint, initial, targets, groupPaths, onConfirm, onClose, t \}\)/)
+  assert.ok(text.includes("if (dialog.kind === 'group-move') return E(GroupDialog"))
+  assert.ok(text.includes('function GroupDialog({ options, onConfirm, onClose, t })'))
+  assert.ok(text.includes('onConfirm: destination => submitGroupMove(dialog.target, destination)'))
 })
 
 test('group move: the header "New group" button doubles as the drop slot', () => {
@@ -1648,33 +1646,27 @@ test('group move: the header "New group" button doubles as the drop slot', () =>
   assert.match(text, /if \(drag\.kind === 'workspace' && !workspaceSlash\) return/, 'hover refused on a disk-only workspace layer')
   assert.match(text, /if \(\(drag\.kind === 'workspace' && !workspaceSlash\) \|\| \(\(drag\.kind === 'session' \|\| drag\.kind === 'sgroup'\) && !sessionSlash\)\) \{/, 'drop refused on a disabled layer (sessions and session groups share the session layer)')
   assert.match(text, /setDragOver\(\{ kind: 'newgroup' \}, event\)/, 'drag over the button marks the new-group target')
-  // The datalist source is snapshotted when the dialog opens, never walked
-  // during render: collectGroupPaths covers every workspace + session title,
-  // so a render-time call would redo that walk on every store tick.
-  assert.match(text, /groupPaths: collectGroupPaths\(target\.kind\)/, 'menu / drop snapshot the datalist source')
-  assert.match(text, /const pickerKindOf = \(\) => workspaceSlash && sessionSlash \? undefined/, 'picker kind still narrows to the enabled layers (drag path)')
+  assert.ok(text.includes("setDialog({ kind: 'group-move', target })"))
   // v0.17.0: the header click opens the NEW-group dialog, not the move picker.
   assert.match(text, /setDialog\(\{ kind: 'group-new', layer: defaultNewGroupLayer\(\) \}\)/, 'header opens the new-group dialog')
   assert.match(text, /const defaultNewGroupLayer = \(\) => \(workspaceSlash && !sessionSlash \? 'workspace' : 'session'\)/, 'a disk-only host defaults to the session layer')
-  assert.match(text, /const pickerKindOf = \(\) => workspaceSlash && sessionSlash \? undefined : \(workspaceSlash \? 'workspace' : 'session'\)/, 'picker narrows to the enabled layers')
-  assert.match(text, /groupPaths: dialog\.groupPaths \|\| \[\]/, 'render reads the snapshot instead of re-walking')
+  assert.ok(text.includes('options: movePlanOf(dialog.target).options'))
   assert.match(text, /\.bw-drop-into-strong\{outline:2px solid var\(--dsw-alias-brand-primary/, 'drop highlight')
 })
 
 test('v0.47.0: move-to-group writes membership, never titles', () => {
   const text = clientText()
-  const start = text.indexOf('const submitGroupMove = (target, rawGroup) =>')
+  const start = text.indexOf('const submitGroupMove = async (target, destination) =>')
   const end = text.indexOf('/* ------------------------- drag & drop --------------------------')
   assert.ok(start !== -1 && end > start, 'submitGroupMove sits before the drag section')
   const body = text.slice(start, end)
   // The dialog input is a group NAME, not a path: it is resolved (or created)
   // inside the target scope, then assigned. '/' is ordinary text.
-  assert.match(body, /ensureGroupPath\('session', target\.workspaceId, path\)/, 'sessions resolve their group in one workspace')
-  assert.match(body, /ensureGroupPath\('workspace', scope, path\)/, 'workspaces resolve their group in one disk level')
-  assert.match(body, /\{ type: 'assignSession', sessionId, workspaceId: target\.workspaceId, groupId \}/, 'batch move assigns membership')
-  assert.match(body, /\{ type: 'assignSession', sessionId: target\.id, workspaceId, groupId \}/, 'single session move assigns membership')
-  assert.match(body, /\{ type: 'assignWorkspace', workspaceId: target\.id, groupId \}/, 'workspace move assigns membership')
-  assert.match(body, /\{ type: 'moveGroup', groupId, parentId: dest \}/, 'a group move re-parents the record')
+  assert.ok(body.includes('options.some(row => row.id === groupId)'))
+  assert.ok(body.includes("{ type: 'assignSession', sessionId, workspaceId: scope, groupId }"))
+  assert.ok(body.includes("{ type: 'assignWorkspace', workspaceId: target.id, groupId }"))
+  assert.ok(body.includes("{ type: 'moveGroup', groupId: target.groupId, parentId: groupId }"))
+  assert.doesNotMatch(body, /split\(|ensureGroupPath/)
   assert.doesNotMatch(body, /renameWorkspace|renameByUser|splitTitleSegs|retitleGroupMember/,
     'moving never rewrites a title')
 })
@@ -1821,29 +1813,17 @@ test('v0.47.0: workspace drag source carries the persisted group id', () => {
   assert.doesNotMatch(body, /splitPlainSegs|sourceFolder|title\s*\.\s*split/, 'no title parsing in the drag source')
 })
 
-/**
- * Dropdowns are MenuPicker, never native. The OS draws a native select's popup
- * and a datalist's suggestion list itself, so over this plugin's translucent
- * panel both came back as light system surfaces that ignore the theme —
- * reported by the user on the "move to group" dialog. dsh-ide-git carries the
- * same lesson twice (see its RepoSelect / FilterSelect notes); it had to lay
- * the replacement menu out inside its own panel, because dsh-better-sidebar
- * declares contain:layout and strands a portal off-screen. This plugin sits in
- * a native DSH slot, so it can use the real primitives Menu: official look and
- * keyboard model, portalled above the modal (z-index 1100 vs 1000), and its
- * own scrolling list.
- */
-test('group dialog dropdowns: primitives Menu, native control only as the Menu-less fallback', () => {
+test('group move shows destinations directly; preset dropdown keeps the themed Menu', () => {
   const text = clientText()
   assert.match(text, /function MenuPicker\(\{ options, value, onPick, placeholder, chevronOnly, title, t \}\)/, 'one shared picker')
   assert.match(text, /const menuReady = typeof ui\.Menu === 'function'/, 'the primitives are probed')
   assert.match(text, /selectedId: current === null \? undefined : String\(current\.value\)/, 'the current row is checked')
   assert.match(text, /className: cls\('bw-menu-block', chevronOnly && 'bw-menu-inline'\)/, 'the wrapper width follows the shape')
-  // The group dialog routes BOTH dropdowns through it.
-  assert.match(text, /menuReady\s*\?\s*E\(MenuPicker, \{/, 'the target list uses the picker')
-  assert.match(text, /\(menuReady && hintList\.length > 0\)\s*\?\s*E\(MenuPicker, \{/, 'the group-path suggestions use the picker')
+  assert.ok(text.includes("t('group.move.empty')"))
+  assert.ok(text.includes("'aria-pressed': selected === row"))
+  assert.ok(text.includes("'aria-label': t('group.pick')"))
   const preSettings = text.slice(0, text.indexOf('function BetterWorkspaceSettings('))
-  assert.equal((preSettings.match(/E\('select', \{/g) || []).length, 2, 'only the dialog picker fallbacks outside settings')
+  assert.equal((preSettings.match(/E\('select', \{/g) || []).length, 1, 'only the preset picker fallback outside settings')
   assert.match(text, /className: 'bw-select', value: tabRows/, 'tabRows uses a settings-only row-count select')
   assert.doesNotMatch(text, /E\('datalist'/, 'the datalist is gone')
   assert.doesNotMatch(text, /list: 'bw-group-paths'/, 'no field is wired to a native suggestion list')
@@ -1972,7 +1952,7 @@ test('v0.47.0: new-group dialog picks a parent id and writes one group record', 
     'a workspace filed inside an explicit group is still listed by the session-group picker')
   assert.match(text, /children: \[\.\.\.sessGroupNodesOf\(w\.workspaceId\), \.\.\.subNodes\]/, 'a workspace node carries its session groups AND its disk-nested children')
   assert.match(text, /const flat = \[\]/, 'one-level modes fall back to a flat list')
-  assert.match(text, /if \(!picked\) \{ setError\(t\('group\.new\.pickFirst'\)\); return \}/, 'commit refuses an unpicked container')
+  assert.ok(text.includes('if (!picked) { setError(plan.hint); return }'))
   assert.match(text, /plan\.nodes\.length > 0 \? renderNodes\(plan\.nodes, 0\) : E\('div', \{ className: 'bw-gn-empty' \}/, 'an empty workspace list explains itself')
   assert.match(text, /onConfirm\(kind, picked\.scope, picked\.parentId \|\| '', clean\)/, 'the picked node contributes a parent id, not a title path')
   assert.doesNotMatch(text, /picked\.path \+ '\/' \+ clean/, 'the name is not spliced into a path')
@@ -1980,7 +1960,7 @@ test('v0.47.0: new-group dialog picks a parent id and writes one group record', 
     'container rows come from the group records')
   assert.match(text, /parentId: id, label:/, 'picking a group means create INSIDE it, not beside it')
   assert.match(text, /children: groupChildNodes\(kind, scope, id\)/, 'nesting recurses by parent id')
-  assert.match(text, /const sessGroupNodesOf = \(workspaceId\) => groupChildNodes\('session', workspaceId, null\)/, 'session container walk is per workspace')
+  assert.ok(text.includes('hideFilteredSessionGroups(tree, tree, state, workspaceId, groupMemberIds.get(workspaceId))'))
   assert.match(text, /nodes: \[\.\.\.groups, \{ id: '@top', scope: '', parentId: '', label: t\('group\.new\.independent'\), kind: 'new', children: \[\] \}\]/,
     'the dedicated top-level row exists and trails the containers')
   assert.match(text, /const groups = treeView \? wsGroupNodesOf\(\) : \[\]/, 'the workspace layer lists group rows only')
@@ -2229,7 +2209,7 @@ test('leading seat: workspace-tree rows keep their title cell, including depth-z
   assert.match(text, /const renderSessionNode = \(view, workspaceId, depth\) => \{/)
   assert.match(text, /if \(open\) out\.push\(\.\.\.renderSessionNode\(group, workspaceId, groupDepth\)\)/)
   assert.match(text, /for \(const s of view\.sessions\) out\.push\(renderSessionRow\(s, depth, workspaceId\)\)/)
-  assert.match(text, /const out = renderSessionNode\(hideFilteredSessionGroups\(limitedTree, fullTree, getGroupState\(\), id, workspace\.sessionIds\), id, depth\)/)
+  assert.match(text, /const out = renderSessionNode\(hideFilteredSessionGroups\(limitedTree, fullTree, getGroupState\(\), id, groupMemberIds\.get\(id\)\), id, depth\)/)
   assert.match(text, /return ordered\.map\(\(s\) => renderSessionRow\(\{ \.\.\.s, leaf: s\.title \}, 0, undefined, ownerIndex\.get\(s\.id\)\)\)/)
   assert.match(text, /for \(const s of visible\) rows\.push\(renderSessionRow\(s, 0\)\)/)
   assert.doesNotMatch(text, /className: 'bw-row-icon bw-leading-seat'/)
@@ -3293,6 +3273,7 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     const countSessionTree = node => node.sessions.length
     const buildSessionTree = sessions => ({ sessions, groups: [] })
     const getGroupState = () => ({})
+    const groupMemberIds = new Map()
     const hideFilteredSessionGroups = tree => tree
     const sessionGroupOrderMap = {}, sessionGroupOpen = () => true
     const renderSessionRow = node => node.title
@@ -3377,6 +3358,7 @@ test('v0.48.0: session position places own sessions before or after nested works
     const countSessionTree = node => node.sessions.length
     const buildSessionTree = sessions => ({ sessions, groups: [] })
     const getGroupState = () => ({})
+    const groupMemberIds = new Map()
     const hideFilteredSessionGroups = tree => tree
     const sessionGroupOrderMap = {}, sessionGroupOpen = () => true
     const renderSessionRow = node => node.title

@@ -670,6 +670,25 @@ test('resize grip is square and symmetrically inset from right and bottom inner 
   assert.equal(Number(end[1]), Number(bot[1]), 'right inset equals bottom inset so grip is not skewed down/left')
   assert.ok(m.includes('width:12px;height:12px'), 'square container')
   assert.ok(source.includes("viewBox: '0 0 12 12'"), 'square viewBox')
+  // Geometric non-overlap proof (user m03088: grip overlapped last pill 'DSH'):
+  // pills sit at >= (border 1 + padding-inline 5) = 6px from outer right and >= 7px from outer bottom.
+  const inset = Number(end[1])
+  const unit = 12
+  const segs = [...source.matchAll(/E\('path', \{ d: 'M([\d.]+) ([\d.]+)L([\d.]+) ([\d.]+)' \}\)/g)].slice(0, 3)
+  assert.equal(segs.length, 3, 'three grip line paths')
+  for (const s of segs) {
+    const [x1, y1, x2, y2] = s.slice(1).map(Number)
+    const pts = [[x1, y1], [x2, y2]]
+    for (let t = 0; t <= 20; t += 1) {
+      const f = t / 20
+      const x = pts[0][0] + f * (pts[1][0] - pts[0][0])
+      const y = pts[0][1] + f * (pts[1][1] - pts[0][1])
+      const u = inset + (unit - x) // distance from outer right border
+      const v = inset + (unit - y) // distance from outer bottom border
+      assert.ok(!(u > 6 && v > 7), 'grip stroke never enters last pill rect (u=' + u.toFixed(2) + ', v=' + v.toFixed(2) + ')')
+      assert.ok(u > 1.2 && v > 1.2, 'grip stroke stays clear inside 1px outer border')
+    }
+  }
 })
 
 test('short status labels render dual MID/TINY spans with full labels on aria-label while off keeps single span', () => {

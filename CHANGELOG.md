@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.61.1 — 2027-01-01
+
+**fix**
+- **右下角手柄与末行胶囊文字轻微重叠修正（用户 m03086/m03088「稍微有点重叠,能不能再往外面靠一些」）**：
+  - 原因：v0.60.3 将手柄定为 `inset-inline-end:3px;bottom:3px` 后虽然关于角平分线对称，但长斜线的左上端伸进了最后一行右侧胶囊的矩形范围（胶囊右缘距外右边约 `1px 边框 + 5px padding = 6px`、底缘距外底边约 `1px + 6px = 7px`，斜纹延伸进了 `u>6 且 v>7` 的胶囊内部），导致手柄压到末行 `DSH` 等胶囊的右下角。
+  - 修复：手柄外移贴合角部 `inset-inline-end:1px;bottom:1px`（仍保持右/底 inset 相等对称、容器 `12×12` 正方形），SVG 三条平行 45° 线改为更靠角尖的 `M3.5 11L11 3.5`、`M6 11L11 6`、`M8.5 11L11 8.5`，`stroke-width` 调为 `1.2`，整组斜线完整落在胶囊矩形之外的 L 形角落间隙里，不压胶囊也不压外框线。
+  - 验证：`tests/tab-extras.mjs` 新增手柄斜线逐点采样几何断言（不得进入距外右 >6px 且距外底 >7px 的胶囊区域，且距外框内缘 >1.2px），`npm test` 264 项（263 pass / 0 fail / 1 skip）全绿；Playwright DPR=1.25 真渲染 10 倍放大确认斜纹与左侧胶囊完全分离。
+  - Release: https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.61.1
+
 ## v0.61.0 — 2027-01-01
 
 **feat**

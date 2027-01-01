@@ -1350,7 +1350,7 @@ window.__ModuleLoader__.load({
 
     const createViewStore = () => storeKit.defineStore({
       // Hydration replaces this record, so selectors also supply missing defaults.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       persist: 'dsh.betterWorkspace.view.v1',
       actions: {
         setExpanded: (d, key, value) => { if (!d.expanded) d.expanded = {}; d.expanded[key] = value },
@@ -4239,6 +4239,18 @@ window.__ModuleLoader__.load({
       return primaryStatusOf(sessionStatusesOf(displayed)).state
     }
 
+    // One status lamp per workspace tab: failure first, then pending, running
+    // and unread completion. The values are the official StateDot states.
+    const TAB_LIGHT_RANK = { error: 4, warning: 3, ongoing: 2, done: 1 }
+    const tabLightStateOfRows = (rows) => {
+      let best = null
+      for (const row of rows || []) {
+        const state = filterStateOf(row)
+        if ((TAB_LIGHT_RANK[state] || 0) > (TAB_LIGHT_RANK[best] || 0)) best = state
+      }
+      return best
+    }
+
     const workspaceTabPrefix = 'workspace:'
     const groupHasMembers = group => group.workspaces.length > 0 || group.folders.some(groupHasMembers)
     const workspaceTabsOf = (tree, parents, t) => {
@@ -4289,7 +4301,7 @@ window.__ModuleLoader__.load({
     // Match within the tab, count attention across statuses, then page only visible content hits.
     const statusProjection = (scope, visibleRows, filter, loose = [], search) => {
       const rows = new Map()
-      const counts = { unread: 0, pending: 0 }
+      const counts = { unread: 0, pending: 0, running: 0, failed: 0 }
       let contentCount = 0
       const select = (sessions, workspace) => {
         const all = filter === 'all'
@@ -4302,7 +4314,9 @@ window.__ModuleLoader__.load({
           if (!search && all && !row.pending && !row.completed) continue
           const state = filterStateOf(row)
           if (state === statusFilters.unread) counts.unread++
-          if (state === statusFilters.pending) counts.pending++
+          else if (state === statusFilters.pending) counts.pending++
+          else if (state === statusFilters.running) counts.running++
+          else if (state === statusFilters.failed) counts.failed++
           if (!all && state !== statusFilters[filter]) continue
           if (contentOnly && ++contentCount > search.limit) continue
           if (search || !all) result.push(row)
@@ -4345,7 +4359,7 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, counts = {}, setStatus, panelId, filterRef, clearOver }) {
+    function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, counts = {}, setStatus, panelId, filterRef, clearOver, showTabs = true, showBar = true, tabLights, showTabLights = true, showStatusLights = true }) {
       const modes = ['tree', 'flat'].map(value => {
         const name = t('tabs.' + value)
         const glyph = icon(value === 'tree' ? 'IconWorkspaceTreeOutlineRegular' : 'IconFlatListOutlineRegular', 16)
@@ -4377,10 +4391,11 @@ window.__ModuleLoader__.load({
         onDragOver: event => { event.stopPropagation(); clearOver() },
         onDrop: event => { event.preventDefault(); event.stopPropagation(); clearOver() },
       },
-        tabs.length ? E('div', { className: 'bw-tabs', role: 'group', 'aria-label': byWorkspace ? t('title') : t('tabs.groups') },
+        showTabs && tabs.length ? E('div', { className: 'bw-tabs', role: 'group', 'aria-label': byWorkspace ? t('title') : t('tabs.groups') },
           tabs.map(({ id, name, path, drop }) => {
             const active = id === current
             const hint = path ? name + '\n' + path : name
+            const light = showTabLights && tabLights ? tabLights[id] : null
             return E(ui.Pill || 'button', {
               key: id, className: 'bw-tab', 'aria-pressed': active, 'aria-description': path || undefined,
               title: typeof ui.Tooltip === 'function' ? undefined : hint,
@@ -4388,9 +4403,11 @@ window.__ModuleLoader__.load({
               onClick: () => select(id), ...(drop ? dropProps(id, name) : {}),
             }, typeof ui.Tooltip === 'function'
               ? toolbarHint(hint, E('span', null, name), { onlyWhenClipped: !path })
-              : E('span', null, name))
+              : E('span', null, name),
+            light && typeof ui.StateDot === 'function'
+              ? E(ui.StateDot, { className: 'bw-tab-light', state: light, size: 9 }) : null)
           })) : null,
-        E('div', { className: 'bw-view-switch' },
+        showBar ? E('div', { className: 'bw-view-switch' },
           typeof ui.SegmentedTabs === 'function'
             ? E(ui.SegmentedTabs, { label: t('tabs.layout'), className: 'bw-layout', items: modes, size: 'sm', value, onChange: layout })
             : E(SegGroup, { label: t('tabs.layout'), value, options: modes.map(m => [m.value, m.label]), onPick: layout }),
@@ -4406,10 +4423,10 @@ window.__ModuleLoader__.load({
                 onClick: () => { if (!active) setStatus(key) },
                 onKeyDown: event => walkStatus(event, index),
               }, toolbarHint(hint, E('span', { className: 'bw-status-text' }, name), { onlyWhenClipped: !count }),
-              count && typeof ui.StateDot === 'function'
+              showStatusLights && count && typeof ui.StateDot === 'function'
                 ? E(ui.StateDot, { className: 'bw-status-light', state: statusFilters[key], size: 10 }) : null)
             })),
-        ),
+        ) : null,
       )
     }
 
@@ -4528,6 +4545,30 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // Settings illustration for the two sidebar helper rows (v0.59.0): a
+    // static mock of the real controls so the switches below clearly identify
+    // what can be hidden on its own.
+    function FiltersPreview({ part, t }) {
+      const tabs = part === 'tabs'
+      return E('div', { className: 'bw-filters-preview', 'aria-hidden': 'true' },
+        tabs
+          ? E('div', { className: 'bw-tabs' },
+            E('span', { className: 'bw-filters-preview-tab bw-filters-preview-on' }, t('tabs.all')),
+            E('span', { className: 'bw-filters-preview-tab' }, t('tabs.groups')),
+            E('span', { className: 'bw-filters-preview-tab' }, t('tabs.ungrouped')))
+          : E('div', { className: 'bw-view-switch' },
+            E('div', { className: 'bw-filters-preview-layout' },
+              E('span', { className: 'bw-filters-preview-layout-item bw-filters-preview-on' }, icon('IconWorkspaceTreeOutlineRegular', 14) || t('tabs.tree')),
+              E('span', { className: 'bw-filters-preview-layout-item' }, icon('IconFlatListOutlineRegular', 14) || t('tabs.flat'))),
+            E('div', { className: 'bw-status-filter' },
+              ['all', 'unread', 'pending', 'running', 'failed'].map((key, index) =>
+                E('span', {
+                  key,
+                  className: index === 0 ? 'bw-filters-preview-status bw-filters-preview-on' : 'bw-filters-preview-status',
+                }, t('tabs.' + key))))),
+      )
+    }
+
     function ResetSetting({ label, onReset, plugin, t }) {
       const action = plugin ? t('settings.resetPlugin') : t('settings.resetDsh')
       return toolbarHint(action, E('button', {
@@ -4551,6 +4592,10 @@ window.__ModuleLoader__.load({
 
       const statusPulse = prefs.statusPulse === true
       const rowActions = prefs.rowActions !== false
+      const workspaceTabs = prefs.workspaceTabs !== false
+      const filterBar = prefs.filterBar !== false
+      const filterStatusLights = prefs.filterStatusLights !== false
+      const tabStatusLights = prefs.tabStatusLights !== false
       const autoStyle = prefs.autoStyle === true
       // Progressive listing quota: 0 = unlimited.
       const sessionLimit = normalizeSessionLimit(prefs.sessionLimit)
@@ -4602,9 +4647,12 @@ window.__ModuleLoader__.load({
         setting(label, E(SegGroup, { label, value, options, onPick, disabled: !!disabled }), hint, defaults)
 
       const treePanel = E(React.Fragment, null,
-        toggleSetting(t('settings.workspaceTabs'), prefs.workspaceTabs !== false,
+        toggleSetting(t('settings.workspaceTabs'), workspaceTabs,
           value => setPref('workspaceTabs', value), t('settings.workspaceTabs.hint'),
-          reset(() => setPref('workspaceTabs', true), true)),
+          { ...reset(() => setPref('workspaceTabs', false)), body: E(FiltersPreview, { part: 'tabs', t }) }),
+        toggleSetting(t('settings.filterBar'), filterBar,
+          value => setPref('filterBar', value), t('settings.filterBar.hint'),
+          { ...reset(() => setPref('filterBar', false)), body: E(FiltersPreview, { part: 'bar', t }) }),
         segSetting(t('settings.groupBy'), groupBy, [
           ['workspace', t('viewOptions.byWorkspace')],
           ['workspace-tree', t('viewOptions.byWorkspaceTree')],
@@ -4683,6 +4731,12 @@ window.__ModuleLoader__.load({
         toggleSetting(t('settings.statusPulse'), statusPulse,
           value => setPref('statusPulse', value), t('settings.statusPulse.hint'),
           reset(() => setPref('statusPulse', false))),
+        toggleSetting(t('settings.tabStatusLights'), tabStatusLights,
+          value => setPref('tabStatusLights', value), t('settings.tabStatusLights.hint'),
+          reset(() => setPref('tabStatusLights', false))),
+        toggleSetting(t('settings.filterStatusLights'), filterStatusLights,
+          value => setPref('filterStatusLights', value), t('settings.filterStatusLights.hint'),
+          reset(() => setPref('filterStatusLights', false))),
         segSetting(t('settings.density'), density,
           ['compact', 'comfortable', 'roomy'].map((mode) => [mode, t('settings.density.' + mode)]),
           value => setPref('density', value), t('settings.density.hint'),
@@ -5268,6 +5322,9 @@ window.__ModuleLoader__.load({
       // official folder-only view and hides that layer (the group button too).
       const workspaceSlash = workspaceGroupMode !== 'disk'
       const tabsEnabled = prefsMap.workspaceTabs !== false
+      const filterBarEnabled = prefsMap.filterBar !== false
+      const filterStatusLightsEnabled = prefsMap.filterStatusLights !== false
+      const tabStatusLightsEnabled = prefsMap.tabStatusLights !== false
       const previousLayout = useStore ? useStore(s => s.treeLayout) : undefined
       const [workspaceTab, setWorkspaceTab] = React.useState('all')
       const [statusFilter, setStatusFilter] = React.useState('all')
@@ -6169,15 +6226,41 @@ window.__ModuleLoader__.load({
       }, [groups, stylingMap])
 
       const searching = normalizedQuery !== ''
-      const showFilters = tabsEnabled
       const tabs = React.useMemo(() => tabsEnabled ? workspaceTabsOf(tree, diskParentMap, t) : [], [tabsEnabled, tree, diskParentMap, t])
+      const showTabs = tabsEnabled && tabs.length > 0
+      const showBar = filterBarEnabled
+      const showFilters = showTabs || showBar
       const selectedTab = tabs.some(tab => tab.id === workspaceTab) ? workspaceTab : 'all'
-      const activeTab = showFilters ? selectedTab : 'all'
-      const activeStatus = showFilters ? statusFilter : 'all'
+      const activeTab = tabsEnabled ? selectedTab : 'all'
+      const activeStatus = filterBarEnabled ? statusFilter : 'all'
       const filtering = searching || activeStatus !== 'all'
       const scoped = React.useMemo(() => workspaceScope(tree, activeTab, diskParentMap), [tree, activeTab, diskParentMap])
       const ageVisible = workspace => filterSessionsByAge(sessionsOf(workspace), sessionAgeDays, currentId, searching)
       const loose = filterSessionsByAge(ungrouped, sessionAgeDays, currentId, searching)
+      // Workspace/group tab lamps aggregate every session under the tab; the
+      // tab row stays visible, so search does not hide an active state.
+      const tabLights = (() => {
+        if (!tabsEnabled || !tabStatusLightsEnabled || tabs.length === 0) return {}
+        const byWorkspace = new Map()
+        for (const workspace of items || []) {
+          const state = tabLightStateOfRows(ageVisible(workspace))
+          if (state) byWorkspace.set(workspace.workspaceId, state)
+        }
+        const pick = (state, best) => (TAB_LIGHT_RANK[state] || 0) > (TAB_LIGHT_RANK[best] || 0) ? state : best
+        const lights = {}
+        for (const tab of tabs) {
+          let best = null
+          if (tab.id === 'all') {
+            for (const state of byWorkspace.values()) best = pick(state, best)
+          } else {
+            const scope = workspaceScope(tree, tab.id, diskParentMap)
+            if (scope.ids) for (const id of scope.ids) best = pick(byWorkspace.get(id), best)
+            else for (const state of byWorkspace.values()) best = pick(state, best)
+          }
+          if (best) lights[tab.id] = best
+        }
+        return lights
+      })()
       const contentHitMap = new Map(remoteSearch.items.map(item => [item.sessionId, item]))
       const search = searching ? { query: normalizedQuery, hits: contentHitMap, limit: searchPage.limit } : null
       const projection = showFilters || searching ? statusProjection(scoped, ageVisible, activeStatus, loose, search) : null
@@ -6200,9 +6283,12 @@ window.__ModuleLoader__.load({
       const visibleLoose = projection ? projection.unowned : loose
       const resetFilters = () => { clearSelection(); setWorkspaceTab('all'); setStatusFilter('all') }
       React.useEffect(() => {
-        if (!tabsEnabled) { setWorkspaceTab('all'); setStatusFilter('all') }
+        if (!tabsEnabled) setWorkspaceTab('all')
         else if (selectedTab !== workspaceTab) setWorkspaceTab(selectedTab)
       }, [tabsEnabled, selectedTab, workspaceTab])
+      React.useEffect(() => {
+        if (!filterBarEnabled) setStatusFilter('all')
+      }, [filterBarEnabled])
       React.useLayoutEffect(() => {
         if (treeRef.current) treeRef.current.scrollTop = 0
       }, [activeTab, activeStatus, groupBy, normalizedQuery])
@@ -8978,6 +9064,7 @@ window.__ModuleLoader__.load({
         ),
         showFilters ? E(WorkspaceFilters, {
           t, tabs, filterRef, current: activeTab, panelId, flat: groupBy === 'flat', status: activeStatus, counts: projection.counts,
+          showTabs, showBar, tabLights, showTabLights: tabStatusLightsEnabled, showStatusLights: filterStatusLightsEnabled,
           select: id => { if (id !== activeTab) { clearSelection(); setWorkspaceTab(id) } },
           layout: mode => actions.setGroupBy(mode === 'flat' ? 'flat' : branchLayout),
           setStatus: value => { clearSelection(); setStatusFilter(value) },

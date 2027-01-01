@@ -8,8 +8,8 @@
 
 ## 环境与工具
 
-- **侧栏快捷筛选**：`prefs.workspaceTabs !== false` 时，以可见顶层显式组或其子组是否实际包含工作区为准。有成员显示「全部 / 顶层组 / 未分组」；否则显示「全部 / 顶层工作区」，仅空组不触发分组模式。工作区标签按稳定 ID 选中，标题随重命名更新，包含磁盘子树，不接受移组拖放。树形、平铺、按工作区视图与状态灯共用范围。筛选不写分组、标题、折叠或手动顺序，搜索沿用当前范围、布局与状态，正文分页只对范围内的命中计数；新会话选择器始终能看到全部工作区。平铺切回树形需记住上次树布局。
-- **状态优先级**：按 `sessionStatusesOf` 第一项筛选，待处理（授权、提问、计划审核）优先于运行和子代理，随后是 `completionUnread` 对应的成功或失败提醒。归档会话不显示未读。状态筛选保留并临时展开命中路径，不受预览数量限制。
+- **侧栏快捷筛选**：`prefs.workspaceTabs !== false` 时，以可见顶层显式组或其子组是否实际包含工作区为准。有成员显示「全部 / 顶层组 / 未分组」；否则显示「全部 / 顶层工作区」，仅空组不触发分组模式。工作区标签按稳定 ID 选中，标题随重命名更新，包含磁盘子树，不接受移组拖放。`prefs.filterBar !== false` 单独控制布局切换（树形/平铺）与会话状态筛选条；两者默认开启、各自独立隐藏，关闭一个不影响另一个；设置页 reset 写 `false`（还原 DSH 原生默认），状态筛选仅在筛选条开启时生效。树形、平铺、按工作区视图与状态灯共用范围。筛选不写分组、标题、折叠或手动顺序，搜索沿用当前范围、布局与状态，正文分页只对范围内的命中计数；新会话选择器始终能看到全部工作区。平铺切回树形需记住上次树布局。`.bw-tabs` 与 `.bw-view-switch` 共用仅描边外框（`border-l4`、无填充底色）；设置卡的两个示意预览复用真实控件的框样式（`FiltersPreview`）。
+- **状态优先级**：按 `sessionStatusesOf` 第一项筛选，待处理（授权、提问、计划审核）优先于运行和子代理，随后是 `completionUnread` 对应的成功或失败提醒。归档会话不显示未读。状态筛选保留并临时展开命中路径，不受预览数量限制。状态筛选四个非「全部」项只要有对应会话就在右上角显示官方 `StateDot`（未读 `done` 绿、待处理 `warning` 琥珀、进行中 `ongoing` 旋转环、失败 `error` 红），计数由 `statusProjection` 的 `counts` 统计；`prefs.filterStatusLights !== false` 控制这些灯（默认开，reset 写 `false`）。工作区 / 分组标签状态灯 `prefs.tabStatusLights !== false`（默认开，reset 写 `false`）聚合该标签范围内所有工作区的会话，按**失败(error) > 待处理(warning) > 进行中(ongoing) > 未读(done)** 只显示最高优先级的一盏 (`tabLightStateOfRows` + `TAB_LIGHT_RANK`)；`all` 标签聚合全部工作区，空结果不亮灯。
 
 - GitHub 操作一律用 gh(已认证 KannaKuron);git 走本地代理(端点见工作区总纲 AGENTS.md),偶发 TLS EOF 原样重试。
 - **本机启动 dsh 必须用 Homebrew node,不要用自带 runtime node(v0.23.0 实测)**:`/Users/kanna/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node` 是 Developer ID + hardened runtime 签名,而 `node-addon-require-builtin` 的 prebuilt 是 adhoc 签名 ⇒ `dlopen` 报 *mapping process and mapped file (non-platform) have different Team IDs*,`dsh web` 直接 fatal `No usable native binding found`。用 `PATH=/opt/homebrew/bin:/opt/homebrew/opt/node@24/bin:/usr/bin:/bin`(ad-hoc 签名的 node)即可。另一条等价路径是打包版 Electron 当宿主(`ELECTRON_RUN_AS_NODE=1 "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" /opt/homebrew/bin/dsh ...`,桌面端就是这么起的,带 `--expose-internals`)。

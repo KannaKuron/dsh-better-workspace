@@ -3,6 +3,18 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## 未发布
+
+**类型**：feat / fix · 独立显示开关、设置示意与状态灯
+
+- feat：侧栏顶部的「工作区分组标签」与「布局与状态筛选条」（树形 / 平铺切换 + 会话状态筛选）拆成两个独立设置，默认开启，可分别隐藏；设置页 reset 写 `false`，还原为 DSH 原生默认。旧快照缺 `filterBar` 时按默认开启读取；`bw-tabs` 与 `bw-view-switch` 各自只在对应开关开启时渲染。
+- feat：设置页为上述两项各绘制一幅与真实控件一致的静态示意图（`FiltersPreview`，复用 `.bw-tabs` / `.bw-view-switch` 外框样式），直观标出可单独关闭的是哪一行。
+- style：`.bw-tabs` 去掉浅灰填充底色，改为与 `.bw-view-switch` 相同的仅描边外框（`border-l4`、同内边距、圆角），两块顶部区域风格统一；预览同步继承该样式。
+- fix：状态筛选的「未读 / 待处理 / 进行中 / 失败」只要有对应会话就在右上角显示官方 StateDot 状态灯（未读 `done` 绿、待处理 `warning` 琥珀、进行中 `ongoing` 旋转环、失败 `error` 红）；此前 `statusProjection.counts` 只统计未读与待处理，导致「进行中」「失败」永远无灯。
+- feat：工作区 / 分组标签右上角显示该标签下会话的最高优先级状态灯（失败 > 待处理 > 进行中 > 未读），`all` 标签聚合全部工作区、空结果不亮灯；新增「工作区标签状态灯」「状态筛选灯」两个外观设置（默认开，`prefs.tabStatusLights` / `prefs.filterStatusLights`，reset 写 `false`）。
+- docs：README / README_EN / AGENTS.md 同步当前行为。
+- 验证：`npm test` 244 项、239 通过；4 项失败为 Windows 本机既有环境问题（路径分隔符 ×2、缺 `zod` 导致标题来源投影 ×2，改动前的基线同样 4 项失败），新增 6 项测试全部通过；`node --check` ×3 与 `git diff --check` 通过。Windows 隔离 `DSH_HOME` + 独立端口 39714（桌面 runtime CLI，dsh 0.4.1-alpha.1）+ Playwright 1.61.1 / Chrome 真机验证：设置页出现两个带示意的开关与两个状态灯开关；关闭「布局与状态筛选条」只隐藏底部条、保留标签行，关闭「工作区分组标签」后标签行消失、单独重开标签也正常；两个 reset 均还原为关（DSH 原生默认）；向标签注入 9px 状态点测得位于右上 (-4px, -3px)；0 pageerror / 0 console error。限制：隔离实例没有真实运行 / 待处理 / 失败会话，状态灯亮起条件与标签优先级由单测覆盖（并做标签灯定位注入验证），未对真实会话灯光做端到端观测；本机为 Windows，未在 macOS 复验。
+
 ## v0.58.0 — 2026-12-31
 
 **类型**：feat / fix · 原生默认设置与工作区搜索（[Release](https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.58.0)）

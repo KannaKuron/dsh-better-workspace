@@ -64,7 +64,7 @@ function settings(tab, state, hostWrites) {
   const render = new Function('React', 'scopeSet', 'storeKit', [
     'const E = (type, props, ...children) => ({ type, props, children })',
     'const StyleNode = () => null, SettingsTabList = 1, ToggleSwitch = 2, SegGroup = 3, BTN = 4',
-    'const AppearanceControls = 5, HighlightPreview = 6, STROKE_MAX = 2',
+    'const AppearanceControls = 5, HighlightPreview = 6, FiltersPreview = 7, STROKE_MAX = 2',
     section('const workspaceSlashOf =', 'function SessionLimitField('),
     section('function SessionLimitField(', 'const nativeViewDefaults ='),
     section('const DEFAULT_APPEARANCE =', 'const mergeAppearance ='),
@@ -86,13 +86,13 @@ function settings(tab, state, hostWrites) {
 test('per-setting reset clears only the chosen override and follows changed DSH defaults', () => {
   const state = view.init()
   Object.assign(state, { groupBy: 'flat', orderBy: 'manual', archivedFilter: 'only', sessionPosition: 'before' })
-  Object.assign(state.prefs, { sessionLimit: 0, countActiveSessions: true, workspaceTabs: false, statusPulse: true })
+  Object.assign(state.prefs, { sessionLimit: 0, countActiveSessions: true, workspaceTabs: true, filterBar: true, tabStatusLights: true, filterStatusLights: true, statusPulse: true })
   state.workspaceArchivedFilters.a = 'show'
   const writes = []
   const tree = settings('tree', state, writes)
   const interaction = settings('interaction', state, writes)
   const appearance = settings('appearance', state, writes)
-  assert.deepEqual([tree.size, interaction.size, appearance.size], [9, 5, 7])
+  assert.deepEqual([tree.size, interaction.size, appearance.size], [10, 5, 9])
   tree.get('settings.groupBy').onReset()
   assert.equal(view.resolvedView(state, defaults).groupBy, defaults.groupBy)
   assert.equal(view.resolvedView(state, next).groupBy, next.groupBy)
@@ -101,7 +101,13 @@ test('per-setting reset clears only the chosen override and follows changed DSH 
   tree.get('settings.sessionLimit').onReset()
   assert.equal(state.prefs.sessionLimit, 'dsh')
   assert.equal(state.prefs.countActiveSessions, true)
-  assert.equal(tree.get('settings.workspaceTabs').plugin, true)
+  assert.equal(tree.get('settings.workspaceTabs').plugin, false)
+  assert.equal(tree.get('settings.filterBar').plugin, false)
+  tree.get('settings.workspaceTabs').onReset()
+  assert.equal(state.prefs.workspaceTabs, false)
+  assert.equal(state.prefs.filterBar, true)
+  tree.get('settings.filterBar').onReset()
+  assert.equal(state.prefs.filterBar, false)
   interaction.get('settings.orderBy').onReset()
   interaction.get('settings.archivedFilter').onReset()
   interaction.get('viewOptions.sessionPosition').onReset()
@@ -112,5 +118,11 @@ test('per-setting reset clears only the chosen override and follows changed DSH 
   assert.deepEqual(writes, [])
   appearance.get('settings.statusPulse').onReset()
   assert.deepEqual(writes, [['statusPulse', false]])
+  assert.equal(appearance.get('settings.tabStatusLights').plugin, false)
+  assert.equal(appearance.get('settings.filterStatusLights').plugin, false)
+  appearance.get('settings.tabStatusLights').onReset()
+  appearance.get('settings.filterStatusLights').onReset()
+  assert.equal(state.prefs.tabStatusLights, false)
+  assert.equal(state.prefs.filterStatusLights, false)
   assert.equal(state.prefs.workspaceTabs, false)
 })

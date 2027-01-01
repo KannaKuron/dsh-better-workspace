@@ -19,7 +19,7 @@ const logic = new Function('storeKit', [
   block('const shellText =', 'const officialLabel ='),
   block('const sessionStatusLabels =', 'const PULSE_RANK ='),
   block('const statusFilters =', 'function WorkspaceFilters('),
-  'return { buildTree, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore }',
+  'return { buildTree, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore, tabLightStateOfRows, TAB_LIGHT_RANK }',
 ].join('\n'))({ defineStore: x => x })
 const { buildTree, workspaceScope, statusProjection, tabMoveOf } = logic
 
@@ -87,7 +87,7 @@ test('disk descendants stay in scope and drive lights in nested and single-level
     assert.deepEqual(scope.level.seq.map(item => item.entry.workspaceId), top)
     const rows = w => w.workspaceId === 'a' ? [] : w.workspaceId === 'grand' ? [{ completed: true }] : [{ pending: 'question' }]
     const view = statusProjection(scope, rows, 'pending', [{ completed: true }])
-    assert.deepEqual(view.counts, { unread: 1, pending: 1 })
+    assert.deepEqual(view.counts, { unread: 1, pending: 1, running: 0, failed: 0 })
     assert.deepEqual(view.unowned, [])
     assert.deepEqual(view.rows.get('child'), [{ pending: 'question' }])
     assert.ok(!view.rows.has('b'))
@@ -127,13 +127,14 @@ test('search keeps the selected disk subtree, status and content budget in tree 
   assert.deepEqual(narrow.rows.get('grand'), rows.grand)
   assert.equal(narrow.rows.has('b'), false)
   assert.deepEqual(narrow.unowned, [])
-  assert.deepEqual(narrow.counts, { unread: 1, pending: 3 })
+  assert.deepEqual(narrow.counts, { unread: 1, pending: 3, running: 0, failed: 0 })
   assert.equal(narrow.contentCount, 2)
   const all = run('all', { ...query, limit: 20 })
   assert.deepEqual(all.rows.get('b'), rows.b)
   assert.deepEqual(all.unowned, loose)
   assert.deepEqual(run('workspace:a', null).rows.get('a'), [rows.a[1]])
-  assert.ok(source.includes('const showFilters = tabsEnabled\n'))
+  assert.ok(source.includes('const showFilters = showTabs || showBar\n'))
+  assert.ok(source.includes('const filterBarEnabled = prefsMap.filterBar !== false'))
   assert.ok(source.includes('filterRef.current?.contains(event.target)'))
   assert.ok(!source.includes("const searchUngrouped = ungrouped.filter"))
 })
@@ -204,6 +205,7 @@ test('layout switch remembers tree variant; opt-out persists without changing di
   const { init, actions } = logic.createViewStore()
   const d = init()
   assert.equal(d.prefs.workspaceTabs, true)
+  assert.equal(d.prefs.filterBar, true)
   actions.setExpanded(d, 'wg_q', false)
   actions.setGroupBy(d, 'workspace')
   actions.setGroupBy(d, 'flat')
@@ -212,22 +214,59 @@ test('layout switch remembers tree variant; opt-out persists without changing di
   actions.setGroupBy(d, d.treeLayout)
   actions.setPref(d, 'workspaceTabs', false)
   assert.equal(d.prefs.workspaceTabs, false)
+  actions.setPref(d, 'filterBar', false)
+  assert.equal(d.prefs.filterBar, false)
   assert.deepEqual(d.expanded, { wg_q: false })
 })
 
-function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [], counts, current = 'all' } = {}) {
+function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [], counts, current = 'all', showTabs, showBar, tabLights, showTabLights, showStatusLights } = {}) {
   const E = (type, props, ...children) => ({ type, props, children })
   const component = new Function('E', 'ui', 'icon', 'SegGroup', 'toolbarHint',
     block('const statusFilters =', 'function SettingsTabList(') + '\nreturn WorkspaceFilters'
   )(E, ui, name => E(name, {}), 'SegGroup', (label, element) => element)
   const changes = []
-  const root = component({ t: key => key, tabs, current, flat, status, counts, panelId: 'list',
+  const root = component({ t: key => key, tabs, current, flat, status, counts, panelId: 'list', showTabs, showBar, tabLights, showTabLights, showStatusLights,
     dropProps: () => ({ onDrop() {} }), select: id => changes.push(['scope', id]),
     layout: value => changes.push(['layout', value]), setStatus: value => changes.push(['status', value]) })
   const [groups, row] = root.children
-  const [layout, choices] = row.children
-  return { groups, layout, choices, radios: choices.children[0], changes }
+  const [layout, choices] = row ? row.children : []
+  return { groups, row, layout, choices, radios: choices ? choices.children[0] : [], changes }
 }
+
+test('workspace tabs and the layout/status bar hide independently', () => {
+  const ui = { SegmentedTabs() {}, Pill() {} }
+  const tabs = [{ id: 'all', name: 'All' }]
+  const tabsOnly = renderFilters({ ui, tabs, showBar: false })
+  assert.ok(tabsOnly.groups, 'the tab row survives when the lower bar is hidden')
+  assert.equal(tabsOnly.row, null, 'the lower bar is absent')
+  const barOnly = renderFilters({ ui, showTabs: false })
+  assert.equal(barOnly.groups, null, 'the tab row is absent')
+  assert.ok(barOnly.row, 'the lower bar survives when tabs are hidden')
+  assert.equal(barOnly.row.props.className, 'bw-view-switch')
+  const off = renderFilters({ ui, showTabs: false, showBar: false })
+  assert.equal(off.groups, null)
+  assert.equal(off.row, null)
+})
+
+test('browser gates workspace tabs and the status filter separately', () => {
+  const source = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8')
+  assert.ok(source.includes('const activeTab = tabsEnabled ? selectedTab : \'all\''))
+  assert.ok(source.includes('const activeStatus = filterBarEnabled ? statusFilter : \'all\''))
+  assert.ok(source.includes('if (!tabsEnabled) setWorkspaceTab(\'all\')'))
+  assert.ok(source.includes('if (!filterBarEnabled) setStatusFilter(\'all\')'))
+  assert.ok(source.includes('showTabs, showBar,'))
+  assert.ok(source.includes('const showFilters = showTabs || showBar'))
+})
+
+test('workspace tabs and the view switch share the outline-only frame style', () => {
+  const css = readFileSync(new URL('../src/client.styles.js', import.meta.url), 'utf8')
+  const tabs = css.match(/[.]bw-tabs\{[^}]*\}/)[0]
+  const view = css.match(/[.]bw-view-switch\{[^}]*\}/)[0]
+  assert.ok(tabs.includes('border:1px solid var(--dsw-alias-border-l4'))
+  assert.ok(view.includes('border:1px solid var(--dsw-alias-border-l4'))
+  assert.ok(!tabs.includes('background'))
+  assert.ok(!view.includes('background'))
+})
 
 test('workspace groups sit above independent icon layout and text status controls', () => {
   const ui = { SegmentedTabs() {}, Pill() {} }
@@ -260,38 +299,79 @@ test('attention lights count the whole tab even while another status is selected
   const project = (tab, filter) => statusProjection(workspaceScope(tree, tab), entry => sessions[entry.workspaceId] || [], filter, loose)
   for (const filter of ['all', 'pending', 'unread', 'running', 'failed']) {
     const result = project('wg_p', filter)
-    assert.deepEqual(result.counts, { unread: 1, pending: 2 })
+    assert.deepEqual(result.counts, { unread: 1, pending: 2, running: 1, failed: 1 })
     assert.deepEqual(result.unowned, [])
     if (filter === 'unread' || filter === 'pending') {
       assert.equal([...result.rows.values()].flat().length, result.counts[filter])
     }
   }
-  assert.deepEqual(project('wg_q', 'pending').counts, { unread: 1, pending: 0 })
-  assert.deepEqual(project('ungrouped', 'all').counts, { unread: 0, pending: 0 })
-  assert.deepEqual(project('all', 'running').counts, { unread: 3, pending: 3 })
+  assert.deepEqual(project('wg_q', 'pending').counts, { unread: 1, pending: 0, running: 0, failed: 0 })
+  assert.deepEqual(project('ungrouped', 'all').counts, { unread: 0, pending: 0, running: 0, failed: 0 })
+  assert.deepEqual(project('all', 'running').counts, { unread: 3, pending: 3, running: 1, failed: 1 })
   assert.deepEqual(project('all', 'unread').unowned, [loose[1]])
   sessions.grand[0].completed = false
   sessions.grand[1].pending = undefined
-  assert.deepEqual(project('wg_p', 'all').counts, { unread: 0, pending: 1 })
+  assert.deepEqual(project('wg_p', 'all').counts, { unread: 0, pending: 1, running: 1, failed: 1 })
   sessions.a.length = 0
-  assert.deepEqual(project('wg_p', 'all').counts, { unread: 0, pending: 0 })
+  assert.deepEqual(project('wg_p', 'all').counts, { unread: 0, pending: 0, running: 1, failed: 0 })
 })
 
-test('only unread and pending get host lights and accessible counts without extra focus targets', () => {
+test('every status with a count gets a host light and accessible count without extra focus targets', () => {
   const ui = { StateDot() {}, Pill() {} }
-  const counts = { unread: 2, pending: 3 }
+  const counts = { unread: 2, pending: 3, running: 4, failed: 1 }
   const { radios } = renderFilters({ counts, ui, status: 'pending' })
-  assert.deepEqual(radios.map(r => r.children[1]?.props.state), [undefined, 'done', 'warning', undefined, undefined])
-  for (const i of [1, 2]) {
+  assert.deepEqual(radios.map(r => r.children[1]?.props.state), [undefined, 'done', 'warning', 'ongoing', 'error'])
+  const expectedCounts = [undefined, 2, 3, 4, 1]
+  for (const i of [1, 2, 3, 4]) {
     const lamp = radios[i].children[1]
     assert.equal(lamp.type, ui.StateDot)
     assert.equal(lamp.props.className, 'bw-status-light')
     assert.equal(lamp.props.size, 10)
-    assert.equal(radios[i].props['aria-label'], radios[i].children[0].children[0] + ' (' + (i + 1) + ')')
+    assert.equal(radios[i].props['aria-label'], radios[i].children[0].children[0] + ' (' + expectedCounts[i] + ')')
   }
   assert.equal(radios.filter(r => r.props.tabIndex === 0).length, 1)
   assert.ok(renderFilters({ ui }).radios.every(r => r.children[1] === null))
   assert.ok(renderFilters({ counts }).radios.every(r => r.children[1] === null))
+  const hidden = renderFilters({ counts, ui, showStatusLights: false }).radios
+  assert.ok(hidden.every(r => r.children[1] === null), 'the switch hides every filter lamp')
+})
+
+test('workspace tab lamps pick the highest-priority status and can be hidden', () => {
+  assert.equal(logic.tabLightStateOfRows([]), null)
+  assert.equal(logic.tabLightStateOfRows([{ running: true }, { completed: true }]), 'ongoing')
+  assert.equal(logic.tabLightStateOfRows([{ completed: true }, { completed: true, failed: true }]), 'error')
+  assert.equal(logic.tabLightStateOfRows([{ running: true }, { pending: 'question' }]), 'warning')
+  assert.equal(logic.tabLightStateOfRows([{ completed: true, failed: true }, { pending: 'approval' }]), 'error')
+  assert.equal(logic.tabLightStateOfRows([{ completed: true }]), 'done')
+  assert.ok(logic.TAB_LIGHT_RANK.error > logic.TAB_LIGHT_RANK.warning)
+  assert.ok(logic.TAB_LIGHT_RANK.warning > logic.TAB_LIGHT_RANK.ongoing)
+  assert.ok(logic.TAB_LIGHT_RANK.ongoing > logic.TAB_LIGHT_RANK.done)
+
+  const ui = { SegmentedTabs() {}, Pill() {}, StateDot() {} }
+  const tabs = [{ id: 'all', name: 'All' }, { id: 'wg_p', name: 'P' }, { id: 'wg_q', name: 'Q' }]
+  const tabLights = { all: 'error', wg_p: 'ongoing' }
+  const { groups } = renderFilters({ ui, tabs, tabLights })
+  const pills = groups.children[0]
+  assert.equal(pills[0].children[1].type, ui.StateDot)
+  assert.equal(pills[0].children[1].props.state, 'error')
+  assert.equal(pills[0].children[1].props.className, 'bw-tab-light')
+  assert.equal(pills[1].children[1].props.state, 'ongoing')
+  assert.equal(pills[2].children[1], null, 'a tab without a light renders no dot')
+  const hidden = renderFilters({ ui, tabs, tabLights, showTabLights: false }).groups.children[0]
+  assert.ok(hidden.every(pill => pill.children[1] === null))
+})
+
+test('workspace tab lamps are persisted, default on and independently switchable', () => {
+  const { init } = logic.createViewStore()
+  const fresh = init()
+  assert.equal(fresh.prefs.tabStatusLights, true)
+  assert.equal(fresh.prefs.filterStatusLights, true)
+  assert.ok(source.includes('const tabStatusLightsEnabled = prefsMap.tabStatusLights !== false'))
+  assert.ok(source.includes('const filterStatusLightsEnabled = prefsMap.filterStatusLights !== false'))
+  assert.ok(source.includes('showTabLights: tabStatusLightsEnabled'))
+  assert.ok(source.includes('showStatusLights: filterStatusLightsEnabled'))
+  assert.ok(source.includes("reset(() => setPref('tabStatusLights', false))"))
+  assert.ok(source.includes("reset(() => setPref('filterStatusLights', false))"))
 })
 
 test('one outlined selector row keeps lights out of layout and respects reduced motion', () => {

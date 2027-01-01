@@ -24,6 +24,8 @@ dsh plugin --profile web add dsh-better-workspace
 
 Green means an unread success. Amber means a session needs your input. Hover for counts, or choose **Failed** to see unread failures.
 
+Status filters show a light when matching sessions exist (Running is a spinner, Failed is red), and each workspace / group tab shows one light for its highest-priority status (Failed > Pending > Running > Unread). Both sets of lights can be turned off separately in Appearance settings.
+
 Search keeps the selected tab and status. Choose **All** above the list to search every workspace without retyping.
 
 ## Organize your projects
@@ -38,7 +40,7 @@ Grouping doesn’t move files on disk. Deleting a group keeps its workspaces and
 
 A new session uses the previous session’s group in the same workspace when possible. Otherwise, it joins the only group or asks you to choose if there are several. Press `Esc` to skip.
 
-In **Plugins → Better Workspace → Tree & list**, you can turn off **Workspace group tabs** and **Group new sessions automatically** independently.
+In **Plugins → Better Workspace → Tree & list**, you can turn off **Workspace group tabs**, the **Layout and status filter bar**, and **Group new sessions automatically** independently. The first two are on by default; the reset arrow restores the native DSH default (off).
 
 ## Follow DSH defaults
 

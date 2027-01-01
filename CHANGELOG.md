@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.0.0 — 2027-01-02
+
+**fix**
+
+- **「排序方式 / 会话排序」只影响会话排序，不再改变工作区、分组或上方胶囊的顺序（用户 m01326 明确要求，与 DSH 原生一致）**：
+  - 根因：此前把会话排序选项 `orderBy === 'updated'`（最近更新）接到了工作区层——通过 `orderWorkspaceTreeByRecency` 重排整棵 `tree`（上方工作区 / 分组胶囊从 `tree` 派生所以跟着变）和平铺分支的 `flatWorkspaces`，同时用 `recencyReorderBlocked` 在「最近更新」下禁止了工作区 / 分组的同容器手动拖拽排序；此外拖动胶囊触发 `onTabReorderStart` 还会强写 `setOrderBy('manual')` 改掉会话排序设置。
+  - 对照 DSH 官方 `tree.ts` / `WorkspaceBrowser.tsx`：官方 `orderBy`（SessionOrderBy）只决定**会话**在工作区 / 平铺列表内的排列顺序，工作区顺序来自官方 registry / 手动序、分组顺序来自宿主持久化 group store。
+  - 修复：
+    - `tree` 恒等于 `buildTree(items, mode, wsFolders, folderOrderMap, groups)` 的手动 / 注册顺序，删除驱动工作区活动时间的 `workspaceActivityAt`；平铺工作区分支恒用 `const flatWorkspaces = items || []`——无论「排序方式」选哪个，工作区、分组和上方胶囊顺序都保持稳定不变。
+    - 删除 `recencyReorderBlocked` 及其在工作区 / 文件夹拖拽悬停与 drop 中的所有拦截（含文件夹边缘 drop 不再因 `orderBy === 'updated'` 拒绝），工作区与分组的拖拽排序在任何「排序方式」下都可用。
+    - `onTabReorderStart` 改为空操作：拖动工作区 / 分组胶囊**不再改动会话的排序方式设置**。
+    - 会话本身排序行为完整保留：工作区内会话与平铺会话列表在「最近更新」下仍按最近活跃时间从新到旧排列，置顶会话仍排前面。
+    - 设置页标签更名「**会话排序**」（`settings.orderBy` 与 `viewOptions.orderBy` 同步），21 门语言词典同步更新标签与说明（hint 明确写出「只影响会话排序，不影响工作区和分组顺序」）。
+- **修复高亮框之间太挤、几乎贴死的间距问题（用户 m01322 / m01324 反馈「两个中间这么挤，dsh 原生是有缝隙的」）**：
+  - 根因：会话行在外层被官方 `ui.HoverCard` 包了一层 `display: block` 的 `<span>`，而旧样式只写了 `.bw-list > .bw-row + .bw-row`（只匹配 `.bw-list` 的直接 `.bw-row` 子元素）——中间隔着 `<span>` 时选择器完全匹配不上，相邻高亮行的 `margin-top` 变成 0，灰色高亮块直接首尾贴死。
+  - 对照官方 `WorkspaceBrowser.module.css` 原生规则（`.groupSection > * { margin-top: 2px }`，32px 行高配 2px 缝隙 = 34px 行距），改为 `.bw-tree .bw-list > * + * { margin-top: 2px }`（匹配列表任意相邻直接子节点，无论是否包在 HoverCard 里），所有密度模式下相邻行之间都有稳定 2px 可见缝隙。
+- **验证记录**：
+  - `npm test` 279 项全绿（278 pass / 0 fail / 1 skip）：新增 `tests/orderby-session-only.mjs` 断言 `BetterBrowser` 内零工作区 recency 重排 / 零拖拽拦截 / 拖胶囊不改会话 `orderBy`、会话仍按 `orderBy` 排，以及新行距 CSS 选择器生效；更新 `tests/smoke.mjs` 中原工作区 recency 接线断言为反向断言。
+  - 真实 Chromium（官方 `StateDot.module.css` + 插件 `CSS_TEXT`）按真实 DOM（`.bw-list` 内放 `<span style='position:relative;display:block'>` HoverCard 包裹层与裸行混排）实测：四行高度均为 `32px`、相邻高亮框垂直缝隙 `gaps = [2, 2, 2]`（精确 2px，零重叠）、行距 `pitch = 34px`，同时保持树顶 8px 留白让首行呼吸灯光晕完整不裁。
+  - Release: https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v1.0.0
+
 ## v0.61.10 — 2027-01-02
 
 **fix**

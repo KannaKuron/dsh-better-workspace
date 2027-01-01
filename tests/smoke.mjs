@@ -1412,7 +1412,7 @@ test('official mirror: pin/archive surface, archived filter, gates, status migra
   assert.match(text, /useSessions, useSessionStatus, useWorkspaces,/)
   assert.match(text, /statusMap = typeof useSessionStatus === 'function' \? useSessionStatus\(s => s\) : null/)
   assert.match(text, /pending: visiblePendingKind\(st && st\.pendingInteraction && st\.pendingInteraction\.kind\)/)
-  assert.equal((text.match(/completed: unreadOf[(]statusMap, st, summary[)]/g) || []).length, 3)
+  assert.equal((text.match(/completed: unreadOf[(]statusMap, st, summary[)]/g) || []).length, 2, 'session status builders only; workspace recency map removed in v1.0.0')
   // Pin/unpin/unarchive reach the injected face feature-probed; archive
   // passes the stopActivity hop through for the confirmation flow.
   assert.match(text, /pinSession: typeof uiWorkspace\.pinSession === 'function'/)
@@ -3043,24 +3043,14 @@ test('issue #52: last-updated orders workspace containers and groups to the acti
   assert.equal(disk.activityAt, 90)
   assert.equal(disk.workspaces[0].sub.activityAt, 90)
 
-  assert.match(text, /if \(orderBy !== 'updated' \|\| !list \|\| !list\.byId\) return latestById/)
-  assert.match(text, /if \(!sessionVisible\(summary, currentId, archivedSet, filter\)\) continue\n            \/\/ The same age filter as visibleSessionsOf/)
-  assert.equal((text.match(/orderWorkspaceTreeByRecency\(built, id => workspaceActivityAt\.get\(id\)\)/g) || []).length, 1,
-    'calculate recency once, then share the ordered tree')
-  assert.match(text, /const rawTree = tree\b/)
-  assert.match(text, /const flatWorkspaces = orderBy === 'updated'\s+\? orderWorkspaceListByRecency\(items, id => workspaceActivityAt\.get\(id\)\)\s+: \(items \|\| \[\]\)/)
-  // A recency sort owns the order within a container: a same-container drop
-  // would only write the hidden manual order. Such anchors are refused;
-  // cross-group/parent membership drops stay available like sessDropHalf.
-  assert.match(text, /const recencyReorderBlocked = \(sourceContainer, targetContainer\) => orderBy === 'updated' && \(sourceContainer \|\| null\) === \(targetContainer \|\| null\)/)
-  assert.equal((text.match(/recencyReorderBlocked\(/g) || []).length, 6)
-  assert.equal((text.match(/clearDragOver\(\)/g) || []).length, 3,
-    'a refused hover clears any previous highlight instead of leaving a stale target')
-  assert.match(text, /if \(recencyReorderBlocked\(drag\.source\.groupId, workspace\.groupId\)\) \{ clearDragOver\(\); return \}/)
-  assert.match(text, /if \(zone !== 'into' && recencyReorderBlocked\(groupParent\(drag\.source\.id\), groupParent\(idPath\)\)\) return/)
-  assert.match(text, /if \(zone !== 'into' && recencyReorderBlocked\(drag\.source\.groupId, groupParent\(idPath\)\)\) return/)
-  assert.match(text, /if \(orderBy === 'updated' && !over\) return\n            const zone = over \? over\.zone : 'into'/,
-    'a blocked folder edge must not fall back to an implicit into drop just because over was cleared')
+  // v1.0.0: orderBy orders sessions ONLY — workspaces, groups and capsules keep manual order.
+  assert.ok(!text.includes('orderWorkspaceTreeByRecency(built'), 'BetterBrowser never recency-sorts workspace tree by orderBy')
+  assert.ok(!text.includes('orderWorkspaceListByRecency(items'), 'BetterBrowser never recency-sorts flat workspace list by orderBy')
+  assert.ok(!text.includes('workspaceActivityAt'), 'no workspace activity recency map drives container ordering')
+  assert.ok(!text.includes('recencyReorderBlocked'), 'orderBy never blocks workspace or group manual drag reorder')
+  assert.ok(text.includes('const onTabReorderStart = () => {}'), 'capsule reorder start never flips session orderBy to manual')
+  assert.ok(text.includes('const flatWorkspaces = items || []'), 'flat workspace list keeps host order regardless of orderBy')
+  assert.ok(text.includes("if (orderBy === 'updated') return orderSessionsByRecency(rows, currentId)"), 'sessions inside workspaces still recency-sort when orderBy is updated')
 })
 
 test('sidebar integrations mount at the native workspace scroller', () => {

@@ -7150,48 +7150,14 @@ window.__ModuleLoader__.load({
         pinnedPartitionInPlace(ungrouped)
       }
 
-      // Activity weight for the 'updated' workspace ordering. It is the
-      // newest visible session in each workspace; the tree walk folds disk
-      // descendants and explicit groups into their container score. The
-      // manual view never reads this map, and nothing here writes host order.
-      const workspaceActivityAt = React.useMemo(() => {
-        const latestById = new Map()
-        if (orderBy !== 'updated' || !list || !list.byId) return latestById
-        for (const workspace of items || []) {
-          const filter = effectiveArchivedFilterOf(workspace)
-          let latest = 0
-          for (const id of workspace.sessionIds || []) {
-            const summary = list.byId[id]
-            if (!sessionVisible(summary, currentId, archivedSet, filter)) continue
-            // The same age filter as visibleSessionsOf: a session hidden by
-            // the listing cutoff must not report activity for its container.
-            const st = statusOf(id)
-            const visible = filterSessionsByAge([{
-              id,
-              blank: !!summary.blank,
-              running: (st && st.running !== undefined ? st.running : summary.running) === true,
-              completed: unreadOf(statusMap, st, summary),
-              failed: !!(st && st.completionFailed === true),
-              subagents: subCounts.get(id) || 0,
-              updatedAt: Number(summary.updatedAt) || 0,
-              pending: visiblePendingKind(st && st.pendingInteraction && st.pendingInteraction.kind),
-              pinned: pinnedSet.has(id) && !archivedSet.has(id),
-            }], sessionAgeDays, currentId, normalizedQuery !== '')
-            if (visible.length === 0) continue
-            const updatedAt = visible[0].updatedAt
-            if (updatedAt > latest) latest = updatedAt
-          }
-          latestById.set(workspace.workspaceId, latest)
-        }
-        return latestById
-      }, [orderBy, items, list, currentId, archivedSet, archivedFilter, workspaceArchivedFilters, sessionAgeDays, normalizedQuery, pinnedSet, subCounts, statusMap])
+      // orderBy (manual / updated) orders SESSIONS only; workspaces, groups and tabs
+      // keep their manual / registry order just like official DSH tree.ts (v1.0.0).
 
       // Keep the same disk ancestry when switching between tree and flat views.
       const tree = React.useMemo(() => {
         const mode = branchLayout === 'workspace' && workspaceGroupMode !== 'disk' ? 'slash' : workspaceGroupMode
-        const built = buildTree(items, mode, wsFolders, folderOrderMap, groups)
-        return orderBy === 'updated' ? orderWorkspaceTreeByRecency(built, id => workspaceActivityAt.get(id)) : built
-      }, [items, branchLayout, workspaceGroupMode, wsFolders, folderOrderMap, groups, orderBy, workspaceActivityAt])
+        return buildTree(items, mode, wsFolders, folderOrderMap, groups)
+      }, [items, branchLayout, workspaceGroupMode, wsFolders, folderOrderMap, groups])
       const rawTree = tree
       const diskParentMap = React.useMemo(() => diskParentMapOf(items), [items])
 
@@ -7458,7 +7424,8 @@ window.__ModuleLoader__.load({
         for (const w of (items || [])) if (w && w.workspaceId !== undefined) map[w.workspaceId] = w
         return map
       }, [items])
-      const onTabReorderStart = () => { if (orderBy !== 'manual') actions.setOrderBy('manual') }
+      // Capsule order is always manual; dragging capsules never mutates session orderBy.
+      const onTabReorderStart = () => {}
       const contentHitMap = new Map(remoteSearch.items.map(item => [item.sessionId, item]))
       const search = searching ? { query: normalizedQuery, hits: contentHitMap, limit: searchPage.limit } : null
       const projection = showFilters || searching ? statusProjection(scoped, ageVisible, activeStatus, loose, search) : null
@@ -7995,7 +7962,6 @@ window.__ModuleLoader__.load({
       // inside the same container would only rewrite the hidden manual order;
       // its anchor would promise a position the sort overrides. Changing the
       // container (another group, another parent) stays available.
-      const recencyReorderBlocked = (sourceContainer, targetContainer) => orderBy === 'updated' && (sourceContainer || null) === (targetContainer || null)
 
       /* --------------------- workspace drag & drop -------------------- */
 
@@ -8084,7 +8050,6 @@ window.__ModuleLoader__.load({
           if (!dragMatches('workspace')) return
           if (drag.source && drag.source.workspaceId === workspace.workspaceId) return
           if (isOwnDescendantScope(diskParentMap.get(workspace.workspaceId), drag.source.workspaceId)) return
-          if (recencyReorderBlocked(drag.source.groupId, workspace.groupId)) { clearDragOver(); return }
           const half = rowHalf(event)
           if (half === null) return
           event.preventDefault()
@@ -8129,7 +8094,6 @@ window.__ModuleLoader__.load({
           }
           if (!dragMatches('workspace')) return
           if (isOwnDescendantScope(diskParentMap.get(workspace.workspaceId), drag.source.workspaceId)) return
-          if (recencyReorderBlocked(drag.source.groupId, workspace.groupId)) return
           event.preventDefault()
           event.stopPropagation()
           dragDroppedRef.current = true
@@ -8248,9 +8212,6 @@ window.__ModuleLoader__.load({
           } else {
             return
           }
-          if (zone !== 'into' && zone !== null && (isFolder
-            ? recencyReorderBlocked(groupParent(drag.source.id), groupParent(idPath))
-            : recencyReorderBlocked(drag.source.groupId, groupParent(idPath)))) { clearDragOver(); return }
           if (zone === null) { clearOver('folder', idPath); return }
           event.preventDefault()
           event.stopPropagation()
@@ -8261,9 +8222,7 @@ window.__ModuleLoader__.load({
         onDrop: (event) => {
           if (dragMatches('folder')) {
             const over = drag.over && drag.over.kind === 'folder' && drag.over.target === idPath ? drag.over : null
-            if (orderBy === 'updated' && !over) return
             const zone = over ? over.zone : 'into'
-            if (zone !== 'into' && recencyReorderBlocked(groupParent(drag.source.id), groupParent(idPath))) return
             event.preventDefault()
             event.stopPropagation()
             dragDroppedRef.current = true
@@ -8275,7 +8234,6 @@ window.__ModuleLoader__.load({
           if (isOwnDescendantScope(diskScopeOf(idPath), drag.source.workspaceId)) return
           const overZone = drag.over && drag.over.kind === 'folder' && drag.over.target === idPath && (drag.over.zone === 'before' || drag.over.zone === 'after') ? drag.over.zone : null
           const zone = overZone || rowZone(event) || 'into'
-          if (zone !== 'into' && recencyReorderBlocked(drag.source.groupId, groupParent(idPath))) return
           event.preventDefault()
           event.stopPropagation()
           dragDroppedRef.current = true
@@ -8394,8 +8352,8 @@ window.__ModuleLoader__.load({
       //   on the host group store (same call as dragging a folder row in the tree);
       // - workspace tabs -> insertWorkspaceBefore on the host registry (same call
       //   as dragging a workspace row's edge in the tree).
-      // 'all' stays first and 'ungrouped' stays last. Under orderBy 'updated' the
-      // tree also forbids same-container manual reorder, so tabs refuse too.
+      // 'all' stays first and 'ungrouped' stays last. Capsule/workspace manual
+      // order is independent of the session-only orderBy view preference.
       const commitTabReorder = (sourceId, targetId, zone) => {
         if (!sourceId || !targetId || sourceId === targetId) return
         if (!isSortableTabId(sourceId) || !isSortableTabId(targetId)) return
@@ -9139,9 +9097,7 @@ window.__ModuleLoader__.load({
       if (groupBy === 'flat') {
         bodyRows.push(...renderFlatRows(scoped, visibleLoose))
       } else if (groupBy === 'workspace' && workspaceGroupMode === 'disk') {
-        const flatWorkspaces = orderBy === 'updated'
-          ? orderWorkspaceListByRecency(items, id => workspaceActivityAt.get(id))
-          : (items || [])
+        const flatWorkspaces = items || []
         for (const workspace of flatWorkspaces) {
           if (scoped.ids && !scoped.ids.has(workspace.workspaceId)) continue
           bodyRows.push(...renderWorkspaceEntry({ workspace: flatWorkspaceEntry(workspace) }, 0, wsPulseOf(workspace)))

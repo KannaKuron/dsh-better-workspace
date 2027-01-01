@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.61.10 — 2027-01-02
+
+**fix**
+
+- **打开「插件」「自动化任务」等非会话面板时取消侧栏当前会话高亮，与 DSH 原生一致（用户 m01225 反馈）**：
+  - 官方 `ui-workspace/WorkspaceBrowser.tsx` 的标准逻辑是通过全局标准 hook `usePanelInfo(info => info.activePanelId !== null)` 计算 `panelActive`；一旦非会话面板（插件、自动化任务等）覆盖了会话主视图，传给会话行的选中 ID 即为 `undefined`，不再保留会话行高亮。
+  - 本插件对齐同一标准 hook：在 `BetterBrowser` 顶层（所有 early return 之前）无条件调用 `usePanelInfoHook`（宿主未提供 `usePanelInfo` 时用 `useNoPanelInfo` 回退执行 selector，保证 hook 调用顺序稳定），selector 为 `info => !!(info && info.activePanelId != null)`（布尔返回值对 `useSyncExternalStore` 订阅稳定）。
+  - 派生 `highlightId = panelActive ? undefined : currentId`，**仅用于高亮显示**：会话行 `current`（`!!highlightId && highlightId === session.id`，同时联动关掉 `aria-current` 与高亮类）、工作区行 `currentInside` 及祖先工作区 / 文件夹高亮辅助函数（`wsHasCurrent` / `subHasCurrent` / `nodeHoldsCurrent` / `currentWsPath`）。
+  - **可见性逻辑绝不误伤**：`currentId` 原始值照旧传给 `sessionVisible`、`filterSessionsByAge`、`limitSessionsForRender`、置顶/最近更新排序豁免等——打开插件面板不会把当前空白草稿会话隐藏、也不会破坏会话预览名额豁免；切回会话视图时高亮立即恢复。
+- **修复最上面一行会话角标呼吸灯光晕顶部被截平的小 bug（用户 m01256 反馈）**：
+  - 根因：左上角角标灯 `top: 0`，柔光画在 `::before` 伪元素上向外扩展 7px（`inset: -7px`），而 `.bw-tree` 本身是滚动容器（`overflow-y: auto`）且 `.bw-root > .bw-tree` 原顶部 padding 为 `0`——第一行紧贴滚动框顶边，光晕向上超出的 7px 被容器顶边硬裁成平头。
+  - 修复：`.bw-root > .bw-tree` 上内边距从 `0` 改为 `8px`（左右内边距和底部 `16px` 保持不变，行间间距不变、标题左缘不变），首行灯上方留出 8px 空间，7px 光晕在到达容器顶边前已自然渐隐到背景色，所有颜色（绿 / 琥珀 / 红 / 灰白）的左上角呼吸灯光晕在首行都完整不裁切。
+- **验证记录**：
+  - `npm test` 276 项全绿（275 pass / 0 fail / 1 skip）：新增 `tests/panel-highlight.mjs` 断言高亮与可见性分离、hook 在 early return 之前、`activePanelId` 开 / 关 selector 行为及首行光晕顶部留白；同步更新 `tests/native-header.mjs` 对 `.bw-root>.bw-tree` padding 的断言。
+  - 真实 Chromium（官方 `StateDot.module.css` + 插件 `CSS_TEXT`）光晕峰值像素实测：第一行灯上方从滚动容器顶边到灯核的垂直亮度为 `31（背景 29–30）→ 35 → 39 → 44 → 50 → 55 → 60 → 81（核边）`——容器顶边像素等于纯背景（无平切硬边），灯核上方光晕完整渐隐。
+  - Release: https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.61.10
+
 ## v0.61.9 — 2027-01-02
 
 **fix**

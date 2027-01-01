@@ -665,6 +665,8 @@ window.__ModuleLoader__.load({
     // Optional shared-menu hooks: a host generation without one still calls a
     // hook here, so the hook order never depends on the host surface.
     const useNoSharedMenu = () => null
+    // Fallback when a host shell omits usePanelInfo: selector still runs (hook order stays stable).
+    const useNoPanelInfo = (selector) => selector({ activePanelId: null })
     /**
      * Subscribe one bare observable source (HostObservable: getSnapshot +
      * subscribe) without a selector. The capture is memoized so a component
@@ -6321,7 +6323,7 @@ window.__ModuleLoader__.load({
         wide, expandSidebar,
         useSessions, useSessionStatus, useWorkspaces,
         useSessionAccess, useSessionRetainInfo,
-        useTheme, useMediaQuery, useMobile,
+        useTheme, useMediaQuery, useMobile, usePanelInfo,
         useContextMenu, useContextMenuOpener, useContextMenuTarget, useWorkspaceAccess,
         useDocumentPortal, useDocumentViewport, useResource,
         useHostInfo,
@@ -6374,6 +6376,11 @@ window.__ModuleLoader__.load({
       // authority for group rows and membership. Reading it here subscribes
       // the whole tree, so a write from another window lands as a re-render.
       const groups = useGroupState()
+      // Official DSH parity (WorkspaceBrowser panelActive): when Plugins / Tasks / any
+      // panel covers the main session view (activePanelId != null), session and ancestor
+      // row highlight is suppressed, while visibility / limits still use raw currentId.
+      const usePanelInfoHook = typeof usePanelInfo === 'function' ? usePanelInfo : useNoPanelInfo
+      const panelActive = usePanelInfoHook(info => !!(info && info.activePanelId != null))
 
       if (typeof useWorkspaces !== 'function' || typeof useSessions !== 'function') {
         console.error('[dsh-better-workspace] standard snapshot hooks missing; browser renders nothing')
@@ -6387,7 +6394,7 @@ window.__ModuleLoader__.load({
       const seatStandardProps = { useSessions, useWorkspaces, useSessionStatus, useSessionAccess }
       for (const name of [
         'useSessionRetainInfo',
-        'useTheme', 'useMediaQuery', 'useMobile',
+        'useTheme', 'useMediaQuery', 'useMobile', 'usePanelInfo',
         'useContextMenu', 'useWorkspaceAccess',
         'useDocumentPortal', 'useDocumentViewport', 'useResource',
       ]) {
@@ -6712,6 +6719,7 @@ window.__ModuleLoader__.load({
         () => mainSessionIdOf(list, hostWalksParentLineage),
         [list ? list.byId : null],
       )
+      const highlightId = panelActive ? undefined : currentId
       // Last-known real titles for the cold-restart fallback window (see
       // the title-cache block). Read per render via getSnapshot: no
       // subscription, because a cache write only happens when summary.title
@@ -8841,7 +8849,7 @@ window.__ModuleLoader__.load({
           excerpt: (searching && contentHitMap.has(session.id)) ? renderSearchExcerpt(contentHitMap.get(session.id)) : null,
           depth,
           reserveLeading: workspaceId !== undefined,
-          current: currentId === session.id,
+          current: !!highlightId && highlightId === session.id,
           now,
           onOpen: (id) => {
             if (searching) {
@@ -9009,28 +9017,28 @@ window.__ModuleLoader__.load({
       const pathHoldsCurrent = (ancestor, child) => !!ancestor && !!child
         && (child === ancestor || child.startsWith(ancestor.endsWith('/') ? ancestor : ancestor + '/'))
       const subHasCurrent = (level) => {
-        if (!level || !currentId) return false
+        if (!level || !highlightId) return false
         for (const w of level.workspaces || []) if (wsHasCurrent(w)) return true
         for (const f of level.folders || []) {
           if (f.kind === 'ws') { if (wsHasCurrent(f.workspace)) return true } else if (subHasCurrent(f)) return true
         }
         return false
       }
-      const wsHasCurrent = (w) => !!currentId && !!w
-        && ((w.sessionIds || []).includes(currentId) || subHasCurrent(w.sub))
+      const wsHasCurrent = (w) => !!highlightId && !!w
+        && ((w.sessionIds || []).includes(highlightId) || subHasCurrent(w.sub))
       // Name groups (slash view) have no disk path to prefix-match; the
       // folder glyph lights up whenever its SUBTREE holds the current
       // session — the official ProjectRow rule, applied tree-wide.
       const nodeHoldsCurrent = (level) => {
-        if (!level || !currentId) return false
+        if (!level || !highlightId) return false
         for (const item of levelSeqOf(level)) {
           if (item.kind === 'ws') { if (wsHasCurrent(item.entry)) return true }
           else if (nodeHoldsCurrent(item.node)) return true
         }
         return false
       }
-      const currentWsPath = currentId
-        ? ((items || []).find((w) => (w.sessionIds || []).includes(currentId)) || {}).path
+      const currentWsPath = highlightId
+        ? ((items || []).find((w) => (w.sessionIds || []).includes(highlightId)) || {}).path
         : undefined
       const renderLevelRows = (level, depth) => {
         const rows = []

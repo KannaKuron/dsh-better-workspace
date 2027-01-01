@@ -78,7 +78,7 @@ window.__ModuleLoader__.load({
       // Sidebar tree seat mirrors the official listArea box: rows keep the
       // content width, the scroller reaches 5px into the shell's inline padding
       // (the stable gutter), and the leading padding keeps row text at 12px.
-      '.bw-root>.bw-tree{margin-left:-4px;margin-right:calc(-1 * var(--dsh-sidebar-inline-padding,8px));padding:0 calc(var(--dsh-sidebar-inline-padding,8px) - var(--dsh-scrollbar-width,5px) - 2px) 16px 2px;scrollbar-gutter:stable}',
+      '.bw-root>.bw-tree{margin-left:-4px;margin-right:calc(-1 * var(--dsh-sidebar-inline-padding,8px));padding:8px calc(var(--dsh-sidebar-inline-padding,8px) - var(--dsh-scrollbar-width,5px) - 2px) 16px 2px;scrollbar-gutter:stable}',
       '.bw-list{min-height:0}',
       '.bw-tree[data-bw-density="compact"]{--bw-row-h:28px;--bw-session-h:26px}',
       '.bw-tree[data-bw-density="roomy"]{--bw-row-h:40px;--bw-session-h:38px}',

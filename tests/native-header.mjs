@@ -196,7 +196,7 @@ test('tree seat mirrors the official listArea box and keeps row margins aligned'
   const seat = cssRule('.bw-root>.bw-tree')
   assert.ok(seat.includes('margin-left:-4px'))
   assert.ok(seat.includes('margin-right:calc(-1 * var(--dsh-sidebar-inline-padding,8px))'))
-  assert.ok(seat.includes('padding:0 calc(var(--dsh-sidebar-inline-padding,8px) - var(--dsh-scrollbar-width,5px) - 2px) 16px 2px'))
+  assert.ok(seat.includes('padding:8px calc(var(--dsh-sidebar-inline-padding,8px) - var(--dsh-scrollbar-width,5px) - 2px) 16px 2px'), '8px top padding keeps corner-lamp breathing halo unclipped at first row')
   assert.ok(seat.includes('scrollbar-gutter:stable'))
   // Geometry at the shipped sidebar defaults: sidebar content 8..272 (264 wide).
   const inlinePadding = 8, scrollbar = 5, rootLeft = 8, rootWidth = 264

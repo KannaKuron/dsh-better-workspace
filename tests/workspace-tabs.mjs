@@ -444,24 +444,57 @@ test('attention lights count the whole tab even while another status is selected
   assert.deepEqual(project('wg_p', 'all').counts, { unread: 0, pending: 1, running: 1, failed: 1 })
   sessions.a.length = 0
   assert.deepEqual(project('wg_p', 'all').counts, { unread: 0, pending: 0, running: 1, failed: 0 })
+  // Pure running / subagent-running rows (completed falsy, pending falsy) must
+  // also light the Running filter lamp while 'all' is selected (user bug report).
+  const pure = {
+    b: [{ running: true }, { subagents: 2 }, { running: true, completed: false }, { pending: 'approval', running: true }, { completed: true, failed: true }, { completed: true }],
+  }
+  const projectPure = (tab, filter) => statusProjection(workspaceScope(tree, tab), entry => pure[entry.workspaceId] || [], filter, [], null)
+  const expectedPure = { unread: 1, pending: 1, running: 3, failed: 1 }
+  for (const filter of ['all', 'unread', 'pending', 'running', 'failed']) {
+    assert.deepEqual(projectPure('wg_q', filter).counts, expectedPure, 'all statuses counted identically in filter=' + filter)
+  }
+  assert.deepEqual(projectPure('all', 'all').counts, expectedPure)
+})
+
+test('status filter lamps render on every non-all pill including Running while All is selected', () => {
+  const ui = { SegmentedTabs() {}, Pill() {}, StateDot() {} }
+  const counts = { unread: 1, pending: 2, running: 3, failed: 1 }
+  const { radios } = renderFilters({ ui, counts, status: 'all' })
+  assert.equal(radios[0].props['aria-checked'], true)
+  assert.equal(radios[0].children[1] || null, null, 'All pill itself has no status lamp')
+  for (const i of [1, 2, 3, 4]) {
+    const lamp = radios[i].children[1]
+    assert.ok(lamp, 'status lamp ' + i + ' renders while All is selected')
+    assert.equal(lamp.props.className.includes('bw-status-light'), true)
+  }
+  assert.equal(radios[3].children[1].props.className, 'bw-status-light bw-ongoing-dot', 'Running lamp on All is the grey-white breathing dot')
 })
 
 test('every status with a count gets a host light and accessible count without extra focus targets', () => {
   const ui = { StateDot() {}, Pill() {} }
   const counts = { unread: 2, pending: 3, running: 4, failed: 1 }
   const { radios } = renderFilters({ counts, ui, status: 'pending' })
-  assert.deepEqual(radios.map(r => r.children[1]?.props.state), [undefined, 'done', 'warning', 'ongoing', 'error'])
+  assert.deepEqual(radios.map(r => r.children[1]?.props.state), [undefined, 'done', 'warning', undefined, 'error'])
   const expectedCounts = [undefined, 2, 3, 4, 1]
-  for (const i of [1, 2, 3, 4]) {
+  for (const i of [1, 2, 4]) {
     const lamp = radios[i].children[1]
     assert.equal(lamp.type, ui.StateDot)
     assert.equal(lamp.props.className, 'bw-status-light')
     assert.equal(lamp.props.size, 10)
+  }
+  const runningLamp = radios[3].children[1]
+  assert.equal(runningLamp.type, 'span', 'Running filter uses the grey-white breathing dot, not the official spinner StateDot')
+  assert.equal(runningLamp.props.className, 'bw-status-light bw-ongoing-dot')
+  assert.equal(runningLamp.props['data-state'], 'ongoing')
+  assert.equal(runningLamp.props['aria-hidden'], 'true')
+  for (const i of [1, 2, 3, 4]) {
     assert.equal(radios[i].props['aria-label'], radios[i].children[0].children[0] + ' (' + expectedCounts[i] + ')')
   }
   assert.equal(radios.filter(r => r.props.tabIndex === 0).length, 1)
   assert.ok(renderFilters({ ui }).radios.every(r => r.children[1] === null))
-  assert.ok(renderFilters({ counts }).radios.every(r => r.children[1] === null))
+  const noStateDot = renderFilters({ counts }).radios
+  assert.deepEqual(noStateDot.map(r => r.children[1] === null), [true, true, true, false, true], 'without host StateDot primitive the self-contained grey-white breathing dot still renders and other dots hide')
   const hidden = renderFilters({ counts, ui, showStatusLights: false }).radios
   assert.ok(hidden.every(r => r.children[1] === null), 'the switch hides every filter lamp')
 })
@@ -493,15 +526,26 @@ test('workspace tab lamps light specific tabs only, never All, and can be hidden
 
   // WorkspaceFilters also guards id !== 'all' even if a caller hands it an all entry.
   const ui = { SegmentedTabs() {}, Pill() {}, StateDot() {} }
-  const tabLights = { all: 'error', wg_p: 'ongoing' }
+  const tabLights = { all: 'error', wg_p: 'ongoing', wg_q: 'done' }
   const { pills } = renderFilters({ ui, tabs, tabLights })
   assert.equal(pills[0].children[2], null, 'All tab never renders a status dot, even if tabLights.all is set')
-  assert.equal(pills[1].children[2].type, ui.StateDot)
-  assert.equal(pills[1].children[2].props.state, 'ongoing')
-  assert.equal(pills[1].children[2].props.className, 'bw-tab-light')
-  assert.equal(pills[2].children[2], null, 'a tab without a light renders no dot')
+  assert.equal(pills[1].children[2].type, 'span', 'workspace/group tab ongoing light is the grey-white breathing dot, not a spinner')
+  assert.equal(pills[1].children[2].props.className, 'bw-tab-light bw-ongoing-dot')
+  assert.equal(pills[1].children[2].props['data-state'], 'ongoing')
+  assert.equal(pills[2].children[2].type, ui.StateDot, 'non-ongoing tab lights still use official StateDot')
+  assert.equal(pills[2].children[2].props.state, 'done')
+  assert.equal(pills[2].children[2].props.className, 'bw-tab-light')
   const hidden = renderFilters({ ui, tabs, tabLights, showTabLights: false }).pills
   assert.ok(hidden.every(pill => pill.children[2] === null))
+  // Selected tab never shows its aggregate lamp (any color); unselected tabs do.
+  const selP = renderFilters({ ui, tabs, tabLights: { wg_p: 'ongoing', wg_q: 'error' }, current: 'wg_p' }).pills
+  assert.equal(selP[1].children[2], null, 'selected tab hides ongoing breathing lamp')
+  assert.equal(selP[2].children[2].props.state, 'error', 'unselected tab keeps error lamp when another tab is selected')
+  const selQ = renderFilters({ ui, tabs, tabLights: { wg_p: 'ongoing', wg_q: 'error' }, current: 'wg_q' }).pills
+  assert.equal(selQ[2].children[2], null, 'selected tab hides red error lamp too')
+  assert.equal(selQ[1].children[2].props.className, 'bw-tab-light bw-ongoing-dot', 'switching back to All/other re-shows breathing lamp on unselected tab')
+  // Session rows themselves keep the official StateDot (including ongoing spinner).
+  assert.ok(source.includes('const leadingMarker = showStatus && typeof ui.StateDot === \'function\''), 'session row leading StateDot stays intact')
 })
 
 test('workspace tab lamps are persisted, default on and independently switchable', () => {
@@ -522,7 +566,16 @@ test('one outlined selector row keeps lights out of layout and respects reduced 
   assert.match(css, /[.]bw-view-switch[{]display:grid;[^}]*border:1px solid var[(]--dsw-alias-border-l4/)
   assert.match(css, /[.]bw-status-light[{]position:absolute;top:-4px;inset-inline-end:0;[^}]*pointer-events:none/)
   assert.equal(css.split('animation:bw-status-breathe').length, 2)
-  assert.ok(css.includes('@media (prefers-reduced-motion:no-preference){.bw-status-filter .bw-status-light{animation:bw-status-breathe'))
+  assert.ok(css.includes('@media (prefers-reduced-motion:no-preference){.bw-status-filter .bw-status-light:not(.bw-ongoing-dot){animation:bw-status-breathe'))
+  // Only the selected capsule in the lower bar has a grey background: no track fill.
+  assert.ok(css.includes('.bw-view-switch .bw-layout,.bw-view-switch .bw-seg,.bw-status-filter{min-width:0;border-radius:999px;corner-shape:round;background:transparent}'))
+  assert.ok(css.includes('.bw-status-filter [role=radio][aria-checked=false]:not(:hover){background:transparent'))
+  assert.ok(css.includes('.bw-status-filter [role=radio][aria-checked=true]{border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-button-ghost-active-fill)'))
+  // Grey-white breathing dot: dot-shaped inner core (same 20% inset as official StateDot) + gray->bright-white keyframes.
+  assert.ok(css.includes('.bw-ongoing-dot::after{content:"";position:absolute;inset:20%;border-radius:50%'))
+  assert.ok(css.includes('@keyframes bw-ongoing-breathe{0%,100%{background-color:var(--bw-ongoing-dim)'))
+  assert.ok(css.includes('@media (prefers-reduced-motion:no-preference){.bw-ongoing-dot::after{animation:bw-ongoing-breathe'))
+  assert.ok(source.includes('E(ui.StateDot, { state: entry.state })'), 'status hover card keeps official StateDot')
 })
 
 test('status radios stay keyboard accessible without primitives, group tabs or a menu', () => {

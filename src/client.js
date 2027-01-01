@@ -4416,12 +4416,16 @@ window.__ModuleLoader__.load({
         for (const row of sessions) {
           const contentOnly = search && !workspaceHit && !row.title.toLowerCase().includes(search.query)
           if (contentOnly && !search.hits.has(row.id)) continue
-          if (!search && all && !row.pending && !row.completed) continue
+          // Status lamps count every row in scope regardless of the selected
+          // filter: in 'all' mode result is pre-aliased to sessions, so the
+          // display skip below must never run before counting (it used to
+          // hide running rows from counts.running and unlight the lamp).
           const state = filterStateOf(row)
           if (state === statusFilters.unread) counts.unread++
           else if (state === statusFilters.pending) counts.pending++
           else if (state === statusFilters.running) counts.running++
           else if (state === statusFilters.failed) counts.failed++
+          if (!search && all && !row.pending && !row.completed) continue
           if (!all && state !== statusFilters[filter]) continue
           if (contentOnly && ++contentCount > search.limit) continue
           if (search || !all) result.push(row)
@@ -4600,6 +4604,11 @@ window.__ModuleLoader__.load({
 
     const TAB_LONG_PRESS_MS = 260
     const TAB_PRESS_SLOP_PX = 7
+    const TAB_MOUSE_DRAG_SLOP_PX = 4
+    // Grey-white breathing dot for 'ongoing' on capsule corners (workspace/group
+    // tab lamps and the Running filter lamp). Session rows keep the official
+    // StateDot spinner; pure helper takes E explicitly for slice tests.
+    const ongoingBreathDot = (E, className) => E('span', { className: className + ' bw-ongoing-dot', 'data-state': 'ongoing', 'aria-hidden': 'true' })
     const isSortableTabId = (id) => typeof id === 'string' && id !== 'all' && id !== 'ungrouped'
     // Pure midpoint insertion rule over visible pill rects. Ignores the source
     // pill itself and non-sortable pills ('all' stays first, 'ungrouped' last).
@@ -4711,6 +4720,12 @@ window.__ModuleLoader__.load({
       const copyLabel = officialTabLabel(officialT, 'copy', copyFallback && copyFallback.copy)
       const copiedLabel = officialTabLabel(officialT, 'hover.copied', copyFallback && copyFallback.copied)
       const resolvedPillClass = menuOpen ? pillClass + ' bw-tab-menu-open' : pillClass
+      // Selected tab hides its aggregate corner lamp (any color): you are already
+      // looking at this tab's concrete session rows below (user v0.61.5). Selecting
+      // 'all' or another tab lets this tab's lamp show again.
+      const lampNode = !active && light
+        ? (light === 'ongoing' ? ongoingBreathDot(E, 'bw-tab-light') : (typeof ui.StateDot === 'function' ? E(ui.StateDot, { className: 'bw-tab-light', state: light, size: 9 }) : null))
+        : null
       const pill = E(ui.Pill || 'button', {
         key: tab.id, className: resolvedPillClass, 'aria-pressed': active, 'aria-description': workspace && workspace.path ? String(workspace.path) : (tab.path || undefined),
         'data-bw-tab-id': tab.id,
@@ -4730,7 +4745,7 @@ window.__ModuleLoader__.load({
       },
         glyph,
         labelChild,
-        light && typeof ui.StateDot === 'function' ? E(ui.StateDot, { className: 'bw-tab-light', state: light, size: 9 }) : null,
+        lampNode,
       )
       // Only real workspaces carry the official workspace hover card; the
       // ungrouped/all virtual tabs intentionally have none (Rows.tsx).
@@ -5031,15 +5046,25 @@ window.__ModuleLoader__.load({
         if (d.pointerId !== undefined && event.pointerId !== undefined && event.pointerId !== d.pointerId) return
         if (!d.active) {
           const moved = Math.hypot(event.clientX - d.startX, event.clientY - d.startY)
-          if (moved > TAB_PRESS_SLOP_PX) {
-            if (d.timer) clearTimeout(d.timer)
-            detachPressListeners(d)
-            try { d.handle.releasePointerCapture(d.pointerId) } catch { /* released */ }
-            pressRef.current = null
-            suppressClickRef.current = true
-            setTimeout(() => { suppressClickRef.current = false }, 60)
+          if (d.pointerType === 'touch') {
+            // Touch keeps the hold timer so a vertical finger pan scrolls instead.
+            if (moved > TAB_PRESS_SLOP_PX) {
+              if (d.timer) clearTimeout(d.timer)
+              detachPressListeners(d)
+              try { d.handle.releasePointerCapture(d.pointerId) } catch { /* released */ }
+              pressRef.current = null
+              suppressClickRef.current = true
+              setTimeout(() => { suppressClickRef.current = false }, 60)
+            }
+            return
           }
-          return
+          // Mouse / pen: press-and-move is already an explicit reorder gesture.
+          // No hold timer — lift immediately once past the tiny movement slop.
+          if (moved < TAB_MOUSE_DRAG_SLOP_PX) return
+          d.lastX = event.clientX
+          d.lastY = event.clientY
+          activateLongPress(d)
+          if (!d.active) return
         }
         if (event.cancelable) event.preventDefault()
         d.lastX = event.clientX
@@ -5109,8 +5134,6 @@ window.__ModuleLoader__.load({
       const activateLongPress = (session) => {
         if (pressRef.current !== session || session.active) return
         session.active = true
-        session.lastX = session.startX
-        session.lastY = session.startY
         suppressClickRef.current = true
         const srcEl = findPillDom(session.id)
         let rect = { left: session.startX - 30, top: session.startY - 12 }
@@ -5132,10 +5155,10 @@ window.__ModuleLoader__.load({
         if (previewTimerRef.current !== null) { clearTimeout(previewTimerRef.current); previewTimerRef.current = null }
         setPreviewOrderBoth(tabsIdsRef.current.slice())
         setReorderBoth({ sourceId: session.id })
-        // Immediately show lifted transform even before first pointermove.
-        // flowRectsRef entry above is pre-expansion position; recompute after commit in layout effect.
-        session.lastX = session.startX
-        session.lastY = session.startY
+        // Keep session.lastX/Y at the latest pointer position (start point on
+        // touch timer, live point on mouse/pen move) while grabOffset stays
+        // anchored to startX/Y: the pill lifts with zero position jump. Layout
+        // effect refreshes flowRectsRef after expansion and re-applies transform.
       }
 
       const startTabPress = (tab, event) => {
@@ -5143,12 +5166,13 @@ window.__ModuleLoader__.load({
         if (event.button !== undefined && event.button !== 0) return
         if (pressRef.current) endActivePress(true, event)
         const handle = event.currentTarget
-        const session = { id: tab.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, handle, active: false, timer: null, winBound: false }
+        const pointerType = event.pointerType || 'mouse'
+        const session = { id: tab.id, pointerId: event.pointerId, pointerType, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, handle, active: false, timer: null, winBound: false }
         session.onWinMove = (ev) => moveActivePress(ev)
         session.onWinUp = (ev) => endActivePress(false, ev)
         session.onWinCancel = (ev) => endActivePress(true, ev)
         session.onWinContext = (ev) => { ev.preventDefault() }
-        session.timer = setTimeout(() => activateLongPress(session), TAB_LONG_PRESS_MS)
+        if (pointerType === 'touch') session.timer = setTimeout(() => activateLongPress(session), TAB_LONG_PRESS_MS)
         pressRef.current = session
         try { handle.setPointerCapture(event.pointerId) } catch { /* synthetic event */ }
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -5349,8 +5373,10 @@ window.__ModuleLoader__.load({
                 onClick: () => { if (!active) setStatus(key) },
                 onKeyDown: event => walkStatus(event, index),
               }, toolbarHint(hint, labelChild, { onlyWhenClipped: !count }),
-              showStatusLights && count && typeof ui.StateDot === 'function'
-                ? E(ui.StateDot, { className: 'bw-status-light', state: statusFilters[key], size: 10 }) : null)
+              showStatusLights && count && statusFilters[key] === 'ongoing'
+                ? ongoingBreathDot(E, 'bw-status-light')
+                : (showStatusLights && count && typeof ui.StateDot === 'function'
+                  ? E(ui.StateDot, { className: 'bw-status-light', state: statusFilters[key], size: 10 }) : null))
             })),
         ) : null,
       )

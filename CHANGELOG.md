@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.61.5 — 2027-01-02
+
+**fix**
+
+- **鼠标拖动胶囊免长按、按下移动即跟手（用户手感反馈）**：
+  - 鼠标 / 触控笔（`pointerType !== 'touch'`）不再启动长按计时器：左键按住后移动达到 `TAB_MOUSE_DRAG_SLOP_PX = 4` 像素立即激活拖拽并提起胶囊，不再要求静止按住 260ms；`session.lastX/Y` 保留最新指针位置、`grabOffset` 锚定起始按下点，起拖零跳变、1:1 跟手。
+  - 原地按住不动不会误起拖（松开仍是普通点击选中胶囊）；右键与 `pointercancel` 依旧不提交。触屏保留 `TAB_LONG_PRESS_MS = 260` 长按与 7px 位移让位滚动（`touch-action: pan-y`），避免手指滑列表误重排。
+  - 工作区胶囊与分组胶囊共用同一套 `TabStrip` 手势与手机桌面式 FLIP 避让，「全部」恒首、「未分组」恒尾不变。
+- **进行中指示灯统一改灰白呼吸灯，会话行首保留旋转环（用户视觉反馈）**：
+  - 工作区 / 分组胶囊右上角与状态筛选「进行中」右上角两处 `ongoing` 灯不再用 `StateDot` 旋转圆环，改由 `ongoingBreathDot` 渲染 `.bw-ongoing-dot`：`::after` 采用与官方实心 StateDot 完全相同的 `inset:20%` 圆核（筛选灯 6px、标签灯 5.4px），颜色在灰（`rgba(156,156,156,.40)`）到亮白（`#f5f5f5`）间 1.8s 呼吸并带柔和白色辉光，适配明暗主题与 `prefers-reduced-motion`。
+  - 非进行中状态（未读 `done` 绿、待处理 `warning` 琥珀、失败 `error` 红）仍用官方 `StateDot`，会话行首 `ongoing` 依旧用官方旋转环。21 门 `settings.filterStatusLights.hint` 同步更新为灰白呼吸灯说明。
+- **选中的工作区 / 分组胶囊不亮聚合灯（用户反馈避免灯太多）**：
+  - 当前选中（`active` / `id === current`）的标签胶囊右上角一律不显示聚合状态灯——红灯、橙灯、绿灯、灰白呼吸灯全不亮，因为已经进入该工作区，下方会话行就能看到具体状态；切回「全部」或其他胶囊时，未选中胶囊的状态灯照常显示。
+- **修复「全部」筛选下「进行中」灯不亮、点「进行中」才亮的 bug（用户 m00212 反馈，含四项灯排查）**：
+  - 根因：`statusProjection` 的 `if (!search && all && !row.pending && !row.completed) continue` 放在了 `counts` 统计之前；在「全部」非搜索时 `result` 本就预置为完整 `sessions` 数组，该 `continue` 对结果列表毫无作用，唯一效果是把 `completed` 为空的纯运行中行与子代理运行中行跳过计数，使 `counts.running` 恒为 0。
+  - 修复：把四项 `counts` 统计移到该展示层跳过之前，未读、待处理、进行中、失败四项灯在任意状态筛选选中时都按同一范围计数。补上纯 `{ running: true }`（不带 `completed:true`）与 `{ subagents }` 夹具回归测试——旧夹具恰好都是 `completed:true` 兼 `running:true` 才掩盖了此问题。
+- **下排胶囊背景与上排统一：只有选中的胶囊有灰色背景**：
+  - 去掉 `.bw-status-filter`、`.bw-layout`、`.bw-seg` 轨道的 `bg-layer-2` 灰色底轨填充（改 `background: transparent`），未选中状态胶囊直接透出侧栏背景（与上排 `.bw-tab` 一致），只有选中胶囊保留 `button-ghost-active-fill` 灰底与内描边。
+- **验证记录**：
+  - `npm test` 269 项（268 pass / 0 fail / 1 skip）全绿；新增鼠标免长按 4px 即激活零跳变、原地长按不误拖、触屏长按与滚动让位、灰白呼吸灯 DOM/动画与 `prefers-reduced-motion`、选中胶囊藏灯、纯运行中行计数与「全部」下四灯渲染断言。
+  - 隔离实例真机（独立 `DSH_HOME` + 独立 profile + 发布版 `@deepseek-ai/dsh@0.4.1-alpha.2` 独立 CLI + 本地 OpenAI SSE 桩模型制造真实运行 / 完成未读 / 失败状态，真 Chrome 鼠标操作）：**27/27 断言全部通过、0 pageerror**。实测：鼠标移动 6px 在 **10ms** 内提起胶囊且 `translate3d(6px,0px,0) scale(1.06)` 精确跟手；工作区拖序与树顺序一致且刷新后持久；分组胶囊免长按真改序并把新顺序写入宿主 `groups.json`；「全部」选中时同时亮出 `未读 (1)` 绿点、`进行中 (1)` 灰白呼吸灯、`失败 (1)` 红灯，选中 `测试` 时其右上角灯消失、切回「全部」恢复；呼吸灯实测在 `rgba(156,156,156,.4)` 与 `rgba(245,245,245,1)` 间平滑呼吸，`6px×6px` 内核与相邻官方绿点一致，会话行首保留官方旋转环。测试结束后隔离宿主与测试进程树已全部清理，759MB 临时环境已删除，未触碰用户桌面客户端。
+  - Release: https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.61.5
+
 ## v0.61.4 — 2027-01-02
 
 **fix**

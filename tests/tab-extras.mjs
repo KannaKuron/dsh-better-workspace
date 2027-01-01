@@ -22,7 +22,7 @@ const logic = new Function('storeKit', [
   block('const shellText =', 'const officialLabel ='),
   block('const sessionStatusLabels =', 'const PULSE_RANK ='),
   block('const statusFilters =', 'function WorkspaceFilters('),
-  'return { createViewStore, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, previewOrderAtPointer, commitArgsFromPreviewOrder, isSortableTabId, EXP_BADGE_VARIANTS, TAB_LONG_PRESS_MS, TAB_PRESS_SLOP_PX }',
+  'return { createViewStore, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, previewOrderAtPointer, commitArgsFromPreviewOrder, isSortableTabId, EXP_BADGE_VARIANTS, TAB_LONG_PRESS_MS, TAB_PRESS_SLOP_PX, TAB_MOUSE_DRAG_SLOP_PX, ongoingBreathDot }',
 ].join('\n'))({ defineStore: x => x })
 
 function loadLocales() {
@@ -371,7 +371,18 @@ test('previewOrderAtPointer and commitArgsFromPreviewOrder keep endpoints pinned
   assert.equal(sameSet.size, order.length)
 })
 
-test('long-press gesture: short click selects, long-press drag commits once and never misfires click', () => {
+test('ongoingBreathDot renders a non-spinner grey-white breathing dot and slop constants', () => {
+  assert.equal(logic.TAB_MOUSE_DRAG_SLOP_PX, 4)
+  assert.equal(logic.TAB_PRESS_SLOP_PX, 7)
+  assert.equal(logic.TAB_LONG_PRESS_MS, 260)
+  const dot = logic.ongoingBreathDot((type, props) => ({ type, props }), 'bw-tab-light')
+  assert.equal(dot.type, 'span')
+  assert.equal(dot.props.className, 'bw-tab-light bw-ongoing-dot')
+  assert.equal(dot.props['data-state'], 'ongoing')
+  assert.equal(dot.props['aria-hidden'], 'true')
+})
+
+test('mouse drag gesture: press + small move lifts immediately without hold timer; click still selects; commits once', () => {
   const commits = []
   const selected = []
   let contextMenuCalls = 0
@@ -383,20 +394,35 @@ test('long-press gesture: short click selects, long-press drag commits once and 
   assert.equal(m.pills()[0].props.onPointerDown, undefined, 'All tab is not long-press sortable')
   assert.equal(m.pills()[4].props.onPointerDown, undefined, 'Ungrouped tab is not long-press sortable')
 
-  // 1) Quick click on Alpha: < 260ms hold -> selects, never reorders.
+  // 1) Tiny wobble below 4px + quick release -> ordinary click, never reorders.
   m.fire(1, 'onPointerDown')
+  m.fire(1, 'onPointerMove', { clientX: 105, clientY: 19 })
   m.advance(80)
-  m.fire(1, 'onPointerUp')
+  m.fire(1, 'onPointerUp', { clientX: 105, clientY: 19 })
   m.click(1)
   assert.deepEqual(selected, ['wg_a'])
   assert.deepEqual(commits, [])
+  assert.equal(m.root().props['data-bw-reorder'], 'false')
+
+  // 1b) Stationary mouse hold (no movement) does NOT start a drag either.
+  m.fire(1, 'onPointerDown')
+  m.advance(600)
+  assert.equal(m.root().props['data-bw-reorder'], 'false', 'holding still without moving never lifts the pill')
+  m.fire(1, 'onPointerUp')
+  m.click(1)
+  assert.deepEqual(selected, ['wg_a', 'wg_a'], 'hold-then-release without move still clicks')
+  assert.deepEqual(commits, [])
 
   // 2) Phone-launcher style: source floats under pointer; neighbor Beta shifts via FLIP, no static insertion bar.
-  // Beta rect left=141 right=201 -> mid=171; move pointer past Beta midpoint to x=190.
+  // Alpha rect left=73 right=133 (center 103). Press and move only +6px (>=4px slop), NO 260ms hold:
+  // it must lift on that very first move with zero jump (tx = +6px).
   m.fire(1, 'onPointerDown')
-  m.advance(260)
-  assert.ok(m.pillById('wg_a').props.className.includes('bw-tab-floating'), 'source pill lifts visually after hold')
-  assert.ok(m.transformOf('wg_a').includes('scale(1.06)'), 'floating source applies lifted inline transform')
+  assert.equal(m.root().props['data-bw-reorder'], 'false', 'press alone before moving is not yet reorder')
+  m.fire(1, 'onPointerMove', { clientX: 109, clientY: 18 })
+  assert.equal(m.root().props['data-bw-reorder'], 'true', 'mouse press + small move activates without any timer advance')
+  assert.ok(m.pillById('wg_a').props.className.includes('bw-tab-floating'), 'source pill lifts visually on first move')
+  assert.ok(m.transformOf('wg_a').includes('translate3d(6.00px,0.00px,0) scale(1.06)'), 'pill tracks exact mouse delta from initial press with zero jump, got ' + m.transformOf('wg_a'))
+  // Sweep past Beta midpoint (left=141 right=201 mid=171) to x=190.
   m.fire(1, 'onPointerMove', { clientX: 190, clientY: 18 })
   assert.deepEqual(m.domIds(), ['all', 'wg_b', 'wg_a', 'wg_c', 'ungrouped'], 'preview DOM order moves source past Beta so Beta avoids')
   const betaFlips = m.animations().filter(a => a.id === 'wg_b' && !a.cancelled)
@@ -419,33 +445,62 @@ test('long-press gesture: short click selects, long-press drag commits once and 
   const landFlips = m.animations().filter(a => a.id === 'wg_a')
   assert.ok(landFlips.some(a => String(a.keyframes[0].transform).includes('scale(1.06)')), 'dropped source lands with smooth scale-down settle animation')
   m.click(1)
-  assert.deepEqual(selected, ['wg_a'], 'post-drag click was swallowed')
+  assert.deepEqual(selected, ['wg_a', 'wg_a'], 'post-drag click was swallowed')
   m.advance(200)
   m.click(1) // preview order is [all, wg_b, wg_a, wg_c], so index 1 is now wg_b
-  assert.deepEqual(selected, ['wg_a', 'wg_b'], 'later normal click on current pill works again')
+  assert.deepEqual(selected, ['wg_a', 'wg_a', 'wg_b'], 'later normal click on current pill works again')
 
-  // 3) Move > 7px before hold timer -> scroll gesture, timer cancelled.
   const before = commits.length
-  m.fire(1, 'onPointerDown')
-  m.fire(1, 'onPointerMove', { clientX: 200, clientY: 18 })
-  m.advance(500)
-  assert.equal(m.pills().some(p => p.props.className.includes('bw-tab-floating')), false)
-  m.fire(1, 'onPointerUp', { clientX: 200, clientY: 18 })
-  assert.equal(commits.length, before, 'scroll-pan never triggers reorder')
-
-  // 4) Right mouse button never starts long press; pointercancel never commits.
+  // 3) Right mouse button never starts drag; pointercancel mid-drag never commits.
   m.fire(2, 'onPointerDown', { button: 2 })
-  m.advance(500)
-  m.fire(2, 'onPointerUp', { button: 2 })
+  m.fire(2, 'onPointerMove', { clientX: 200, clientY: 18, button: 2 })
+  m.fire(2, 'onPointerUp', { clientX: 200, clientY: 18, button: 2 })
   assert.equal(commits.length, before)
-  m.fire(2, 'onPointerDown')
-  m.advance(260)
+  m.fire(2, 'onPointerDown', { clientX: 109, clientY: 18 })
+  m.fire(2, 'onPointerMove', { clientX: 160, clientY: 18 })
+  assert.equal(m.root().props['data-bw-reorder'], 'true', 'mouse move started drag before cancel')
   m.fire(2, 'onPointerCancel', { clientX: 160, clientY: 18 })
   assert.equal(commits.length, before, 'pointercancel abandons drag without commit')
+  assert.equal(m.root().props['data-bw-reorder'], 'false')
 
-  // 5) reorderEnabled false disables long-press on every pill.
+  // 4) reorderEnabled false disables drag on every pill.
   const m2 = mountStrip({ reorderEnabled: false })
   assert.ok(m2.pills().every(p => p.props.onPointerDown === undefined))
+})
+
+test('touch gesture: keeps 260ms hold timer for reorder and yields to finger pan beyond 7px', () => {
+  const commits = []
+  const selected = []
+  const m = mountStrip({
+    onTabReorder: (s, t, z) => commits.push([s, t, z]),
+    select: id => selected.push(id),
+  })
+  // 1) Touch hold 259ms has not lifted yet; 260ms lifts.
+  m.fire(1, 'onPointerDown', { pointerType: 'touch' })
+  m.advance(259)
+  assert.equal(m.root().props['data-bw-reorder'], 'false', 'touch does not lift before hold delay')
+  m.advance(1)
+  assert.equal(m.root().props['data-bw-reorder'], 'true', 'touch hold 260ms activates')
+  m.fire(1, 'onPointerMove', { clientX: 190, clientY: 18, pointerType: 'touch' })
+  m.fire(1, 'onPointerUp', { clientX: 190, clientY: 18, pointerType: 'touch' })
+  assert.equal(commits.length, 1, 'touch hold-drag commits once')
+  m.advance(400)
+
+  // 2) Touch finger pan > 7px before hold timer -> yields to scroll, never drags, swallows click.
+  const before = commits.length
+  m.fire(1, 'onPointerDown', { pointerType: 'touch' })
+  m.fire(1, 'onPointerMove', { clientX: 115, clientY: 30, pointerType: 'touch' })
+  m.advance(30)
+  assert.equal(m.pills().some(p => p.props.className.includes('bw-tab-floating')), false)
+  assert.equal(m.root().props['data-bw-reorder'], 'false')
+  m.fire(1, 'onPointerUp', { clientX: 115, clientY: 30, pointerType: 'touch' })
+  m.click(1)
+  assert.deepEqual(selected, [], 'click after scroll pan is swallowed')
+  assert.equal(commits.length, before, 'scroll-pan never triggers reorder')
+  m.advance(300)
+  assert.equal(m.root().props['data-bw-reorder'], 'false', 'hold timer was cancelled by pan and never fires later')
+  m.click(1)
+  assert.deepEqual(selected, ['wg_a'], 'later deliberate tap selects normally')
 })
 
 test('right-corner handle resizes locally while dragging, commits once, and never adds an extra row height', () => {
@@ -625,7 +680,7 @@ test('WorkspaceDeleteDialog mirrors official WorkspaceDialogs Modal spec and sta
   resolveDel()
 })
 
-test('long-press from recency mode calls onTabReorderStart, expands all rows and drags via window listeners', () => {
+test('press-move from recency mode calls onTabReorderStart, expands all rows and drags via window listeners', () => {
   const commits = []
   const starts = []
   const tabs = [{ id: 'all', name: 'All' }]
@@ -638,8 +693,9 @@ test('long-press from recency mode calls onTabReorderStart, expands all rows and
   })
   assert.equal(m.root().props['data-bw-expanded'], 'false', 'starts collapsed at 2 rows')
   m.fire(2, 'onPointerDown', { clientX: 141, clientY: 18 })
-  m.advance(260)
-  assert.deepEqual(starts, ['manual'], 'activation switches sorting mode to manual')
+  assert.deepEqual(starts, [], 'press alone does not switch mode before pointer moves')
+  m.fire(2, 'onPointerMove', { clientX: 146, clientY: 18 })
+  assert.deepEqual(starts, ['manual'], 'small mouse move switches sorting mode to manual immediately')
   assert.equal(m.root().props['data-bw-reorder'], 'true')
   assert.equal(m.root().props['data-bw-expanded'], 'true')
   assert.equal(m.root().props.style.height, 'auto', 'outer box height is auto so zero extra rows')

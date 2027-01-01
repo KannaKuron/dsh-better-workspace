@@ -447,6 +447,9 @@ window.__ModuleLoader__.load({
       // Bottom-border expand badge: expand/collapse only (never a resize drag target).
       // All colours are neutral theme tokens — zero accent blue or glow, per user spec.
       '.bw-tabs-more{position:absolute;left:50%;bottom:-7px;transform:translateX(-50%);box-sizing:border-box;height:12px;min-width:32px;padding:0 6px;border-radius:999px;border:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.42));background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base,rgba(32,32,36,1)));color:var(--dsw-alias-label-secondary,#b8b8b8);display:inline-flex;align-items:center;justify-content:center;gap:2px;cursor:pointer;z-index:14;font-family:inherit;line-height:1;user-select:none;transition:background 120ms ease,color 120ms ease,border-color 120ms ease}',
+      // Scale the sidebar badge around its centre, keeping the original hit area.
+      'button.bw-tabs-more{transform:translateX(-50%) scale(.9)}',
+      'button.bw-tabs-more::after{content:"";position:absolute;inset:-2px -3px}',
       '.bw-tabs-more:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18));color:var(--dsw-alias-label-primary,#e6e6e6);border-color:var(--dsw-alias-border-l3,rgba(127,127,127,.6))}',
       '.bw-tabs-more.is-expanded{background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.2));color:var(--dsw-alias-label-primary,#e6e6e6)}',
       '.bw-tabs-more:focus-visible{outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}',

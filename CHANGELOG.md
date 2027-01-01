@@ -3,9 +3,9 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
-## 未发布
+## v0.59.0 — 2027-01-01
 
-**类型**：feat / fix · 独立显示开关、设置示意与状态灯
+**类型**：feat / fix · 独立显示开关、设置示意与状态灯（[Release](https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.59.0)）
 
 - feat：侧栏顶部的「工作区分组标签」与「布局与状态筛选条」（树形 / 平铺切换 + 会话状态筛选）拆成两个独立设置，默认开启，可分别隐藏；设置页 reset 写 `false`，还原为 DSH 原生默认。旧快照缺 `filterBar` 时按默认开启读取；`bw-tabs` 与 `bw-view-switch` 各自只在对应开关开启时渲染。
 - feat：设置页为上述两项各绘制一幅与真实控件一致的静态示意图（`FiltersPreview`，复用 `.bw-tabs` / `.bw-view-switch` 外框样式），直观标出可单独关闭的是哪一行。

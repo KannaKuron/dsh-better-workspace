@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
 
 import {
@@ -37,8 +37,8 @@ function codeOf(fn) {
 }
 
 test('v0.47.0: group store file lives under the DSH home', () => {
-  assert.equal(groupStoreFile({ DSH_HOME: '/tmp/example-home' }), '/tmp/example-home/storages/better-workspace/groups.json')
-  assert.match(groupStoreFile({}), /\.dsh\/storages\/better-workspace\/groups\.json$/)
+  assert.equal(groupStoreFile({ DSH_HOME: '/tmp/example-home' }), join(resolve('/tmp/example-home'), 'storages', 'better-workspace', 'groups.json'))
+  assert.match(groupStoreFile({}).replace(/\\/g, '/'), /\.dsh\/storages\/better-workspace\/groups\.json$/)
 })
 
 test('v0.47.0: createGroup stores explicit records with deterministic parent/order', () => {

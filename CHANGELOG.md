@@ -3,6 +3,24 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.59.1 — 2027-01-01
+
+**类型**：fix · 状态灯只在具体工作区标签亮（「全部」不亮）+ 工作区与状态筛选持久化不重置
+
+- **用户反馈**：①「测试」工作区在转圈时「全部」标签右上角也在转圈，只要具体那个工作区转圈就行，不要两个一起显示；②每次在设置里点几下（关闭/开启开关或点单项还原箭头），外面选的工作区标签和已读/未读等状态筛选就会跳回「全部」；插件关闭/开启、升级替换时也同样跳回「全部」。
+- **根因 1（双转圈）**：v0.59.0 的「工作区标签状态灯」对 `id === 'all'` 的标签聚合了所有工作区的会话状态（`for (const state of byWorkspace.values())`），所以任一具体工作区 `ongoing` 转圈时「全部」同步转圈。此外非 `all` 分支在 `scope.ids` 为空（如空子树工作区）时也回退遍历了全局 `byWorkspace.values()`，可能借到其他工作区的灯。
+- **根因 2（筛选重置）**：`workspaceTab` / `statusFilter` 只是 `BetterBrowser` 的 `React.useState('all')`——侧栏组件一旦重挂载（插件停用再启用、升级替换、HMR、刷新页面）就回到 `'all'`。更隐蔽的是两个 `useEffect`：`if (!tabsEnabled) setWorkspaceTab('all') else if (selectedTab !== workspaceTab) setWorkspaceTab(selectedTab)` 与 `if (!filterBarEnabled) setStatusFilter('all')`——而设置里单项「还原 DSH 默认」按钮（`bw-setting-reset`）写的正是 `workspaceTabs: false` / `filterBar: false`，开关一切换就把内部选择永久清成 `'all'`；`tabs` 短暂为空（加载中/切模式）时 `selectedTab` 回退 `'all'` 也被这个 effect 固化写回。实际上渲染层早已有非破坏门控 `activeTab = tabsEnabled ? selectedTab : 'all'` 与 `activeStatus = filterBarEnabled ? statusFilter : 'all'`，这两个 effect 纯属多馀清状态。
+- **修复（全部在客户端半 `src/client.js`，不改宿主半）**：
+  - 灯：新增纯函数 `tabLightsOfTabs(tabs, tree, parents, byWorkspace)`——跳过 `id === 'all'`，非 `all` 标签只遍历自身 `workspaceScope(tree, tab.id, parents).ids` 内的会话取最高优先级状态（`scope.ids` 为空则不亮，绝不借全局灯）；`WorkspaceFilters` 里也加 `id !== 'all'` 双重防线（即使外部传入 `tabLights.all` 也不会在「全部」上渲染圆点）。具体工作区/分组标签的状态灯开关 `prefs.tabStatusLights` 行为不变。
+  - 持久化：`workspaceTab` 与 `statusFilter` 移入已持久化的 `viewStore`（`dsh.betterWorkspace.view.v1`，`createViewStore` 的 `init` 默认 `'all'`，新增 `actions.setWorkspaceTab` / `setStatusFilter`）。遵循不变量 6 的「hydration 整值替换不合并 init」纪律：selector 读取对缺失/非法键带回退（`workspaceTab` 须非空字符串，`statusFilter` 限 `all/unread/pending/running/failed`），action 也容错旧快照缺键与非法值。
+  - 去破坏性同步：删除上述两个清空 effect；关闭标签栏/筛选条（或点其 reset 写 `false`）只通过 `activeTab` / `activeStatus` 临时停用显示，不擦除已记选择；`selectedTab`（`tabs.some(...) ? workspaceTab : 'all'`）继续只做显示层回退，目标标签稍后加载出来时自动恢复高亮。用户显式点「全部」「重置筛选」（`resetFilters`）仍正常清空回 `'all'` 并持久化。
+- **测试**：`tests/workspace-tabs.mjs` 更新门控测试（断言破坏性 effect 已移除、使用 `actions.setWorkspaceTab/setStatusFilter` 与带回退的 `useStore` 读取）、新增 `viewStore` 持久化与旧快照缺键/非法值容错测试、扩展灯测试（`tabLightsOfTabs` 断言 `all` 永无灯、`wg_p` 只取自身子组、空闲工作区/组不借别的组的灯、空 `ids` 不亮；`renderFilters` 即使传 `tabLights.all` 也不给「全部」渲染 `StateDot`）。另修 Windows 本机 `npm test` 既有环境问题：补齐 `package.json` 已声明但未装的依赖（`zod`、`@deepseek-ai/schemastery`，用 `npm install --no-package-lock`，仓库仍无 lockfile），并把 `tests/group-store.mjs` 与 `tests/smoke.mjs` 写死 POSIX `'/tmp/…'` 路径的 3 处断言改为跨平台（`join(resolve(...), …)` 与 `\\` → `/` 归一）。结果：`npm test` **245 项、244 通过、0 失败、1 跳过**（基线 239 通过 + 4 Windows 环境失败；v0.59.0 的 4 项 Windows 失败全部修绿），`node --check src/client.js` 通过。
+- **真机验证（Windows 11，隔离 `DSH_HOME` = 临时目录，发布版 CLI `@deepseek-ai/dsh@0.4.1-alpha.1` Web，127.0.0.1:3198，本地 `npm pack` tarball 安装，预置 3 个工作区「测试Alpha」「测试Beta」「gamma」，本地 Anthropic Messages 慢响应桩把模型回合保持 18 秒造出真实 `running` 会话）**：Playwright（Chrome headless）实测全过，0 未捕获 pageerror：
+  - **运行转圈**：向「测试Alpha」内会话发送消息后，「测试Alpha」标签出现 `span.bw-tab-light[data-state="ongoing"]`（`getBoundingClientRect` 位于该 pill 右上角 `top:-4px, right:-3px`，`offsetParent` 为该 `BUTTON.bw-tab`）；「全部」「测试Beta」「gamma」的 `.bw-tab-light` 均为 **0**。把当前选中标签切到「测试Beta」后，转圈仍只在「测试Alpha」上。会话结束后灯消失。
+  - **设置开关与 reset 箭头**：先点选「测试Beta」标签和状态筛选「失败」（`viewStore` 落盘 `workspaceTab: 'workspace:22222222-…', statusFilter: 'failed'`）。在「插件 → 更好的工作区」详情用真实鼠标点击把「工作区分组标签」「布局与状态筛选条」开关切到关（`aria-checked: true→false`），侧栏 `.bw-tabs` 与 `.bw-view-switch` 均隐藏，但存储中的 `workspaceTab`/`statusFilter` 保持不变；再点击两个 `.bw-setting-reset`（`aria-label="还原 DSH 默认 · …"`）按钮，选择仍保持不变。重新点开关打开后，侧栏立即恢复「测试Beta」高亮（`aria-pressed="true"`）和「失败」选中（`aria-checked="true"`）。
+  - **整页刷新与插件启停**：`page.reload()` 后仍选中「测试Beta」+「失败」；在「插件」页点击「启用 更好的工作区」开关把插件**整个停用再启用**（`.bw-root .bw-tabs` 先归零、插件卸载后重新挂载，不经浏览器刷新），恢复后侧栏依然选中「测试Beta」+「失败」，全程 0 pageerror。
+- **验证后清场**：隔离实例（含 3198 监听与其子进程）已全部终止并核实端口释放；未触碰用户 3080 实例，也未重启用户客户端。限制：真机浏览器验证在 Windows Web 0.4.1-alpha.1 进行，桌面 Electron 与旧代宿主未逐代重跑浏览器（持久化与状态灯逻辑不依赖代际 API）。
+
 ## v0.59.0 — 2027-01-01
 
 **类型**：feat / fix · 独立显示开关、设置示意与状态灯（[Release](https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.59.0)）

@@ -3508,7 +3508,7 @@ test('workspace preset state lives in the plugin store, not Config', () => {
 })
 
 test('preset store persists explicit overrides atomically and tolerates malformed data', async () => {
-  assert.match(presetStoreFile({ DSH_HOME: '/tmp/home' }), /\/tmp\/home\/storages\/better-workspace\/presets\.json$/)
+  assert.match(presetStoreFile({ DSH_HOME: '/tmp/home' }).replace(/\\/g, '/'), /\/tmp\/home\/storages\/better-workspace\/presets\.json$/)
   assert.deepEqual(normalizePresetStore({ workspaces: { a: { presetId: 'ptc' }, b: { presetId: '' }, c: 1 } }).workspaces,
     { a: { presetId: 'ptc' } }, 'malformed records drop without failing the store')
 

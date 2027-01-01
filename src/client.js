@@ -1350,13 +1350,18 @@ window.__ModuleLoader__.load({
 
     const createViewStore = () => storeKit.defineStore({
       // Hydration replaces this record, so selectors also supply missing defaults.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, workspaceTab: 'all', statusFilter: 'all', folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       persist: 'dsh.betterWorkspace.view.v1',
       actions: {
         setExpanded: (d, key, value) => { if (!d.expanded) d.expanded = {}; d.expanded[key] = value },
         setSessionsExpanded: (d, key, value) => { if (!d.sessionsExpanded) d.sessionsExpanded = {}; d.sessionsExpanded[key] = value },
         setSessionGroupExpanded: (d, key, value) => { if (!d.sessionGroups) d.sessionGroups = {}; d.sessionGroups[key] = value },
         setPref: (d, key, value) => { if (!d.prefs) d.prefs = {}; d.prefs[key] = value },
+        // Remembered sidebar scope & status filter (persisted view store): they
+        // survive remounts, settings toggles and plugin upgrades. Old snapshots
+        // may omit either key — the actions tolerate that and validate values.
+        setWorkspaceTab: (d, value) => { d.workspaceTab = typeof value === 'string' && value !== '' ? value : 'all' },
+        setStatusFilter: (d, value) => { d.statusFilter = value === 'unread' || value === 'pending' || value === 'running' || value === 'failed' ? value : 'all' },
         setStyling: (d, key, value) => { if (!d.styling) d.styling = {}; if (value === null) delete d.styling[key]; else d.styling[key] = value },
         // Browser-local session order (v0.10.2): the fallback channel when the
         // injected WorkspaceService has no insertSessionBefore. Per-workspace
@@ -4298,6 +4303,27 @@ window.__ModuleLoader__.load({
       return { level, ids }
     }
 
+    // Status lamp per specific workspace / group tab. The 'all' tab never gets
+    // a lamp: a spinner on 'all' duplicates the specific workspace's lamp at
+    // the same time without saying which workspace is running (user feedback).
+    // Scope comes from workspaceScope so an empty scope never borrows another
+    // tab's or the global light.
+    const tabLightsOfTabs = (tabs, tree, parents, byWorkspace) => {
+      const lights = {}
+      for (const tab of tabs || []) {
+        if (tab.id === 'all') continue
+        const scope = workspaceScope(tree, tab.id, parents)
+        if (!scope.ids) continue
+        let best = null
+        for (const id of scope.ids) {
+          const state = byWorkspace.get(id)
+          if ((TAB_LIGHT_RANK[state] || 0) > (TAB_LIGHT_RANK[best] || 0)) best = state
+        }
+        if (best) lights[tab.id] = best
+      }
+      return lights
+    }
+
     // Match within the tab, count attention across statuses, then page only visible content hits.
     const statusProjection = (scope, visibleRows, filter, loose = [], search) => {
       const rows = new Map()
@@ -4395,7 +4421,7 @@ window.__ModuleLoader__.load({
           tabs.map(({ id, name, path, drop }) => {
             const active = id === current
             const hint = path ? name + '\n' + path : name
-            const light = showTabLights && tabLights ? tabLights[id] : null
+            const light = showTabLights && id !== 'all' && tabLights ? tabLights[id] : null
             return E(ui.Pill || 'button', {
               key: id, className: 'bw-tab', 'aria-pressed': active, 'aria-description': path || undefined,
               title: typeof ui.Tooltip === 'function' ? undefined : hint,
@@ -5326,8 +5352,21 @@ window.__ModuleLoader__.load({
       const filterStatusLightsEnabled = prefsMap.filterStatusLights !== false
       const tabStatusLightsEnabled = prefsMap.tabStatusLights !== false
       const previousLayout = useStore ? useStore(s => s.treeLayout) : undefined
-      const [workspaceTab, setWorkspaceTab] = React.useState('all')
-      const [statusFilter, setStatusFilter] = React.useState('all')
+      // Remembered filter selections live in the persisted view store so
+      // settings edits, plugin enable/disable, remounts and upgrades keep them.
+      // Hydration replaces state wholesale, so selectors carry fallbacks.
+      const workspaceTab = useStore
+        ? useStore(s => (typeof s.workspaceTab === 'string' && s.workspaceTab !== '' ? s.workspaceTab : 'all'))
+        : 'all'
+      const statusFilter = useStore
+        ? useStore(s => (s.statusFilter === 'unread' || s.statusFilter === 'pending' || s.statusFilter === 'running' || s.statusFilter === 'failed' ? s.statusFilter : 'all'))
+        : 'all'
+      const setWorkspaceTab = React.useCallback((value) => {
+        if (actions && typeof actions.setWorkspaceTab === 'function') actions.setWorkspaceTab(value)
+      }, [actions])
+      const setStatusFilter = React.useCallback((value) => {
+        if (actions && typeof actions.setStatusFilter === 'function') actions.setStatusFilter(value)
+      }, [actions])
       const panelId = React.useId()
       const branchLayout = groupBy === 'flat' ? (previousLayout || 'workspace') : groupBy
       const ungroupedOpen = useStore ? (useStore(s => s.ungroupedOpen) !== false) : true
@@ -6237,8 +6276,8 @@ window.__ModuleLoader__.load({
       const scoped = React.useMemo(() => workspaceScope(tree, activeTab, diskParentMap), [tree, activeTab, diskParentMap])
       const ageVisible = workspace => filterSessionsByAge(sessionsOf(workspace), sessionAgeDays, currentId, searching)
       const loose = filterSessionsByAge(ungrouped, sessionAgeDays, currentId, searching)
-      // Workspace/group tab lamps aggregate every session under the tab; the
-      // tab row stays visible, so search does not hide an active state.
+      // Specific workspace/group tab lamps aggregate their own scope only;
+      // the tab row stays visible, so search does not hide an active state.
       const tabLights = (() => {
         if (!tabsEnabled || !tabStatusLightsEnabled || tabs.length === 0) return {}
         const byWorkspace = new Map()
@@ -6246,20 +6285,7 @@ window.__ModuleLoader__.load({
           const state = tabLightStateOfRows(ageVisible(workspace))
           if (state) byWorkspace.set(workspace.workspaceId, state)
         }
-        const pick = (state, best) => (TAB_LIGHT_RANK[state] || 0) > (TAB_LIGHT_RANK[best] || 0) ? state : best
-        const lights = {}
-        for (const tab of tabs) {
-          let best = null
-          if (tab.id === 'all') {
-            for (const state of byWorkspace.values()) best = pick(state, best)
-          } else {
-            const scope = workspaceScope(tree, tab.id, diskParentMap)
-            if (scope.ids) for (const id of scope.ids) best = pick(byWorkspace.get(id), best)
-            else for (const state of byWorkspace.values()) best = pick(state, best)
-          }
-          if (best) lights[tab.id] = best
-        }
-        return lights
+        return tabLightsOfTabs(tabs, tree, diskParentMap, byWorkspace)
       })()
       const contentHitMap = new Map(remoteSearch.items.map(item => [item.sessionId, item]))
       const search = searching ? { query: normalizedQuery, hits: contentHitMap, limit: searchPage.limit } : null
@@ -6282,13 +6308,13 @@ window.__ModuleLoader__.load({
       const visibleSessionsOf = workspace => filteredRows ? (filteredRows.get(workspace.workspaceId) || []) : ageVisible(workspace)
       const visibleLoose = projection ? projection.unowned : loose
       const resetFilters = () => { clearSelection(); setWorkspaceTab('all'); setStatusFilter('all') }
-      React.useEffect(() => {
-        if (!tabsEnabled) setWorkspaceTab('all')
-        else if (selectedTab !== workspaceTab) setWorkspaceTab(selectedTab)
-      }, [tabsEnabled, selectedTab, workspaceTab])
-      React.useEffect(() => {
-        if (!filterBarEnabled) setStatusFilter('all')
-      }, [filterBarEnabled])
+      // No effect resets workspaceTab / statusFilter when tabsEnabled or
+      // filterBarEnabled turns false: activeTab / activeStatus above already
+      // suspend the filter for display, and turning a filter control off in
+      // Settings (or its reset arrow, which writes false) must not erase the
+      // user's selection. A stored workspaceTab whose group/workspace is
+      // missing or still loading likewise only falls back in selectedTab, and
+      // is picked up again once the tab list contains it.
       React.useLayoutEffect(() => {
         if (treeRef.current) treeRef.current.scrollTop = 0
       }, [activeTab, activeStatus, groupBy, normalizedQuery])

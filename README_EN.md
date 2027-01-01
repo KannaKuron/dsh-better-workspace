@@ -24,7 +24,9 @@ dsh plugin --profile web add dsh-better-workspace
 
 Green means an unread success. Amber means a session needs your input. Hover for counts, or choose **Failed** to see unread failures.
 
-Status filters show a light when matching sessions exist (Running is a spinner, Failed is red), and each workspace / group tab shows one light for its highest-priority status (Failed > Pending > Running > Unread). Both sets of lights can be turned off separately in Appearance settings.
+Status filters show a light when matching sessions exist (Running is a spinner, Failed is red), and each specific workspace / group tab shows one light for its highest-priority status (Failed > Pending > Running > Unread). The **All** tab never lights a lamp, so it does not spin alongside the workspace that is actually running. Both sets of lights can be turned off separately in Appearance settings.
+
+Your selected workspace tab and status filter are remembered. Hiding a filter bar, clicking its reset arrow, reloading the page, or disabling and re-enabling the plugin restores them instead of resetting to **All**.
 
 Search keeps the selected tab and status. Choose **All** above the list to search every workspace without retyping.
 
@@ -40,7 +42,7 @@ Grouping doesn’t move files on disk. Deleting a group keeps its workspaces and
 
 A new session uses the previous session’s group in the same workspace when possible. Otherwise, it joins the only group or asks you to choose if there are several. Press `Esc` to skip.
 
-In **Plugins → Better Workspace → Tree & list**, you can turn off **Workspace group tabs**, the **Layout and status filter bar**, and **Group new sessions automatically** independently. The first two are on by default; the reset arrow restores the native DSH default (off).
+In **Plugins → Better Workspace → Tree & list**, you can turn off **Workspace group tabs**, the **Layout and status filter bar**, and **Group new sessions automatically** independently. The first two are on by default; the reset arrow restores the native DSH default (off), and turning them back on restores your previously chosen workspace tab and status filter.
 
 ## Follow DSH defaults
 

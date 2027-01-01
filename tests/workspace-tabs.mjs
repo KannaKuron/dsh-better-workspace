@@ -19,7 +19,7 @@ const logic = new Function('storeKit', [
   block('const shellText =', 'const officialLabel ='),
   block('const sessionStatusLabels =', 'const PULSE_RANK ='),
   block('const statusFilters =', 'function WorkspaceFilters('),
-  'return { buildTree, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore, tabLightStateOfRows, TAB_LIGHT_RANK }',
+  'return { buildTree, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore, tabLightStateOfRows, tabLightsOfTabs, TAB_LIGHT_RANK }',
 ].join('\n'))({ defineStore: x => x })
 const { buildTree, workspaceScope, statusProjection, tabMoveOf } = logic
 
@@ -248,14 +248,61 @@ test('workspace tabs and the layout/status bar hide independently', () => {
   assert.equal(off.row, null)
 })
 
-test('browser gates workspace tabs and the status filter separately', () => {
+test('browser gates workspace tabs and the status filter without erasing remembered choices', () => {
   const source = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8')
   assert.ok(source.includes('const activeTab = tabsEnabled ? selectedTab : \'all\''))
   assert.ok(source.includes('const activeStatus = filterBarEnabled ? statusFilter : \'all\''))
-  assert.ok(source.includes('if (!tabsEnabled) setWorkspaceTab(\'all\')'))
-  assert.ok(source.includes('if (!filterBarEnabled) setStatusFilter(\'all\')'))
+  assert.ok(source.includes("const selectedTab = tabs.some(tab => tab.id === workspaceTab) ? workspaceTab : 'all'"),
+    'a temporarily missing tab falls back only in the derived selection, not in stored state')
+  assert.ok(!source.includes("if (!tabsEnabled) setWorkspaceTab('all')"),
+    'hiding the tab bar in Settings must NOT overwrite the stored workspace tab')
+  assert.ok(!source.includes("if (!filterBarEnabled) setStatusFilter('all')"),
+    'hiding the status filter bar in Settings must NOT overwrite the stored status filter')
+  assert.ok(!source.includes('React.useState(\'all\')') || !source.includes('const [workspaceTab, setWorkspaceTab] = React.useState'),
+    'workspace tab selection is not component-local state lost on remount')
+  assert.ok(!source.includes('const [statusFilter, setStatusFilter] = React.useState'),
+    'status filter selection is not component-local state lost on remount')
+  assert.ok(source.includes('actions.setWorkspaceTab(value)'))
+  assert.ok(source.includes('actions.setStatusFilter(value)'))
+  assert.ok(source.includes('useStore(s => (typeof s.workspaceTab ==='))
+  assert.ok(source.includes('useStore(s => (s.statusFilter ==='))
   assert.ok(source.includes('showTabs, showBar,'))
   assert.ok(source.includes('const showFilters = showTabs || showBar'))
+})
+
+test('remembered workspace tab and status filter persist in the view store with safe hydration', () => {
+  const { init, actions } = logic.createViewStore()
+  const fresh = init()
+  assert.equal(fresh.workspaceTab, 'all')
+  assert.equal(fresh.statusFilter, 'all')
+  actions.setWorkspaceTab(fresh, 'workspace:a')
+  actions.setStatusFilter(fresh, 'running')
+  assert.equal(fresh.workspaceTab, 'workspace:a')
+  assert.equal(fresh.statusFilter, 'running')
+
+  // Toggle controls off/on in Settings (prefs only) never touches remembered filters.
+  actions.setPref(fresh, 'workspaceTabs', false)
+  actions.setPref(fresh, 'filterBar', false)
+  assert.equal(fresh.workspaceTab, 'workspace:a')
+  assert.equal(fresh.statusFilter, 'running')
+  actions.setPref(fresh, 'workspaceTabs', true)
+  actions.setPref(fresh, 'filterBar', true)
+  assert.equal(fresh.workspaceTab, 'workspace:a')
+  assert.equal(fresh.statusFilter, 'running')
+
+  // A snapshot written by an older version (hydration replaces the whole record)
+  // lacks both keys: setters and selectors must tolerate it, bad values fall back.
+  const legacy = { prefs: {} }
+  actions.setStatusFilter(legacy, 'unread')
+  assert.equal(legacy.statusFilter, 'unread')
+  actions.setWorkspaceTab(legacy, 42)
+  assert.equal(legacy.workspaceTab, 'all')
+  for (const bad of ['bogus', '', null, undefined]) {
+    actions.setStatusFilter(legacy, bad)
+    assert.equal(legacy.statusFilter, 'all')
+  }
+  actions.setWorkspaceTab(legacy, 'wg_p')
+  assert.equal(legacy.workspaceTab, 'wg_p')
 })
 
 test('workspace tabs and the view switch share the outline-only frame style', () => {
@@ -336,7 +383,7 @@ test('every status with a count gets a host light and accessible count without e
   assert.ok(hidden.every(r => r.children[1] === null), 'the switch hides every filter lamp')
 })
 
-test('workspace tab lamps pick the highest-priority status and can be hidden', () => {
+test('workspace tab lamps light specific tabs only, never All, and can be hidden', () => {
   assert.equal(logic.tabLightStateOfRows([]), null)
   assert.equal(logic.tabLightStateOfRows([{ running: true }, { completed: true }]), 'ongoing')
   assert.equal(logic.tabLightStateOfRows([{ completed: true }, { completed: true, failed: true }]), 'error')
@@ -347,15 +394,29 @@ test('workspace tab lamps pick the highest-priority status and can be hidden', (
   assert.ok(logic.TAB_LIGHT_RANK.warning > logic.TAB_LIGHT_RANK.ongoing)
   assert.ok(logic.TAB_LIGHT_RANK.ongoing > logic.TAB_LIGHT_RANK.done)
 
-  const ui = { SegmentedTabs() {}, Pill() {}, StateDot() {} }
+  // tabLightsOfTabs: All never aggregates, each tab lights only from its own scope.
+  const byWorkspace = new Map([['a', 'ongoing'], ['b', 'error']])
   const tabs = [{ id: 'all', name: 'All' }, { id: 'wg_p', name: 'P' }, { id: 'wg_q', name: 'Q' }]
+  const scopedLights = logic.tabLightsOfTabs(tabs, tree, parents, byWorkspace)
+  assert.equal(scopedLights.all, undefined, 'All tab never receives a lamp even while workspaces run')
+  assert.equal(scopedLights.wg_p, 'ongoing', 'group tab aggregates its own subgroup member a')
+  assert.equal(scopedLights.wg_q, 'error', 'the tab whose workspace b is failing lights up')
+  assert.equal(scopedLights['workspace:c'], undefined, 'idle workspace c borrows no light from running a or failing b')
+  const onlyA = new Map([['a', 'ongoing']])
+  assert.equal(logic.tabLightsOfTabs(tabs, tree, parents, onlyA).wg_q, undefined,
+    'an idle group tab never borrows a light from another group\'s running workspace')
+  assert.deepEqual(logic.tabLightsOfTabs([{ id: 'workspace:missing', name: 'X' }], tree, parents, byWorkspace), {},
+    'a missing workspace scope never falls back to the global light')
+
+  // WorkspaceFilters also guards id !== 'all' even if a caller hands it an all entry.
+  const ui = { SegmentedTabs() {}, Pill() {}, StateDot() {} }
   const tabLights = { all: 'error', wg_p: 'ongoing' }
   const { groups } = renderFilters({ ui, tabs, tabLights })
   const pills = groups.children[0]
-  assert.equal(pills[0].children[1].type, ui.StateDot)
-  assert.equal(pills[0].children[1].props.state, 'error')
-  assert.equal(pills[0].children[1].props.className, 'bw-tab-light')
+  assert.equal(pills[0].children[1], null, 'All tab never renders a status dot, even if tabLights.all is set')
+  assert.equal(pills[1].children[1].type, ui.StateDot)
   assert.equal(pills[1].children[1].props.state, 'ongoing')
+  assert.equal(pills[1].children[1].props.className, 'bw-tab-light')
   assert.equal(pills[2].children[1], null, 'a tab without a light renders no dot')
   const hidden = renderFilters({ ui, tabs, tabLights, showTabLights: false }).groups.children[0]
   assert.ok(hidden.every(pill => pill.children[1] === null))

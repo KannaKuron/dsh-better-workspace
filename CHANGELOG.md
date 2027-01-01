@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.61.6 — 2027-01-02
+
+**fix**
+
+- **消除下方状态灯呼吸光晕的方形边界（用户 m00432 反馈，绿/琥珀/红一并修复）**：
+  - 根因：`.bw-status-filter .bw-status-light` 外盒仅 10×10px，旧 `bw-status-breathe` 在外盒上跑 `filter: drop-shadow(...)` 并叠加 `opacity:.68→1`——CSS `filter` 为外盒分配 10×10 的矩形离屏渲染层，3px 模糊半径的光晕被外盒矩形边界截断成方形边缘；同时外盒铺了 `background: var(--dsw-alias-bg-layer-2)` 圆片，`filter: drop-shadow` 会把这层底片也投影并整体变淡。
+  - 修复：彻底移除状态灯上的 `filter` 与 `bw-status-breathe`，外盒改 `background: transparent`（去掉底片）；绿（`done`）、琥珀（`warning`）、红（`error`）三色灯统一改为在放大的 `::before`（`inset:-7px`）上绘制 `radial-gradient(circle closest-side, currentColor ... transparent 78%)` 径向渐变光晕（在自身盒子边缘之前已衰减到 100% 全透明），动画只动 `opacity`（光晕 `bw-status-halo-breathe` + 色核 `bw-status-core-breathe`），纯合成器动画、无任何方形层边缘。
+  - 灰白呼吸灯同步统一：去掉 `::after` 上的 `box-shadow` 光晕与 `--bw-ongoing-glow`，改为 `::before` 径向渐变柔光只动 `opacity`（`bw-ongoing-halo`），色核 `::after` 只呼吸灰→亮白颜色；浅色主题光晕色 `--bw-ongoing-halo-base` 用 `#8a8a8a` 柔和中性灰，保证在浅底色上也能看到自然渐隐呼吸。
+  - 保留全部呼吸动画与 `prefers-reduced-motion` 降级（减少动态偏好下静止显示柔和柔光、不闪动）。
+- **验证记录**：
+  - `npm test` 269 项（268 pass / 0 fail / 1 skip）全绿；更新单测与冒烟断言：禁止 `bw-status-breathe` / 状态灯规则出现 CSS `filter` 属性 / 外盒不透明底色 / `bw-ongoing-breathe` 含 `box-shadow` 或 `filter`。
+  - 真实 Chromium 像素级验证（载入官方 `StateDot.module.css` 原文 + 插件最新 `CSS_TEXT`、官方 `data-state` DOM 结构，DPR=1 精确截图逐像素比对）：绿 / 琥珀 / 红 / 灰白四色灯在深色（`#1d1d20`）与浅色（`#f7f8fa`）两主题下共 **32 项像素断言全过**——44×44 裁切框外圈像素与背景色最大偏差 **0**（零方形边界）、按真实欧氏半径同心环亮度单调衰减至背景（距圆心 9–11px 处与背景差 <1.5）、四个象限角向亮度差仅 0.07–0.22（完全圆形对称）、峰值与谷值呼吸幅度显著。测试进程与临时脚本已清理。
+  - Release: https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.61.6
+
 ## v0.61.5 — 2027-01-02
 
 **fix**

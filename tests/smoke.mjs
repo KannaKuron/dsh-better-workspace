@@ -4022,4 +4022,8 @@ test('v0.59.0: workspace tabs and the layout/status bar have independent setting
   assert.match(client, /statusFilters\[key\] === 'ongoing'/)
   assert.ok(styles.includes('.bw-view-switch .bw-layout,.bw-view-switch .bw-seg,.bw-status-filter{min-width:0;border-radius:999px;corner-shape:round;background:transparent}'))
   assert.ok(styles.includes('@keyframes bw-ongoing-breathe'))
+  assert.ok(!styles.includes('bw-status-breathe'), 'square-clipped drop-shadow keyframes removed')
+  assert.ok(styles.includes('.bw-status-filter .bw-status-light{position:absolute;top:-4px;inset-inline-end:0;z-index:1;pointer-events:none;background:transparent}'))
+  const ongoingKf = styles.slice(styles.indexOf('@keyframes bw-ongoing-breathe'), styles.indexOf('@keyframes bw-ongoing-halo'))
+  assert.ok(ongoingKf && !ongoingKf.includes('box-shadow') && !ongoingKf.includes('filter'), 'ongoing color keyframes never paint box-shadow or filter')
 })

@@ -104,7 +104,7 @@ window.__ModuleLoader__.load({
       '.bw-row-selected{background:color-mix(in srgb, var(--dsw-alias-brand-primary,#5b8def) 14%, transparent)}',
       '.bw-filters{flex:none;min-width:0;padding:2px 4px 8px;display:grid;gap:8px;grid-template-columns:minmax(0,1fr);container-type:inline-size}',
       '.bw-tabs{position:relative;display:block;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l4,rgba(127,127,127,.35));border-radius:var(--dsw-radius-lg,12px)}',
-      '.bw-tabs-viewport{position:relative;display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:6px 5px;box-sizing:border-box;min-width:0}',
+      '.bw-tabs-viewport{position:relative;display:flex;align-items:center;align-content:flex-start;gap:4px;flex-wrap:wrap;padding:6px 5px;box-sizing:border-box;min-width:0}',
       '.bw-tabs .bw-tab{position:relative;max-width:100%;min-width:0;cursor:pointer;padding-inline:7px;overflow:visible}',
       '.bw-tabs .bw-tab-light{position:absolute;top:-4px;inset-inline-end:-3px;z-index:1;pointer-events:none}',
       '.bw-tabs .bw-tab[aria-pressed=false]:not(:hover){background:transparent}',

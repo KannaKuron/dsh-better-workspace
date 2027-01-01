@@ -3,6 +3,19 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.60.1 — 2027-01-01
+
+**类型**：fix · 紧急修复侧栏工作区整个空白且重启后仍空白的恶性事故（[Release](https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.60.1)）
+
+- **事故现象（用户真机报告，dsh 0.4.1-alpha.1 桌面端 / Electron `dsh-app://app`）**：v0.60.0 更新后拖拽工作区左下角想调整大小时，左侧栏 `sidebar.workspaces` 区域（含全部标签、筛选与树/会话列表）整个消失；重启 DSH 客户端后依然空白。截图可见品牌、`新会话`/`插件` 等原生顶部按钮及底部用户栏均正常，唯独 `sidebar.workspaces` 座位为空白容器。
+- **根因（两层叠加，DevTools 实机堆栈 + React fiber 现场实证）**：
+  1. **触发源——`TabStrip` 布局副作用内同步 `setState` 造成 React #185（Maximum update depth exceeded）死循环**：真机 DevTools 错误堆栈顶部 `getRootForUpdatedFiber` → `enqueueConcurrentHookUpdate` → `dispatchSetState` → `client.js:4595`（`setMeasure`）← `client.js:4598`（`React.useLayoutEffect(() => { syncMeasure() })`，无依赖数组），并伴随 `ResizeObserver` 回调再次调 `syncMeasure`。React 在提交阶段一旦 fiber 上已挂 pending lanes 会跳过 eager-state bailout（`objectIs(prev, next)` 不生效），把每次 `useLayoutEffect` 里的 `setMeasure` 都当成真更新走 `scheduleUpdateOnFiber` → `getRootForUpdatedFiber` 的 `nestedUpdateCount > 50` 检查抛 React Error 185。在用户机器的冷启动/换行/尺寸变化时序下触发；本地静态几何（固定 `offsetTop`、暖启动）未复现该时序。
+  2. **放大成永久空白——内部 `QuietBoundary` 吞错阻断宿主 `SlotErrorBoundary` 的 abdicate 回退**：`guarded()` 给所有 `slots.register` 组件外面套了一层插件自写的 `QuietBoundary`（`getDerivedStateFromError` 置 `{ failed: true }` 后永久 `render null`）。DSH 0.4 的 `ui-renderer`（`scoped-slots.tsx` `GuardedEntry` / `SlotErrorBoundary`）本来对每个 slot 条目包了自己的错误边界，在 `abdicate={spec.kind !== 'chain'}` 下会把崩溃条目上报 `host.reportEntryError` 退位，让 `entriesOfSlot` 自动落到下一个存活条目（`sidebar.workspaces` 即官方 `WorkspaceBrowser`）。内部 `QuietBoundary` 先把错误吃掉、在本地永久渲染 `null`，宿主收不到退位信号——结果槽位 DOM 一直是 `<div data-plugin="dsh-better-workspace" data-slot="sidebar.workspaces">（空）</div>`，官方列表拿不到座位，插件侧连渲染错误日志也只打一次；重启后冷启动再次踩中第 1 层时序坑，再次进 `failed: true`，因此**重启也无法恢复**。实机验证：枚举全页 React fiber 找到唯一一个 `state.failed === true` 的 `QuietBoundary`（propsKeys 恰为 `children`），调 `stateNode.setState({ failed: false })` 强制复位后侧栏立刻完整恢复、`hasBwRoot` 回到 `true` 且无新增错误日志（在暖态时序下未再触发循环）。
+- **修复**：
+  - `TabStrip` 测量彻底移出 React 提交/布局副作用阶段：删除无依赖 `useLayoutEffect(() => { syncMeasure() })`，改为 `scheduleMeasure` 只排队 `requestAnimationFrame`（不可用时回退 `setTimeout(..., 16)`）并在回调中通过 `measureRef` 比对，仅在实测行 `tops` / `pillH` 真变化时才 `setMeasure`，卸载时清理定时器/rAF 与 `ResizeObserver`（`ResizeObserver` 回调同样只走 `scheduleMeasure` 合并到下一帧）。布局 effect 本身绝不直接 `setState`。同时 `.bw-tabs-viewport` 显式加 `align-content:flex-start`，让 flex 行从顶端排布不拉伸，`offsetTop` 只取决于容器宽度与换行、与当前视口高度 `vpHeight` 完全解耦，从结构上消灭高度→行偏移→高度的正反馈回路。
+  - `guarded()` 注册 slot 组件时**直接传 `component`**（`slots.register(options, component)`），不再在槽位外层包内部 `QuietBoundary`：今后任何槽位渲染/布局效应异常都会落到宿主原生 `SlotErrorBoundary`，触发 `abdicate: true` 退位并**自动回退到官方工作区列表**（keyed/list/single 同理回退到同格下一条目或官方占用项），绝不再出现「占了座位渲染空白、官方也上不来」的永久黑区。内部行内小部件（如 `header.action` / `row.action` / hover 按钮 seat）仍保留小粒度 `QuietBoundary` 保护单按钮降级。
+- **测试与验证**：`tests/tab-extras.mjs` 新增回归测试，锁定布局 effect 不同步置脏状态（只排异步帧任务）、`guarded` 直接用 `slots.register(options, component)` 且不包内部 `QuietBoundary`、`.bw-tabs-viewport` 带 `align-content:flex-start`；全部既有测试适配异步帧推进后通过（257 项：256 pass / 0 fail / 1 skip）。已在用户原出事的桌面客户端窗口实测 `QuietBoundary` 复位后侧栏与 v0.60.0 标签图标、徽章、状态灯正常显示。
+
 ## v0.60.0 — 2027-01-01
 
 **类型**：feat · 标签图标回归与右键换图标、长按拖拽排序（与树同源）、手柄调行数与中性色底边展开徽章、21 门语言短词自适应（[Release](https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.60.0)）

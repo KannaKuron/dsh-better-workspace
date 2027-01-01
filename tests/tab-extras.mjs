@@ -203,9 +203,13 @@ function mountStrip(props = {}) {
       right: 5 + (i % 4) * 68 + 60,
     }))
     flush()
+    assert.equal(dirty, false, 'layout effects never call setState synchronously (v0.60.0 Error #185 regression)')
+    advance(20)
   }
 
   flush()
+  assert.equal(dirty, false, 'initial layout effect only schedules async measure, never sync setState')
+  advance(20)
   return {
     advance, flush, pills, pillAt, fire, setGeometry, handleEl, badgeEl,
     root: () => tree,
@@ -425,6 +429,15 @@ test('bottom expand badge: hidden when it fits, neutral CSS (no blue), A/B/C sha
       assert.ok(hex.slice(1, 3).toLowerCase() === hex.slice(3, 5).toLowerCase() && hex.slice(3, 5).toLowerCase() === hex.slice(5, 7).toLowerCase(), rule + ' only neutral grey hex fallbacks allowed, got ' + hex)
     }
   }
+})
+
+test('v0.60.1 regression: slot entries abdicate via host SlotErrorBoundary and viewport align-content never stretches', () => {
+  const clientSrc = source
+  assert.ok(clientSrc.includes('return slots.register(options, component)'), 'guarded registers component directly so host SlotErrorBoundary handles abdication')
+  assert.equal(clientSrc.includes('slots.register(options, (props) => E(QuietBoundary'), false, 'guarded must not wrap slot entries in inner QuietBoundary that swallows errors without abdication')
+  assert.equal(clientSrc.includes('React.useLayoutEffect(() => { syncMeasure() })'), false, 'no unconditional layout-effect sync setState')
+  const vpCss = styles.split('\n').find(line => line.includes("'.bw-tabs-viewport{"))
+  assert.ok(vpCss && vpCss.includes('align-content:flex-start'), 'viewport aligns flex lines to start so offsetTop is independent of vpHeight')
 })
 
 test('short status labels render dual MID/TINY spans with full labels on aria-label while off keeps single span', () => {

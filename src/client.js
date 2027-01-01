@@ -4583,27 +4583,53 @@ window.__ModuleLoader__.load({
       const reorderRef = React.useRef(null)
       const pressRef = React.useRef(null)
       const suppressClickRef = React.useRef(false)
+      const measureRef = React.useRef(measure)
+      const measureTimerRef = React.useRef(null)
       const effRows = tabRowsOf({ tabRows: dragRows !== null ? dragRows : tabRows })
       const overflow = measure.tops.length > effRows
       const isExpanded = expanded && overflow
       const vpHeight = tabVpHeightForRows(measure.tops, measure.pillH, effRows)
 
-      const syncMeasure = React.useCallback(() => {
+      // Measure outside React's commit/layout-effect phase. Calling setState
+      // synchronously from an unconditional useLayoutEffect let a pending lane
+      // bypass React's eager bailout on nested commits and loop past React's
+      // 50-nested-update guard (Error #185) on cold boot / sidebar resize
+      // (v0.60.0 incident). rAF/setTimeout callbacks run with a clean render
+      // context, and measureRef coalesces same-value updates.
+      const syncMeasureNow = React.useCallback(() => {
         const vp = vpRef.current
         if (!vp || typeof vp.querySelectorAll !== 'function') return
         const next = tabMeasureOfElements(Array.from(vp.querySelectorAll('.bw-tab')))
-        setMeasure(prev => prev.pillH === next.pillH && prev.tops.length === next.tops.length && prev.tops.every((v, i) => v === next.tops[i]) ? prev : next)
+        const prev = measureRef.current
+        if (prev.pillH === next.pillH && prev.tops.length === next.tops.length && prev.tops.every((v, i) => v === next.tops[i])) return
+        measureRef.current = next
+        setMeasure(next)
       }, [])
+      const scheduleMeasure = React.useCallback(() => {
+        if (measureTimerRef.current !== null) return
+        const run = () => { measureTimerRef.current = null; syncMeasureNow() }
+        if (typeof requestAnimationFrame === 'function' && typeof cancelAnimationFrame === 'function') {
+          measureTimerRef.current = requestAnimationFrame(run)
+        } else {
+          measureTimerRef.current = setTimeout(run, 16)
+        }
+      }, [syncMeasureNow])
 
-      React.useLayoutEffect(() => { syncMeasure() })
+      React.useLayoutEffect(() => { scheduleMeasure() }, [tabs, tabIcons, expanded, effRows, scheduleMeasure])
       React.useEffect(() => {
         if (typeof ResizeObserver !== 'function' || !vpRef.current) return undefined
-        const ro = new ResizeObserver(() => syncMeasure())
+        const ro = new ResizeObserver(() => scheduleMeasure())
         ro.observe(vpRef.current)
         return () => ro.disconnect()
-      }, [syncMeasure])
-      // Cancel any pending long-press timer when the tab strip unmounts.
+      }, [scheduleMeasure])
+      // Cancel pending measure + long-press timers when the tab strip unmounts.
       React.useEffect(() => () => {
+        const mt = measureTimerRef.current
+        if (mt !== null) {
+          clearTimeout(mt)
+          if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(mt)
+          measureTimerRef.current = null
+        }
         const p = pressRef.current
         if (p && p.timer) clearTimeout(p.timer)
         pressRef.current = null
@@ -10358,10 +10384,16 @@ window.__ModuleLoader__.load({
 
       // Registration helper: a thrown register (semantics drift, vanishing
       // hole declaration mid-transition) degrades this one seat, never the
-      // plugin fiber — the whole web boot is all-or-nothing.
+      // plugin fiber. Slot entries must NOT be wrapped in our inner
+      // QuietBoundary: host ui-renderer already wraps every entry in its own
+      // SlotErrorBoundary with abdicate=true (shadowing slots fall back to the
+      // next live entry, e.g. official WorkspaceBrowser). Swallowing errors
+      // inside QuietBoundary keeps state.failed=true locally and never reports
+      // abdication, leaving an occupied blank slot even across restarts
+      // (v0.60.0 blank-sidebar incident).
       const guarded = (slotKey, options, component) => () => {
         try {
-          return slots.register(options, (props) => E(QuietBoundary, null, E(component, props)))
+          return slots.register(options, component)
         } catch (registerError) {
           console.warn('[dsh-better-workspace] register skipped for ' + slotKey, registerError)
           return undefined

@@ -555,6 +555,13 @@ test('workspace tab lamps light specific tabs only, never All, and can be hidden
   assert.ok(cssText.includes('.bw-tabs .bw-tab.bw-tab-floating{z-index:40;pointer-events:none;cursor:grabbing;transition:none;'), 'floating drag capsule keeps transition:none')
   assert.ok(cssText.includes('@media (prefers-reduced-motion:reduce){.bw-tabs .bw-tab,.bw-status-filter [role=radio]{transition:none}}'), 'reduced-motion disables capsule transition')
   assert.ok(cssText.includes('.bw-session-row > .bw-row-corner-light{position:absolute;top:0;inset-inline-start:calc(var(--bw-indent,0px) - 4px);'), 'corner lamp sits further left at top-left')
+  assert.ok(cssText.includes('.bw-status-slider{position:absolute;left:2px;top:2px;bottom:2px;width:calc((100% - 4px)/5);'), 'status bar renders sliding pill indicator geometry')
+  assert.ok(cssText.includes('transition:transform 180ms ease'), 'status slider animates transform like SegmentedTabs')
+  assert.ok(source.includes("className: 'bw-status-filter bw-has-slider'"), 'status filter opts into sliding pill background')
+  assert.ok(source.includes("E('span', { className: 'bw-status-slider', 'aria-hidden': 'true', style: { transform: 'translateX(' + (activeStatusIndex * 100) + '%)' } })"), 'status slider translateX driven by selected index')
+  assert.ok(cssText.includes("className: 'bw-tabs' + (tabIndicator ? ' bw-tabs-slider' : '')") || source.includes("className: 'bw-tabs' + (tabIndicator ? ' bw-tabs-slider' : '')"), 'top strip opts into sliding tab indicator')
+  assert.ok(source.includes("transform: tabIndicator ? 'translate3d(' + tabIndicator.x + 'px, ' + tabIndicator.y + 'px, 0)'"), 'top tab indicator slides via translate3d')
+  assert.ok(cssText.includes('.bw-tabs.bw-tabs-slider .bw-tab[aria-pressed=true],.bw-tabs.bw-tabs-slider .bw-tab[aria-pressed=true]:hover{background:transparent;box-shadow:none}'), 'selected tab background yields to sliding indicator so only one grey pill moves')
   assert.ok(source.includes("iconColor: treeIconColorOf('workspace:' + workspace.workspaceId)"), 'workspace row receives shared iconColor')
   assert.ok(source.includes("iconColor: treeIconColorOf('group:' + idPath)"), 'group row receives shared iconColor')
   assert.equal(source.split('style: iconColor && !pulse ? { color: iconColor } : undefined').length - 1, 2, 'icon cell style color applied on both row kinds')
@@ -595,6 +602,19 @@ test('one outlined selector row keeps lights out of layout and respects reduced 
   assert.ok(css.includes('@keyframes bw-ongoing-breathe{0%,100%{background-color:var(--bw-ongoing-dim)'))
   assert.ok(css.includes('@media (prefers-reduced-motion:no-preference){.bw-ongoing-dot::after{animation:bw-ongoing-breathe'))
   assert.ok(source.includes('E(ui.StateDot, { state: entry.state })'), 'status hover card keeps official StateDot')
+})
+
+test('status filter renders a single sliding indicator span and top strip keeps viewport children stable', () => {
+  const { choices, radios } = renderFilters({ status: 'running' })
+  assert.equal(radios.length, 5, 'choices.children[0] still holds the 5 radios')
+  const indicator = choices.children.find(n => n && n.props && n.props.className === 'bw-status-slider')
+  assert.ok(indicator, 'sliding indicator span is rendered inside the status radio group')
+  assert.equal(indicator.props.style.transform, 'translateX(300%)', 'Running is index 3 so slider translates to 300%')
+  assert.equal(indicator.props['aria-hidden'], 'true')
+  const { groups } = renderFilters({ current: 'all', tabs: [{ id: 'all', name: 'All' }] })
+  const vp = groups.children[0]
+  const ind = vp.children.find(n => n && n.props && n.props.className === 'bw-tab-indicator')
+  assert.ok(ind, 'top viewport carries its sliding indicator span')
 })
 
 test('status radios stay keyboard accessible without primitives, group tabs or a menu', () => {

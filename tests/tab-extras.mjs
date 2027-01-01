@@ -256,6 +256,7 @@ function mountStrip(props = {}) {
   const transformOf = (id) => (domById.get(id) || { style: {} }).style.transform
   return {
     advance, flush, pills, pillAt, pillById, animations, domIds, transformOf, fire, setGeometry, handleEl, badgeEl, winFire,
+    setProps(next) { Object.assign(propsNow, next); flush(); advance(20) },
     root: () => tree,
     click: (index) => fire(index, 'onClick'),
     handleDown: (extra) => { handleEl().props.onPointerDown(pointerEvent(0, extra)); flush() },
@@ -730,6 +731,37 @@ test('press-move from recency mode calls onTabReorderStart, expands all rows and
   m.winFire('pointerup', { clientX: 75, clientY: 70 })
   assert.equal(commits.length, 1, 'listeners detached so repeated pointerup never double-commits')
 })
+test('top TabStrip renders a measured sliding grey indicator that moves on selection and yields during drag', () => {
+  const m = mountStrip({ current: 'all', tabs: [{ id: 'all', name: 'All' }, { id: 'wg_a', name: 'Alpha' }, { id: 'wg_b', name: 'Beta' }, { id: 'ungrouped', name: 'Ungrouped' }] })
+  const indicator = () => {
+    const vp = findAll(m.root(), n => n.props && n.props.className === 'bw-tabs-viewport')[0]
+    return vp.children.find(n => n && n.props && n.props.className === 'bw-tab-indicator')
+  }
+  const initial = indicator()
+  assert.ok(initial, 'indicator span rendered inside viewport')
+  assert.equal(initial.props.style.transform, 'translate3d(5px, 6px, 0)', 'initial indicator sits on All at fake geometry')
+  assert.equal(initial.props.style.transition, 'none', 'initial placement does not slide from corner')
+  m.setProps({ current: 'wg_b' })
+  const moved = indicator()
+  assert.equal(moved.props.style.transform, 'translate3d(141px, 6px, 0)', 'indicator moves to selected Beta slot geometry (5 + 2*68 = 141)')
+  assert.ok(moved.props.style.transition.includes('transform 180ms ease'), 'selection change animates transform slide')
+  assert.ok(m.root().props.className.includes('bw-tabs-slider'), 'slider class set when indicator active')
+  m.advance(200)
+  assert.equal(indicator().props.style.transform, moved.props.style.transform, 'later frames stay on target without drift')
+})
+test('top TabStrip hides its sliding indicator during reorder drag so it never fights capsule dragging', () => {
+  const m = mountStrip({ current: 'wg_a' })
+  m.fire(1, 'onPointerDown', { clientX: 80, clientY: 18 })
+  m.fire(1, 'onPointerMove', { clientX: 85, clientY: 18 })
+  assert.equal(m.root().props['data-bw-reorder'], 'true')
+  m.advance(20)
+  const vp = findAll(m.root(), n => n.props && n.props.className === 'bw-tabs-viewport')[0]
+  const ind = vp.children.find(n => n && n.props && n.props.className === 'bw-tab-indicator')
+  assert.equal(ind.props.style.opacity, 0, 'indicator hidden while capsule drag reorder is active')
+  assert.ok(!m.root().props.className.includes('bw-tabs-slider'), 'active pill restores normal highlight during drag')
+  m.winFire('pointerup', { clientX: 85, clientY: 18 })
+})
+
 test('resize grip is square and symmetrically inset from right and bottom inner borders', () => {
   const m = styles.split('\n').find(l => l.includes("'.bw-tabs-resize{"))
   assert.ok(m, 'resize rule present')

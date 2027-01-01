@@ -4875,6 +4875,12 @@ window.__ModuleLoader__.load({
       const vpRef = React.useRef(null)
       const [expanded, setExpanded] = React.useState(false)
       const [measure, setMeasure] = React.useState({ tops: [], pillH: 24 })
+      const [tabIndicator, setTabIndicator] = React.useState(null)
+      const tabIndicatorRef = React.useRef(null)
+      const tabIndicatorTimerRef = React.useRef(null)
+      const tabIndicatorAnimateRef = React.useRef(false)
+      const lastActiveTabRef = React.useRef(current)
+      const tabIndicatorDepsRef = React.useRef({ current, reorderActive: false })
       const [dragRows, setDragRows] = React.useState(null)
       const dragRef = React.useRef(null)
       const [reorder, setReorder] = React.useState(null)
@@ -5037,6 +5043,74 @@ window.__ModuleLoader__.load({
         ro.observe(vpRef.current)
         return () => ro.disconnect()
       }, [scheduleMeasure])
+
+      // Sliding grey selection pill (SegmentedTabs feel): measured asynchronously
+      // outside commit (v0.60.1 rule) with ref dedup so it never loops. Animates
+      // transform ONLY when the selected tab id changed; layout resizes snap.
+      tabIndicatorDepsRef.current = { current, reorderActive }
+      const syncTabIndicatorNow = React.useCallback(() => {
+        const { current: activeTabId, reorderActive: draggingNow } = tabIndicatorDepsRef.current
+        const vp = vpRef.current
+        if (!vp || typeof vp.querySelectorAll !== 'function' || typeof vp.getBoundingClientRect !== 'function') return
+        const vpRect = vp.getBoundingClientRect()
+        let found = null
+        const nodes = vp.querySelectorAll('.bw-tab')
+        for (let i = 0; i < nodes.length; i += 1) {
+          const el = nodes[i]
+          if (el && typeof el.getAttribute === 'function' && el.getAttribute('data-bw-tab-id') === activeTabId) { found = el; break }
+        }
+        let next = null
+        if (found && !draggingNow && typeof found.getBoundingClientRect === 'function') {
+          const r = found.getBoundingClientRect()
+          if (r && r.width > 0 && r.height > 0) {
+            next = {
+              x: Math.round((r.left - vpRect.left + (Number(vp.scrollLeft) || 0)) * 10) / 10,
+              y: Math.round((r.top - vpRect.top + (Number(vp.scrollTop) || 0)) * 10) / 10,
+              w: Math.round(r.width * 10) / 10,
+              h: Math.round(r.height * 10) / 10,
+            }
+          }
+        }
+        const prev = tabIndicatorRef.current
+        if (prev && next && prev.x === next.x && prev.y === next.y && prev.w === next.w && prev.h === next.h) {
+          tabIndicatorAnimateRef.current = false
+          return
+        }
+        if (prev === null && next === null) return
+        const animate = tabIndicatorAnimateRef.current === true
+        tabIndicatorAnimateRef.current = false
+        const applied = next ? { ...next, animate } : null
+        tabIndicatorRef.current = applied
+        setTabIndicator(applied)
+      }, [])
+      const scheduleTabIndicator = React.useCallback(() => {
+        if (tabIndicatorTimerRef.current !== null) return
+        const run = () => { tabIndicatorTimerRef.current = null; syncTabIndicatorNow() }
+        if (typeof requestAnimationFrame === 'function' && typeof cancelAnimationFrame === 'function') {
+          tabIndicatorTimerRef.current = requestAnimationFrame(run)
+        } else {
+          tabIndicatorTimerRef.current = setTimeout(run, 16)
+        }
+      }, [syncTabIndicatorNow])
+      React.useEffect(() => {
+        if (typeof ResizeObserver !== 'function' || !vpRef.current) return undefined
+        const ro = new ResizeObserver(() => scheduleTabIndicator())
+        ro.observe(vpRef.current)
+        return () => ro.disconnect()
+      }, [scheduleTabIndicator])
+      React.useLayoutEffect(() => {
+        if (lastActiveTabRef.current !== current) {
+          tabIndicatorAnimateRef.current = true
+          lastActiveTabRef.current = current
+        }
+        scheduleTabIndicator()
+      }, [current, tabs, tabIcons, measure, effRows, isExpanded, reorderActive, scheduleTabIndicator])
+      React.useEffect(() => () => {
+        if (tabIndicatorTimerRef.current === null) return
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(tabIndicatorTimerRef.current)
+        else clearTimeout(tabIndicatorTimerRef.current)
+        tabIndicatorTimerRef.current = null
+      }, [])
 
       const setReorderBoth = React.useCallback((next) => {
         reorderRef.current = next
@@ -5291,7 +5365,7 @@ window.__ModuleLoader__.load({
         : pillNodes
 
       return E('div', {
-        className: 'bw-tabs', role: 'group',
+        className: 'bw-tabs' + (tabIndicator ? ' bw-tabs-slider' : ''), role: 'group',
         'aria-label': byWorkspace ? t('title') : t('tabs.groups'),
         'data-bw-expanded': isExpanded ? 'true' : 'false',
         'data-bw-rows': String(effRows),
@@ -5307,7 +5381,19 @@ window.__ModuleLoader__.load({
             clipPath: isExpanded ? 'none' : 'inset(0 0 6px 0)',
             touchAction: reorderActive ? 'none' : undefined,
           },
-        }, hoverGroup),
+        },
+          hoverGroup,
+          E('span', {
+            className: 'bw-tab-indicator', 'aria-hidden': 'true',
+            style: {
+              width: tabIndicator ? tabIndicator.w + 'px' : '0px',
+              height: tabIndicator ? tabIndicator.h + 'px' : '0px',
+              transform: tabIndicator ? 'translate3d(' + tabIndicator.x + 'px, ' + tabIndicator.y + 'px, 0)' : 'translate3d(0px, 0px, 0px)',
+              opacity: tabIndicator ? 1 : 0,
+              transition: tabIndicator && tabIndicator.animate ? 'transform 180ms ease, width 180ms ease' : 'none',
+            },
+          }),
+        ),
         E('span', {
           className: 'bw-tabs-resize', role: 'separator', 'aria-orientation': 'horizontal',
           'aria-label': t('tabs.resizeHint'), title: t('tabs.resizeHint'),
@@ -5344,6 +5430,7 @@ window.__ModuleLoader__.load({
       })
       const value = flat ? 'flat' : 'tree'
       const statusOptions = Object.keys(statusFilters)
+      const activeStatusIndex = Math.max(0, statusOptions.indexOf(status))
       const walkStatus = (event, index) => {
         const count = statusOptions.length
         let next
@@ -5374,7 +5461,7 @@ window.__ModuleLoader__.load({
           typeof ui.SegmentedTabs === 'function'
             ? E(ui.SegmentedTabs, { label: t('tabs.layout'), className: 'bw-layout', items: modes, size: 'sm', value, onChange: layout })
             : E(SegGroup, { label: t('tabs.layout'), value, options: modes.map(m => [m.value, m.label]), onPick: layout }),
-          E('div', { className: 'bw-status-filter', role: 'radiogroup', 'aria-label': t('tabs.status'), 'data-bw-short': shortLabels ? 'true' : undefined },
+          E('div', { className: 'bw-status-filter bw-has-slider', role: 'radiogroup', 'aria-label': t('tabs.status'), 'data-bw-short': shortLabels ? 'true' : undefined },
             statusOptions.map((key, index) => {
               const active = key === status
               const name = t('tabs.' + key)
@@ -5396,7 +5483,8 @@ window.__ModuleLoader__.load({
                 ? ongoingBreathDot(E, 'bw-status-light')
                 : (showStatusLights && count && typeof ui.StateDot === 'function'
                   ? E(ui.StateDot, { className: 'bw-status-light', state: statusFilters[key], size: 10 }) : null))
-            })),
+            }),
+          E('span', { className: 'bw-status-slider', 'aria-hidden': 'true', style: { transform: 'translateX(' + (activeStatusIndex * 100) + '%)' } })),
         ) : null,
       )
     }

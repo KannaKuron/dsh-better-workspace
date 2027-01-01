@@ -22,7 +22,7 @@ const logic = new Function('storeKit', [
   block('const shellText =', 'const officialLabel ='),
   block('const sessionStatusLabels =', 'const PULSE_RANK ='),
   block('const statusFilters =', 'function WorkspaceFilters('),
-  'return { createViewStore, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, isSortableTabId, EXP_BADGE_VARIANTS, TAB_LONG_PRESS_MS, TAB_PRESS_SLOP_PX }',
+  'return { createViewStore, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, previewOrderAtPointer, commitArgsFromPreviewOrder, isSortableTabId, EXP_BADGE_VARIANTS, TAB_LONG_PRESS_MS, TAB_PRESS_SLOP_PX }',
 ].join('\n'))({ defineStore: x => x })
 
 function loadLocales() {
@@ -91,18 +91,38 @@ function mountStrip(props = {}) {
     left: 5 + (i % 4) * 68,
     right: 5 + (i % 4) * 68 + 60,
   }))
+  let domOrder = propsNow.tabs.map(t => t.id)
+  const domById = new Map()
+  const allAnimations = []
+  const txTyOf = (tf) => {
+    const m = /translate3d\(([^)]+)\)/.exec(tf || '') || /translate\(([^)]+)\)/.exec(tf || '')
+    if (!m) return { tx: 0, ty: 0 }
+    const p = m[1].split(',').map(v => parseFloat(v))
+    return { tx: p[0] || 0, ty: p[1] || 0 }
+  }
+  for (const tab of propsNow.tabs) {
+    const el = {
+      style: {},
+      getAttribute: (name) => (name === 'data-bw-tab-id' ? tab.id : null),
+      getBoundingClientRect: () => {
+        const i = Math.max(0, domOrder.indexOf(tab.id))
+        const g = geometry[i] || geometry[0] || { top: 6, h: 24, left: 5, right: 65 }
+        const { tx, ty } = txTyOf(el.style.transform)
+        return { left: g.left + tx, right: g.right + tx, top: g.top + ty, bottom: g.top + g.h + ty, width: g.right - g.left, height: g.h }
+      },
+      animate: (keyframes, opts) => {
+        const anim = { id: tab.id, keyframes, opts, cancelled: false, onfinish: null, cancel() { this.cancelled = true } }
+        allAnimations.push(anim)
+        return anim
+      },
+    }
+    domById.set(tab.id, el)
+  }
   const vpDom = {
     getBoundingClientRect: () => ({ top: 0, left: 0, width: 260, height: 64 }),
     querySelectorAll: (selector) => {
       assert.equal(selector, '.bw-tab')
-      return propsNow.tabs.map((tab, i) => {
-        const g = geometry[i] || geometry[0] || { top: 6, h: 24, left: 5, right: 65 }
-        return {
-          offsetTop: 0,
-          offsetHeight: g.h,
-          getBoundingClientRect: () => ({ left: g.left, right: g.right, top: g.top, bottom: g.top + g.h, width: g.right - g.left, height: g.h }),
-        }
-      })
+      return domOrder.map(id => domById.get(id)).filter(Boolean)
     },
   }
 
@@ -159,6 +179,7 @@ function mountStrip(props = {}) {
       idSeq = 0
       layoutEffects = []
       tree = compiled.TabStrip(propsNow)
+      domOrder = findAll(tree, n => n.type === 'Pill').map(p => p.props['data-bw-tab-id'])
       const effects = layoutEffects
       for (const fn of effects) fn()
       guard += 1
@@ -229,8 +250,12 @@ function mountStrip(props = {}) {
     for (const fn of Array.from(winListeners.get(type) || [])) fn(ev)
     flush()
   }
+  const pillById = (id) => pills().find(p => p.props['data-bw-tab-id'] === id)
+  const animations = () => allAnimations
+  const domIds = () => domOrder.slice()
+  const transformOf = (id) => (domById.get(id) || { style: {} }).style.transform
   return {
-    advance, flush, pills, pillAt, fire, setGeometry, handleEl, badgeEl, winFire,
+    advance, flush, pills, pillAt, pillById, animations, domIds, transformOf, fire, setGeometry, handleEl, badgeEl, winFire,
     root: () => tree,
     click: (index) => fire(index, 'onClick'),
     handleDown: (extra) => { handleEl().props.onPointerDown(pointerEvent(0, extra)); flush() },
@@ -324,6 +349,28 @@ test('reorderTargetOf midpoint insertion, row grouping and fixed endpoints', () 
   assert.equal(logic.reorderTargetOf(10, 10, [{ id: 'a', left: 0, right: 50, top: 0, bottom: 20, sortable: true }], 'a'), null)
 })
 
+test('previewOrderAtPointer and commitArgsFromPreviewOrder keep endpoints pinned and produce consistent insert commits', () => {
+  const order = ['all', 'a', 'b', 'c', 'ungrouped']
+  const items = [
+    { id: 'all', left: 0, right: 30, top: 0, bottom: 20 },
+    { id: 'a', left: 34, right: 84, top: 0, bottom: 20 },
+    { id: 'b', left: 88, right: 138, top: 0, bottom: 20 },
+    { id: 'c', left: 142, right: 192, top: 0, bottom: 20 },
+    { id: 'ungrouped', left: 196, right: 256, top: 0, bottom: 20 },
+    { id: 'd', left: 34, right: 84, top: 28, bottom: 48 },
+  ]
+  const farLeft = logic.previewOrderAtPointer(order, items, 0, 10, 'c')
+  assert.equal(farLeft[0], 'all')
+  assert.equal(farLeft[farLeft.length - 1], 'ungrouped')
+  assert.deepEqual(farLeft, ['all', 'c', 'a', 'b', 'ungrouped'], 'c moves right after all when pointer at far left')
+  assert.deepEqual(logic.commitArgsFromPreviewOrder(farLeft, 'c'), { targetId: 'a', zone: 'before' })
+  const farRight = logic.previewOrderAtPointer(order, items, 999, 10, 'a')
+  assert.deepEqual(farRight.slice(-2), ['a', 'ungrouped'], 'a moves just before ungrouped at far right')
+  assert.deepEqual(logic.commitArgsFromPreviewOrder(farRight, 'a'), { targetId: 'c', zone: 'after' }, 'no sortable after a before ungrouped so it commits after c (same slot)')
+  const sameSet = new Set(farRight)
+  assert.equal(sameSet.size, order.length)
+})
+
 test('long-press gesture: short click selects, long-press drag commits once and never misfires click', () => {
   const commits = []
   const selected = []
@@ -344,31 +391,45 @@ test('long-press gesture: short click selects, long-press drag commits once and 
   assert.deepEqual(selected, ['wg_a'])
   assert.deepEqual(commits, [])
 
-  // 2) Long press Alpha (index 1, rect 73..133 -> mid 103) and drag onto right half of Beta (index 2, rect 141..201 -> mid 171).
-  // Target candidates exclude source Alpha: Beta (141..201, mid 171) and Gamma (209..269, mid 239).
-  // x = 150 < 171 -> zone 'before' on Beta.
+  // 2) Phone-launcher style: source floats under pointer; neighbor Beta shifts via FLIP, no static insertion bar.
+  // Beta rect left=141 right=201 -> mid=171; move pointer past Beta midpoint to x=190.
   m.fire(1, 'onPointerDown')
   m.advance(260)
-  assert.ok(m.pillAt(1).props.className.includes('bw-tab-reorder-source'), 'source pill lifts visually after hold')
-  m.fire(1, 'onPointerMove', { clientX: 150, clientY: 18 })
-  assert.ok(m.pillAt(2).props.className.includes('bw-tab-drop-before'), 'target pill shows insertion bar')
+  assert.ok(m.pillById('wg_a').props.className.includes('bw-tab-floating'), 'source pill lifts visually after hold')
+  assert.ok(m.transformOf('wg_a').includes('scale(1.06)'), 'floating source applies lifted inline transform')
+  m.fire(1, 'onPointerMove', { clientX: 190, clientY: 18 })
+  assert.deepEqual(m.domIds(), ['all', 'wg_b', 'wg_a', 'wg_c', 'ungrouped'], 'preview DOM order moves source past Beta so Beta avoids')
+  const betaFlips = m.animations().filter(a => a.id === 'wg_b' && !a.cancelled)
+  assert.ok(betaFlips.length >= 1, 'neighbor Beta gets a FLIP slide animation to make room')
+  assert.ok(/translate\(0\.00px/.test(betaFlips[betaFlips.length - 1].keyframes[1].transform) || betaFlips[betaFlips.length - 1].keyframes[1].transform.includes('scale(1)'), 'FLIP ends at identity')
+  assert.ok(m.pills().every(p => !String(p.props.className).includes('bw-tab-drop-')), 'no static insertion bar classes')
   m.fire(1, 'onContextMenu')
   assert.equal(contextMenuCalls, 0, 'context menu suppressed during active long-press drag')
   assert.equal(commits.length, 0, 'nothing commits before pointer release')
-  m.fire(1, 'onPointerUp', { clientX: 150, clientY: 18 })
-  assert.deepEqual(commits, [['wg_a', 'wg_b', 'before']], 'one commit on release with source/target/zone')
+  m.fire(1, 'onPointerUp', { clientX: 190, clientY: 18 })
+  assert.equal(commits.length, 1, 'one commit on release')
+  assert.equal(commits[0][0], 'wg_a')
+  // Inserting wg_a before wg_c (or after wg_b) yields [all, wg_b, wg_a, wg_c]
+  const simOrder = ['wg_a', 'wg_b', 'wg_c']
+  simOrder.splice(simOrder.indexOf('wg_a'), 1)
+  const argsIdx = commits[0][2] === 'before' ? simOrder.indexOf(commits[0][1]) : simOrder.indexOf(commits[0][1]) + 1
+  simOrder.splice(argsIdx, 0, 'wg_a')
+  assert.deepEqual(simOrder, ['wg_b', 'wg_a', 'wg_c'], 'commit arguments produce exact preview order')
+  assert.ok(m.transformOf('wg_a') === '' || m.transformOf('wg_a') === 'none', 'inline floating transform cleared on drop')
+  const landFlips = m.animations().filter(a => a.id === 'wg_a')
+  assert.ok(landFlips.some(a => String(a.keyframes[0].transform).includes('scale(1.06)')), 'dropped source lands with smooth scale-down settle animation')
   m.click(1)
   assert.deepEqual(selected, ['wg_a'], 'post-drag click was swallowed')
-  m.advance(150)
-  m.click(1)
-  assert.deepEqual(selected, ['wg_a', 'wg_a'], 'later normal click works again')
+  m.advance(200)
+  m.click(1) // preview order is [all, wg_b, wg_a, wg_c], so index 1 is now wg_b
+  assert.deepEqual(selected, ['wg_a', 'wg_b'], 'later normal click on current pill works again')
 
   // 3) Move > 7px before hold timer -> scroll gesture, timer cancelled.
   const before = commits.length
   m.fire(1, 'onPointerDown')
   m.fire(1, 'onPointerMove', { clientX: 200, clientY: 18 })
   m.advance(500)
-  assert.equal(m.pills().some(p => p.props.className.includes('bw-tab-reorder-source')), false)
+  assert.equal(m.pills().some(p => p.props.className.includes('bw-tab-floating')), false)
   m.fire(1, 'onPointerUp', { clientX: 200, clientY: 18 })
   assert.equal(commits.length, before, 'scroll-pan never triggers reorder')
 

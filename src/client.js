@@ -4756,6 +4756,89 @@ window.__ModuleLoader__.load({
       return pill
     }
 
+    // Phone-launcher style preview reorder: move ONLY sourceId in a copy of
+    // orderIds so every other tab (including pinned 'all'/'ungrouped') keeps its
+    // relative order. Pure & slice-testable (no DOM access here).
+    const previewOrderAtPointer = (orderIds, items, x, y, sourceId) => {
+      if (!Array.isArray(orderIds) || !sourceId) return Array.isArray(orderIds) ? orderIds.slice() : []
+      const rects = (Array.isArray(items) ? items : []).filter(item => item && item.id && item.id !== sourceId && typeof item.left === 'number' && typeof item.top === 'number')
+      if (rects.length === 0) return orderIds.slice()
+      const sorted = rects.slice().sort((a, b) => (a.top - b.top) || (a.left - b.left))
+      const rows = []
+      for (const r of sorted) {
+        const last = rows[rows.length - 1]
+        if (last && Math.abs(r.top - last.top) <= 4) last.items.push(r)
+        else rows.push({ top: r.top, items: [r] })
+      }
+      for (const row of rows) row.items.sort((a, b) => a.left - b.left)
+      let rowIndex = 0
+      for (let i = 0; i < rows.length; i += 1) {
+        if (y >= rows[i].top - 6) rowIndex = i
+      }
+      const rowItems = rows[rowIndex].items
+      let beforeId = null
+      for (const it of rowItems) {
+        const mid = (it.left + it.right) / 2
+        if (x < mid) { beforeId = it.id; break }
+      }
+      const others = orderIds.filter(id => id !== sourceId)
+      let pos
+      if (beforeId !== null) {
+        pos = others.indexOf(beforeId)
+      } else {
+        const lastId = rowItems[rowItems.length - 1].id
+        const lastIdx = others.indexOf(lastId)
+        pos = lastIdx >= 0 ? lastIdx + 1 : others.length
+      }
+      if (pos < 0) pos = others.length
+      const minPos = others[0] === 'all' ? 1 : 0
+      const maxPos = others[others.length - 1] === 'ungrouped' ? others.length - 1 : others.length
+      pos = Math.min(maxPos, Math.max(minPos, pos))
+      const next = others.slice()
+      next.splice(pos, 0, sourceId)
+      return next
+    }
+
+    const commitArgsFromPreviewOrder = (orderIds, sourceId) => {
+      if (!Array.isArray(orderIds) || !sourceId) return null
+      const idx = orderIds.indexOf(sourceId)
+      if (idx < 0) return null
+      const after = orderIds.slice(idx + 1).find(id => isSortableTabId(id))
+      if (after) return { targetId: after, zone: 'before' }
+      const before = orderIds.slice(0, idx).reverse().find(id => isSortableTabId(id))
+      if (before) return { targetId: before, zone: 'after' }
+      return null
+    }
+
+    const sameIdList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i])
+
+    // Pure layout rect without any active CSS/WAAPI transform translation, so
+    // hit-testing and floating math never feed back on their own animation.
+    const layoutRectOfTab = (el) => {
+      const r = el.getBoundingClientRect()
+      let tx = 0
+      let ty = 0
+      try {
+        let tf = 'none'
+        if (typeof getComputedStyle === 'function') tf = getComputedStyle(el).transform || 'none'
+        else if (el.style && typeof el.style.transform === 'string') tf = el.style.transform
+        const m3 = /matrix3d\(([^)]+)\)/.exec(tf)
+        const m2 = /matrix\(([^)]+)\)/.exec(tf)
+        const t3 = /translate3d\(([^)]+)\)/.exec(tf)
+        const t2 = /translate\(([^)]+)\)/.exec(tf)
+        const nums = (s) => s.split(',').map(v => parseFloat(v))
+        if (m3) { const a = nums(m3[1]); tx = a[12] || 0; ty = a[13] || 0 }
+        else if (m2) { const a = nums(m2[1]); tx = a[4] || 0; ty = a[5] || 0 }
+        else if (t3) { const a = nums(t3[1]); tx = a[0] || 0; ty = a[1] || 0 }
+        else if (t2) { const a = nums(t2[1]); tx = a[0] || 0; ty = a[1] || 0 }
+      } catch { tx = 0; ty = 0 }
+      return { left: r.left - tx, top: r.top - ty, right: r.right - tx, bottom: r.bottom - ty, width: r.width, height: r.height }
+    }
+
+    const prefersReducedMotion = () => {
+      try { return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true } catch { return false }
+    }
+
     function TabStrip({
       t, tabs, current, select, dropProps, tabLights, showTabLights = true, tabIcons = true, tabIconSpecs,
       tabRows = TAB_ROW_DEFAULT, onRowsChange, onTabContextMenu, badgeVariant = 'list', onTabReorder,
@@ -4769,18 +4852,135 @@ window.__ModuleLoader__.load({
       const dragRef = React.useRef(null)
       const [reorder, setReorder] = React.useState(null)
       const reorderRef = React.useRef(null)
+      // previewOrder is kept non-null for the reflow preview (including the short
+      // settle window after drop) so capsules stay in previewed order without
+      // snapping back before the host commit lands.
+      const [previewOrder, setPreviewOrder] = React.useState(null)
+      const previewOrderRef = React.useRef(null)
+      const previewTimerRef = React.useRef(null)
       const pressRef = React.useRef(null)
       const suppressClickRef = React.useRef(false)
       const measureRef = React.useRef(measure)
       const measureTimerRef = React.useRef(null)
       const callbacksRef = React.useRef({ onTabReorder, onTabReorderStart })
       callbacksRef.current = { onTabReorder, onTabReorderStart }
+      const flowRectsRef = React.useRef(new Map())
+      const prevVisualRectsRef = React.useRef(null)
+      const flipsRef = React.useRef(new Map())
+      const dropScaleRef = React.useRef(null)
+      const tabsIdsRef = React.useRef(tabs.map(tab => tab.id))
+      tabsIdsRef.current = tabs.map(tab => tab.id)
+
       const effRows = tabRowsOf({ tabRows: dragRows !== null ? dragRows : tabRows })
       const reorderActive = reorder !== null
+      const previewActive = previewOrder !== null
       const overflow = measure.tops.length > effRows
       // Long-press sorting expands EVERY row without clipping (user m02443).
-      const isExpanded = reorderActive || (expanded && overflow)
+      const isExpanded = previewActive || (expanded && overflow)
       const vpHeight = tabVpHeightForRows(measure.tops, measure.pillH, effRows)
+
+      const orderedTabs = React.useMemo(() => {
+        if (!previewOrder) return tabs
+        const byId = new Map(tabs.map(tab => [tab.id, tab]))
+        const seen = new Set()
+        const out = []
+        for (const id of previewOrder) {
+          const tab = byId.get(id)
+          if (tab && !seen.has(id)) { seen.add(id); out.push(tab) }
+        }
+        for (const tab of tabs) {
+          if (!seen.has(tab.id)) out.push(tab)
+        }
+        return out
+      }, [tabs, previewOrder])
+
+      const findPillDom = (id) => {
+        const vp = vpRef.current
+        if (!vp || typeof vp.querySelectorAll !== 'function') return null
+        const all = Array.from(vp.querySelectorAll('.bw-tab'))
+        for (const el of all) if (el.getAttribute('data-bw-tab-id') === id) return el
+        return null
+      }
+
+      const captureVisualRects = () => {
+        const vp = vpRef.current
+        if (!vp || typeof vp.querySelectorAll !== 'function') return null
+        const map = new Map()
+        for (const el of Array.from(vp.querySelectorAll('.bw-tab'))) {
+          const id = el.getAttribute('data-bw-tab-id')
+          const r = el.getBoundingClientRect()
+          map.set(id, { left: r.left, top: r.top })
+        }
+        prevVisualRectsRef.current = map
+      }
+
+      const applyFloatingTransform = (session) => {
+        if (!session || !session.active) return
+        const el = findPillDom(session.id)
+        if (!el || !el.style) return
+        const flow = flowRectsRef.current.get(session.id)
+        if (!flow) return
+        const tx = (session.lastX - session.grabOffsetX) - flow.left
+        const ty = (session.lastY - session.grabOffsetY) - flow.top
+        el.style.transform = 'translate3d(' + tx.toFixed(2) + 'px,' + ty.toFixed(2) + 'px,0) scale(1.06)'
+      }
+
+      // FLIP settle for every non-floating pill. Pure DOM animations: never
+      // calls setState inside a layout effect (v0.60.1 rule).
+      React.useLayoutEffect(() => {
+        const vp = vpRef.current
+        if (!vp || typeof vp.querySelectorAll !== 'function') return
+        const sourceId = reorderRef.current && reorderRef.current.sourceId
+        const prevMap = prevVisualRectsRef.current
+        prevVisualRectsRef.current = null
+        const reduced = prefersReducedMotion()
+        const flips = flipsRef.current
+        const els = Array.from(vp.querySelectorAll('.bw-tab'))
+        const inlineSaved = []
+        // Pass 1: snapshot current visual positions, cancel running FLIP tweens
+        // and clear inline transforms so Pass 2 reads pure layout rects once.
+        els.forEach((el, index) => {
+          inlineSaved.push(el.style ? (el.style.transform || '') : '')
+          const id = el.getAttribute('data-bw-tab-id')
+          const visual = { left: el.getBoundingClientRect().left, top: el.getBoundingClientRect().top, visual: true }
+          el.__bwVisualBefore = visual
+          const running = flips.get(id)
+          if (running) { try { running.cancel() } catch { /* noop */ } flips.delete(id) }
+          if (el.style) el.style.transform = 'none'
+        })
+        // Pass 2: one layout read per pill, then kick FLIP tweens (no setState).
+        const dropInfo = dropScaleRef.current
+        els.forEach((el, index) => {
+          const id = el.getAttribute('data-bw-tab-id')
+          const r = el.getBoundingClientRect()
+          flowRectsRef.current.set(id, { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+          const visualBefore = el.__bwVisualBefore || { left: r.left, top: r.top }
+          try { delete el.__bwVisualBefore } catch { el.__bwVisualBefore = undefined }
+          if (id !== sourceId) {
+            if (el.style) el.style.transform = inlineSaved[index] || ''
+            const fromLeft = prevMap && prevMap.has(id) ? prevMap.get(id).left : visualBefore.left
+            const fromTop = prevMap && prevMap.has(id) ? prevMap.get(id).top : visualBefore.top
+            const dx = fromLeft - r.left
+            const dy = fromTop - r.top
+            const dropFrom = dropInfo && dropInfo.id === id ? dropInfo.scale : 1
+            if (!reduced && typeof el.animate === 'function' && (Math.abs(dx) > 0.4 || Math.abs(dy) > 0.4 || Math.abs(dropFrom - 1) > 0.01)) {
+              try {
+                const anim = el.animate([
+                  { transform: 'translate(' + dx.toFixed(2) + 'px,' + dy.toFixed(2) + 'px) scale(' + dropFrom + ')' },
+                  { transform: 'translate(0px,0px) scale(1)' },
+                ], { duration: 200, easing: 'cubic-bezier(0.2, 0.85, 0.25, 1)' })
+                flips.set(id, anim)
+                if (anim && 'onfinish' in anim) {
+                  anim.onfinish = () => { if (flips.get(id) === anim) flips.delete(id) }
+                }
+              } catch { /* WAAPI unavailable */ }
+            }
+          }
+        })
+        dropScaleRef.current = null
+        const session = pressRef.current
+        if (session && session.active) applyFloatingTransform(session)
+      }, [previewOrder, tabs, reorderActive])
 
       // Measure outside React's commit/layout-effect phase (v0.60.1 rule).
       const syncMeasureNow = React.useCallback(() => {
@@ -4816,19 +5016,9 @@ window.__ModuleLoader__.load({
         setReorder(next)
       }, [])
 
-      const computeTargetAt = (session, x, y) => {
-        const vp = vpRef.current
-        if (!vp || typeof vp.querySelectorAll !== 'function') return null
-        const elements = Array.from(vp.querySelectorAll('.bw-tab'))
-        const rects = []
-        elements.forEach((el, index) => {
-          if (!el || typeof el.getBoundingClientRect !== 'function') return
-          const r = el.getBoundingClientRect()
-          const tab = tabs[index]
-          if (!tab) return
-          rects.push({ id: tab.id, left: r.left, right: r.right, top: r.top, bottom: r.bottom, sortable: isSortableTabId(tab.id) })
-        })
-        return reorderTargetOf(x, y, rects, session.id)
+      const setPreviewOrderBoth = (next) => {
+        previewOrderRef.current = next
+        setPreviewOrder(next)
       }
 
       const detachPressListeners = (session) => {
@@ -4859,10 +5049,25 @@ window.__ModuleLoader__.load({
           return
         }
         if (event.cancelable) event.preventDefault()
-        const target = computeTargetAt(d, event.clientX, event.clientY)
-        const next = { sourceId: d.id, targetId: target ? target.targetId : null, zone: target ? target.zone : null }
-        const prev = reorderRef.current
-        if (!prev || prev.sourceId !== next.sourceId || prev.targetId !== next.targetId || prev.zone !== next.zone) setReorderBoth(next)
+        d.lastX = event.clientX
+        d.lastY = event.clientY
+        const vp = vpRef.current
+        if (vp && typeof vp.querySelectorAll === 'function') {
+          const items = []
+          for (const el of Array.from(vp.querySelectorAll('.bw-tab'))) {
+            const id = el.getAttribute('data-bw-tab-id')
+            if (!id) continue
+            const r = layoutRectOfTab(el)
+            items.push({ id, left: r.left, right: r.right, top: r.top, bottom: r.bottom })
+          }
+          const curOrder = previewOrderRef.current || tabsIdsRef.current.slice()
+          const nextOrder = previewOrderAtPointer(curOrder, items, event.clientX, event.clientY, d.id)
+          if (!sameIdList(nextOrder, curOrder)) {
+            captureVisualRects()
+            setPreviewOrderBoth(nextOrder)
+          }
+        }
+        applyFloatingTransform(d)
       }
 
       const endActivePress = (cancelled, event) => {
@@ -4874,27 +5079,70 @@ window.__ModuleLoader__.load({
         detachPressListeners(d)
         try { d.handle.releasePointerCapture(d.pointerId) } catch { /* already released */ }
         if (d.active) {
-          const cur = reorderRef.current
+          const curOrder = previewOrderRef.current || tabsIdsRef.current.slice()
+          const initialOrder = tabsIdsRef.current.slice()
+          const changed = !sameIdList(curOrder, initialOrder)
+          // Capture release visual positions (source includes floating transform)
+          // and clear inline floating transform so FLIP lands it smoothly.
+          captureVisualRects()
+          const srcEl = findPillDom(d.id)
+          if (srcEl && srcEl.style) srcEl.style.transform = ''
+          if (!cancelled) dropScaleRef.current = { id: d.id, scale: 1.06 }
           setReorderBoth(null)
           suppressClickRef.current = true
-          setTimeout(() => { suppressClickRef.current = false }, 120)
-          const reorderFn = callbacksRef.current.onTabReorder
-          if (!cancelled && cur && cur.targetId && cur.targetId !== cur.sourceId && typeof reorderFn === 'function') {
-            reorderFn(cur.sourceId, cur.targetId, cur.zone || 'before')
+          setTimeout(() => { suppressClickRef.current = false }, 150)
+          if (!cancelled && changed) {
+            const args = commitArgsFromPreviewOrder(curOrder, d.id)
+            const reorderFn = callbacksRef.current.onTabReorder
+            if (args && args.targetId !== d.id && typeof reorderFn === 'function') {
+              reorderFn(d.id, args.targetId, args.zone)
+            }
           }
+          // Settle window keeps preview order while the tree/host commits; then
+          // release preview state with FLIP (glides back smoothly on cancel).
+          if (previewTimerRef.current !== null) clearTimeout(previewTimerRef.current)
+          previewTimerRef.current = setTimeout(() => {
+            previewTimerRef.current = null
+            captureVisualRects()
+            previewOrderRef.current = null
+            setPreviewOrder(null)
+          }, 320)
+        } else {
+          previewOrderRef.current = null
+          setPreviewOrder(null)
         }
       }
 
       const activateLongPress = (session) => {
         if (pressRef.current !== session || session.active) return
         session.active = true
+        session.lastX = session.startX
+        session.lastY = session.startY
         suppressClickRef.current = true
+        const srcEl = findPillDom(session.id)
+        let rect = { left: session.startX - 30, top: session.startY - 12 }
+        if (srcEl) {
+          const r = layoutRectOfTab(srcEl)
+          rect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+          flowRectsRef.current.set(session.id, rect)
+          // Cancel any running FLIP on source before taking manual transform control.
+          const running = flipsRef.current.get(session.id)
+          if (running) { try { running.cancel() } catch { /* noop */ } flipsRef.current.delete(session.id) }
+        }
+        session.grabOffsetX = session.startX - rect.left
+        session.grabOffsetY = session.startY - rect.top
         try { if (typeof window !== 'undefined' && window.getSelection) window.getSelection().removeAllRanges() } catch { /* best effort */ }
         // Switch recency mode to manual so both tree and tabs share the order
         // being edited, and expand all rows immediately for hit testing.
         if (typeof callbacksRef.current.onTabReorderStart === 'function') callbacksRef.current.onTabReorderStart()
         setExpanded(true)
-        setReorderBoth({ sourceId: session.id, targetId: null, zone: null })
+        if (previewTimerRef.current !== null) { clearTimeout(previewTimerRef.current); previewTimerRef.current = null }
+        setPreviewOrderBoth(tabsIdsRef.current.slice())
+        setReorderBoth({ sourceId: session.id })
+        // Immediately show lifted transform even before first pointermove.
+        // flowRectsRef entry above is pre-expansion position; recompute after commit in layout effect.
+        session.lastX = session.startX
+        session.lastY = session.startY
       }
 
       const startTabPress = (tab, event) => {
@@ -4902,7 +5150,7 @@ window.__ModuleLoader__.load({
         if (event.button !== undefined && event.button !== 0) return
         if (pressRef.current) endActivePress(true, event)
         const handle = event.currentTarget
-        const session = { id: tab.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, handle, active: false, timer: null, winBound: false }
+        const session = { id: tab.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, handle, active: false, timer: null, winBound: false }
         session.onWinMove = (ev) => moveActivePress(ev)
         session.onWinUp = (ev) => endActivePress(false, ev)
         session.onWinCancel = (ev) => endActivePress(true, ev)
@@ -4926,6 +5174,9 @@ window.__ModuleLoader__.load({
           if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(mt)
           measureTimerRef.current = null
         }
+        if (previewTimerRef.current !== null) clearTimeout(previewTimerRef.current)
+        for (const anim of flipsRef.current.values()) { try { anim.cancel() } catch { /* noop */ } }
+        flipsRef.current.clear()
         const p = pressRef.current
         if (p) {
           if (p.timer) clearTimeout(p.timer)
@@ -4975,7 +5226,7 @@ window.__ModuleLoader__.load({
       const lastVisibleTop = visibleRowCap > 0 ? measure.tops[visibleRowCap - 1] : -1
       const hiddenCount = isExpanded || lastVisibleTop < 0 ? 0 : hiddenTabsCount(vpRef.current, lastVisibleTop)
 
-      const pillNodes = tabs.map((tab) => {
+      const pillNodes = orderedTabs.map((tab) => {
         const { id, name } = tab
         const active = id === current
         const hint = tab.path ? name + '\n' + tab.path : name
@@ -4984,16 +5235,11 @@ window.__ModuleLoader__.load({
         const glyph = tabIcons && spec ? tabIconGlyphEl(spec.mode, spec.color) : null
         const isWsTab = id.startsWith(workspaceTabPrefix)
         const ws = isWsTab && workspacesById ? (workspacesById[id.slice(workspaceTabPrefix.length)] || null) : null
-        // Non-workspace pills keep the compact clipped-only label tooltip;
-        // workspace pills carry the full official HoverCard instead.
         const labelChild = !ws && typeof ui.Tooltip === 'function'
           ? toolbarHint(hint, E('span', { className: 'bw-tab-label' }, name), { onlyWhenClipped: true })
           : E('span', { className: 'bw-tab-label' }, name)
         const isSource = reorder && reorder.sourceId === id
-        const isDropTarget = reorder && reorder.targetId === id && reorder.targetId !== reorder.sourceId
-        const pillClass = 'bw-tab' + (isSource ? ' bw-tab-reorder-source' : '') +
-          (isDropTarget && reorder.zone !== 'after' ? ' bw-tab-drop-before' : '') +
-          (isDropTarget && reorder.zone === 'after' ? ' bw-tab-drop-after' : '')
+        const pillClass = 'bw-tab' + (isSource ? ' bw-tab-floating' : '')
         const sortableHere = reorderEnabled && typeof onTabReorder === 'function' && isSortableTabId(id)
         return E(WorkspaceTabPill, {
           key: id, tab, workspace: ws, active, glyph, labelChild, light, pillClass, sortableHere,
@@ -5020,8 +5266,8 @@ window.__ModuleLoader__.load({
           ref: vpRef, className: 'bw-tabs-viewport',
           style: {
             height: isExpanded ? 'auto' : vpHeight + 'px',
-            maxHeight: isExpanded ? (reorderActive ? 'none' : '360px') : undefined,
-            overflowY: isExpanded ? (reorderActive ? 'visible' : 'auto') : 'hidden',
+            maxHeight: isExpanded ? (previewActive ? 'none' : '360px') : undefined,
+            overflowY: isExpanded ? (previewActive ? 'visible' : 'auto') : 'hidden',
             clipPath: isExpanded ? 'none' : 'inset(0 0 6px 0)',
             touchAction: reorderActive ? 'none' : undefined,
           },

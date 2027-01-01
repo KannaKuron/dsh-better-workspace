@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.61.0 — 2027-01-01
+
+**feat**
+- **手机桌面式胶囊拖拽重排（用户 m02938：「没动画,参考手机桌面,长按 app 图标拖住到处滑,插入其他一堆他们也会自动避开,智能一些」）**：
+  - **提起悬浮跟手**：长按 0.26s 激活后，源胶囊加 `.bw-tab-floating`（`z-index:40;pointer-events:none;transition:none` + 加深阴影）与内联 `transform: translate3d(tx,ty,0) scale(1.06)`，由 `applyFloatingTransform` 按 `flowRectsRef` 缓存的纯布局坑位换算偏移，精确贴住指针（抓取点在胶囊内的偏移 `grabOffsetX/Y` 保持不变），不触发额外 React 重渲染；显式 `transition:none` 避免主题插件按钮过渡造成拖影。
+  - **邻居实时 FLIP 避让（取代静态插入条）**：移除 `bw-tab-drop-before/after` 插入条逻辑，改为纯函数 `previewOrderAtPointer` 计算目标插入位置（按行聚类 + 中线比较，`all` 恒首、`ungrouped` 恒尾），经 `orderedTabs` 重排渲染（`key=tab.id` 保持组件复用）触发 `useLayoutEffect` FLIP 动画：两遍测量（先记录当前视觉位置、cancel 在跑的旧 FLIP、临时清 inline transform；再一次读取纯布局矩形写入 `flowRectsRef` 并用 `el.animate` 播放 `translate(dx,dy) → 0` 200ms `cubic-bezier(0.2,0.85,0.25,1)`），连续来回快速拖动不跳变、无反馈回路、layout effect 零 `setState`；遵循 `prefers-reduced-motion`。
+  - **平滑落座与顺序提交**：松手时 `previewOrder` 保持 320ms 落座窗口（源胶囊清悬浮 transform、加 `scale(1.06)→1` 落座 FLIP 滑入新坑位），再调用 `commitArgsFromPreviewOrder` 得出与树同源的 `(targetId, zone)` 提交一次（顺序未变化不提交；取消拖拽则 FLIP 平滑回原位），落座完成后清理临时状态并自动收回用户设定行数。排序与下方树、持久存储完全同源。
+  - 测试与真机验证：更新 `tests/tab-extras.mjs` 测试桩模拟 flex 槽位随 DOM 顺序重排并记录 `animate` 调用，新增 `previewOrderAtPointer`/`commitArgsFromPreviewOrder` 纯函数与 FLIP 避让/落座动画断言；`npm test` 264 项（263 pass / 0 fail / 1 skip）全绿。隔离完整桌面组合（DPR=1.25）真实鼠标多行来回滑动：指针中心偏差 **0.0px**、途中预览顺序变化 6 次、同帧最多 **8 个邻居胶囊并发 FLIP 避让**、拖动全程 0 张悬停卡误弹，松手后残留 transform 为 0、新顺序刷新后持久保持，0 pageerror（截图 `bw060-shots/flip-*`）。
+  - Release: https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.61.0
+
 ## v0.60.3 — 2027-01-01
 
 **fix**

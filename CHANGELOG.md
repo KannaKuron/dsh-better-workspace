@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.61.8 — 2027-01-02
+
+**fix**
+
+- **修复同一工作区图标在上方胶囊和下方树行颜色不一致的 bug（用户 m00943 反馈「颜色咋没统一」）**：
+  - 根因：胶囊图标颜色走 `tabIconSpecOf`，没手选色时按 `stableAutoColorTokenOf`（`workspace:<id>` / `group:<id>` 哈希取 `auto:0..12`）上色；而树行图标根本没拿这套颜色，只继承行文字色（无自定义色时是灰字色）或被 `bw-folder-active`（当前会话所在工作区）强制染成主题蓝。于是「测试」胶囊是绿、树行是蓝，`DSH` 胶囊是紫、树行是灰。
+  - 修复：新增纯函数 `iconColorOf(key, entry, dark, resolveColor, slotCount)` 作为**唯一取色源**（手动 `styling[key].color` 优先，否则同一个 key 的 `stableAutoColorTokenOf` 自动色槽），`tabIconSpecOf` 非 `all/ungrouped` 分支直接调用它；浏览器侧新增 `treeIconColorOf` 用同一函数和参数计算颜色并以 `iconColor` prop 传给 `WorkspaceRow` 与 `FolderRow`。行组件把颜色只写在图标格 `.bw-folder-cell` 的 `style.color`（`iconColor && !pulse ? { color: iconColor } : undefined`），盖过 `bw-folder-active` 蓝和行继承色，**但绝不写进行根 `custStyle.color`**——树行标题文字保持正常颜色，折叠隐藏状态的 `pulse` 呼吸光效不受影响。分组行与分组胶囊同样同色。
+- **左上角会话状态灯再往左挪一点（用户 m00972 反馈「希望能再偏左一点点」）**：
+  - `.bw-session-row > .bw-row-corner-light` 的 `inset-inline-start` 从 `calc(var(--bw-indent,0px) + 2px)` 改为 `calc(var(--bw-indent,0px) - 4px)`，向左收 6px 更贴会话行最左角；实测外盒完整落在树可见区域内不裁边，有灯行与无灯行标题左缘仍完全一致。
+- **上下两排文字胶囊切换选中加平滑过渡，不再直接闪现（用户 m00998 + m00999 反馈）**：
+  - 根因：左边两个布局图标按钮用的是官方 `ui.SegmentedTabs`（自带 `transform 180ms ease` 滑动灰底指示块和 `color 180ms ease`，所以切换有明显中间态）；而上方 `.bw-tab` 胶囊和下方 `.bw-status-filter [role=radio]` 都渲染官方 `ui.Pill`，官方 `Pill.module.css` 本身没有任何 `transition`，本插件也没补，导致点选时灰底直接跳变闪现。
+  - 修复：给 `.bw-tabs .bw-tab` 与 `.bw-status-filter [role=radio]` 统一加上 `transition:background-color 180ms ease,color 180ms ease,box-shadow 180ms ease,border-color 180ms ease`（与官方 180ms ease 同节拍）。**刻意不把 `transform` 放进过渡**，`.bw-tab-floating` 保持 `transition:none` 且优先级更高，保证免长按拖拽依旧 1:1 零延迟跟手；补 `@media (prefers-reduced-motion:reduce)` 关闭过渡。
+- **验证记录**：
+  - `npm test` 270 项全绿（269 pass / 0 fail / 1 skip）：新增 `iconColorOf` 纯函数测试（胶囊与树行同色、分组同色、不写 `styling.color`、手动色优先）及胶囊过渡 / 拖拽零延迟 / 左上角左移静态断言，同步两个 `smoke.mjs` 切片沙箱提供 `treeIconColorOf` stub。
+  - 真实 Chromium（官方 `Pill.module.css` + `StateDot.module.css` + 插件 `CSS_TEXT`）实测全过：① 带 `bw-folder-active` 类的当前行图标计算色 `rgb(0,181,75)` 与胶囊图标完全一致，而标题文字保持 `rgb(230,230,230)` 不染；② 左上角灯相对行左 11px（原 17px，精确左移 6px）、`inset-inline-start` 计算值 `8px`（indent 12 − 4）、完整在树边界内，有灯无灯行标题左缘均 `60px`；③ 点击切换后逐帧（`requestAnimationFrame`）采样计算 `background-color` 抓到连续中间值（下排如 alpha `0 → 0.024 → 0.063 → 0.12 → 0.28 → 0.53 → 1`、上排同样存在严格介于 0 和 1 的过渡帧），结束稳定落在 `rgb(67,69,74)`；`transition-property` 不含 `transform`、拖拽浮起态 `transition-property` 为 `none`。临时验证脚本已删除。
+  - Release: https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v0.61.8
+
 ## v0.61.7 — 2027-01-02
 
 **feat**

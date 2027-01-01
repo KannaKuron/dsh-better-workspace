@@ -549,6 +549,15 @@ test('workspace tab lamps light specific tabs only, never All, and can be hidden
   assert.ok(source.includes("ongoingBreathDot(E, 'bw-row-corner-light')"), 'corner ongoing lamp is grey-white breathing dot')
   assert.ok(source.includes("E(ui.StateDot, { className: 'bw-row-corner-light', state: primary.state, size: 9 })"), 'corner non-ongoing lamp uses 9px StateDot')
   assert.ok(source.includes('sessionCornerLamp: sessionCornerLampEnabled'), 'sessionCornerLamp pref is passed to session rows')
+  const cssText = readFileSync(new URL('../src/client.styles.js', import.meta.url), 'utf8')
+  assert.ok(cssText.includes('.bw-tabs .bw-tab{position:relative;max-width:100%;min-width:0;cursor:pointer;padding-inline:7px;overflow:visible;transition:background-color 180ms ease,color 180ms ease,box-shadow 180ms ease,border-color 180ms ease}'), 'top capsule transitions color/box/background without transform')
+  assert.ok(cssText.includes('.bw-status-filter [role=radio]{position:relative;overflow:visible;padding-inline:1px;transition:background-color 180ms ease,color 180ms ease,box-shadow 180ms ease,border-color 180ms ease}'), 'status radio transitions background without transform')
+  assert.ok(cssText.includes('.bw-tabs .bw-tab.bw-tab-floating{z-index:40;pointer-events:none;cursor:grabbing;transition:none;'), 'floating drag capsule keeps transition:none')
+  assert.ok(cssText.includes('@media (prefers-reduced-motion:reduce){.bw-tabs .bw-tab,.bw-status-filter [role=radio]{transition:none}}'), 'reduced-motion disables capsule transition')
+  assert.ok(cssText.includes('.bw-session-row > .bw-row-corner-light{position:absolute;top:0;inset-inline-start:calc(var(--bw-indent,0px) - 4px);'), 'corner lamp sits further left at top-left')
+  assert.ok(source.includes("iconColor: treeIconColorOf('workspace:' + workspace.workspaceId)"), 'workspace row receives shared iconColor')
+  assert.ok(source.includes("iconColor: treeIconColorOf('group:' + idPath)"), 'group row receives shared iconColor')
+  assert.equal(source.split('style: iconColor && !pulse ? { color: iconColor } : undefined').length - 1, 2, 'icon cell style color applied on both row kinds')
 })
 
 test('workspace tab lamps are persisted, default on and independently switchable', () => {

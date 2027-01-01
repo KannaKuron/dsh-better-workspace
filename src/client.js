@@ -2952,7 +2952,7 @@ window.__ModuleLoader__.load({
       },
     }
 
-    function FolderRow({ node, depth, expanded, onToggle, onContextMenu, dropInto, dropSlot, dragEvents, custStyle, iconMode, pulse, active, dataRowKey, t }) {
+    function FolderRow({ node, depth, expanded, onToggle, onContextMenu, dropInto, dropSlot, dragEvents, custStyle, iconMode, iconColor, pulse, active, dataRowKey, t }) {
       const total = countWorkspaces(node)
       const iconEl = iconOf(iconMode, expanded)
       // Hidden status dots breathe on the icon; with the icon hidden (mode
@@ -2979,14 +2979,14 @@ window.__ModuleLoader__.load({
         // until hover, swapping in for the folder glyph; the arrow spins
         // open with the row.
         E('span', { className: cls('bw-chevron', expanded && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
-        E('span', { className: cls('bw-row-icon', 'bw-folder-cell', active && !pulse && 'bw-folder-active') }, iconChild),
+        E('span', { className: cls('bw-row-icon', 'bw-folder-cell', active && !pulse && 'bw-folder-active'), style: iconColor && !pulse ? { color: iconColor } : undefined }, iconChild),
         // A row that already carries a custom label glow breathes in sync.
         E('span', { className: cls('bw-row-label', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text') }, node.name),
         total > 0 ? E('span', { className: 'bw-row-count' }, String(total)) : null,
       )
     }
 
-    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, pulse, newSessionLabel, newSessionAria, newSessionKeys, hoverBody, dataRowKey, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, iconColor, pulse, newSessionLabel, newSessionAria, newSessionKeys, hoverBody, dataRowKey, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = workspace.title || workspace.leaf
       const menuTarget = workspace.workspaceId !== undefined && workspace.path
         ? { kind: 'workspace', value: { workspaceId: workspace.workspaceId, path: String(workspace.path), displayTitle: String(title || '') } }
@@ -3055,7 +3055,7 @@ window.__ModuleLoader__.load({
         // open with the row. A subtree holding the current session gets a
         // business-accent tint and folder glyph; its bar is session-only.
         E('span', { className: cls('bw-chevron', sessionsOpen && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
-        E('span', { className: cls('bw-row-icon', 'bw-folder-cell', currentInside && !pulse && 'bw-folder-active') }, iconChild),
+        E('span', { className: cls('bw-row-icon', 'bw-folder-cell', currentInside && !pulse && 'bw-folder-active'), style: iconColor && !pulse ? { color: iconColor } : undefined }, iconChild),
         E('span', { className: cls('bw-row-label', '_title', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text'), title: typeof ui.HoverCard === 'function' && hoverBody ? undefined : title }, workspace.leaf),
         count > 0 ? E('span', { className: 'bw-row-count' }, String(count)) : null,
         // The shared context-menu factory button is the in-row menu trigger;
@@ -4520,6 +4520,13 @@ window.__ModuleLoader__.load({
       }
       return 'auto:' + (hash % count)
     }
+    // Single source of truth for workspace/group icon colour across BOTH top
+    // capsules and tree row icon cells: explicit styling[key].color wins;
+    // otherwise the stable auto:N slot derived from the same styling key.
+    const iconColorOf = (key, entry, dark, resolveColor, slotCount) => {
+      const customColor = entry && typeof entry.color === 'string' && entry.color !== '' ? resolveColor(entry.color, dark) : ''
+      return customColor || resolveColor(stableAutoColorTokenOf(key, slotCount), dark)
+    }
     const tabIconSpecOf = (tab, stylingMap, dark, resolveColor, slotCount) => {
       const key = tabStyleKeyOf(tab)
       const entry = (stylingMap && stylingMap[key]) || null
@@ -4532,7 +4539,7 @@ window.__ModuleLoader__.load({
       else if (id.startsWith(workspaceTabPrefix)) defaultMode = 'builtin:workspaceFallback'
       const mode = explicitIcon || defaultMode
       const customColor = entry && typeof entry.color === 'string' && entry.color !== '' ? resolveColor(entry.color, dark) : ''
-      const color = customColor || (special ? '' : resolveColor(stableAutoColorTokenOf(key, slotCount), dark))
+      const color = special ? customColor : iconColorOf(key, entry, dark, resolveColor, slotCount)
       return { key, mode, color }
     }
     // Measure viewport-relative bounding tops, NOT offsetTop: HoverCard wraps
@@ -7005,6 +7012,10 @@ window.__ModuleLoader__.load({
         if (stroke) Object.assign(style, stroke)
         return Object.keys(style).length > 0 ? style : null
       }
+      // Shared with tabIconSpecOf via iconColorOf so capsule and tree icon always
+      // match; painted only on the icon cell so row text color stays untouched.
+      const treeIconColorOf = (key) =>
+        iconColorOf(key, styleEntry(key), autoDarkTheme, resolveColorValue, AUTO_COLOR_SLOTS.length)
       const keyOf = (kind, payload) => {
         // v0.47.0: groups are identified by a stable id, so appearance keys
         // survive rename and re-parenting. Workspaces and sessions keep their
@@ -8877,6 +8888,7 @@ window.__ModuleLoader__.load({
           dragEvents: workspaceDragEvents(workspace),
           custStyle: rowStyleOf('workspace:' + workspace.workspaceId),
           iconMode: (styleEntry('workspace:' + workspace.workspaceId) || {}).icon || 'solid',
+          iconColor: treeIconColorOf('workspace:' + workspace.workspaceId),
           newSessionLabel: shortcutLabel(t('session.new'), 'session.new'),
           newSessionAria: shortcutAria('session.new'),
           newSessionKeys: shortcutRowOf('session.new')?.keys,
@@ -8961,6 +8973,7 @@ window.__ModuleLoader__.load({
           dragEvents: folderDropEvents(idPath, node.path, node),
           custStyle: rowStyleOf('group:' + idPath),
           iconMode: (styleEntry('group:' + idPath) || {}).icon || 'solid',
+          iconColor: treeIconColorOf('group:' + idPath),
           pulse: expanded ? null : folderPulseOf(node),
           active: pathHoldsCurrent(currentWsPath, node.path) || nodeHoldsCurrent(node),
           t,

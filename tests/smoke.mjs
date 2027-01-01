@@ -3288,7 +3288,7 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     const actions = { setSessionsExpanded: (id, open) => { state.open[id] = open } }
     const noop = () => undefined, t = key => key, openCtx = noop, wsHasCurrent = noop
     const wsDropHalf = noop, wsRootDropActive = noop, wsGroupIntoActive = noop
-    const workspaceDragEvents = noop, rowStyleOf = noop, styleEntry = noop
+    const workspaceDragEvents = noop, rowStyleOf = noop, styleEntry = noop, treeIconColorOf = () => null
     const shortcutRowOf = noop, shortcutLabel = noop, shortcutAria = noop, workspaceHoverBody = undefined
     const ctx = null, activeContextMenu = null, startSession = noop
     const useContextMenu = undefined, useContextMenuOpener = undefined, useContextMenuTarget = undefined
@@ -3371,7 +3371,7 @@ test('v0.48.0: session position places own sessions before or after nested works
     const actions = { setSessionsExpanded: () => undefined }
     const noop = () => undefined, t = key => key, openCtx = noop, wsHasCurrent = noop
     const wsDropHalf = noop, wsRootDropActive = noop, wsGroupIntoActive = noop
-    const workspaceDragEvents = noop, rowStyleOf = noop, styleEntry = noop
+    const workspaceDragEvents = noop, rowStyleOf = noop, styleEntry = noop, treeIconColorOf = () => null
     const shortcutRowOf = noop, shortcutLabel = noop, shortcutAria = noop, workspaceHoverBody = undefined
     const ctx = null, activeContextMenu = null, startSession = noop
     const useContextMenu = undefined, useContextMenuOpener = undefined, useContextMenuTarget = undefined

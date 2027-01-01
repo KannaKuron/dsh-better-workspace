@@ -22,7 +22,7 @@ const logic = new Function('storeKit', [
   block('const shellText =', 'const officialLabel ='),
   block('const sessionStatusLabels =', 'const PULSE_RANK ='),
   block('const statusFilters =', 'function WorkspaceFilters('),
-  'return { createViewStore, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, previewOrderAtPointer, commitArgsFromPreviewOrder, isSortableTabId, EXP_BADGE_VARIANTS, TAB_LONG_PRESS_MS, TAB_PRESS_SLOP_PX, TAB_MOUSE_DRAG_SLOP_PX, ongoingBreathDot }',
+  'return { createViewStore, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, iconColorOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, previewOrderAtPointer, commitArgsFromPreviewOrder, isSortableTabId, EXP_BADGE_VARIANTS, TAB_LONG_PRESS_MS, TAB_PRESS_SLOP_PX, TAB_MOUSE_DRAG_SLOP_PX, ongoingBreathDot }',
 ].join('\n'))({ defineStore: x => x })
 
 function loadLocales() {
@@ -305,7 +305,20 @@ test('tabStyleKeyOf and tabIconSpecOf share tree styling keys without tinting tr
   assert.equal(logic.stableAutoColorTokenOf('workspace:a', 13), logic.stableAutoColorTokenOf('workspace:a', 13))
   assert.ok(/^auto:(?:[0-9]|1[0-2])$/.test(logic.stableAutoColorTokenOf('workspace:a', 13)))
 })
-
+test('iconColorOf unifies capsule and tree row icon colour without touching row text styling', () => {
+  const resolveColor = (token) => '#' + String(token).replace('auto:', '').padStart(2, '0')
+  const styling = { 'workspace:w1': { icon: 'IconCubeOutlineRegular' }, 'group:g1': { icon: 'IconFolderClose16' } }
+  const snapBefore = JSON.stringify(styling)
+  const wsTabColor = logic.tabIconSpecOf({ id: 'workspace:w1' }, styling, false, resolveColor, 13).color
+  const wsRowColor = logic.iconColorOf('workspace:w1', styling['workspace:w1'], false, resolveColor, 13)
+  assert.equal(wsRowColor, wsTabColor, 'workspace tree icon colour equals capsule icon colour')
+  const groupTabColor = logic.tabIconSpecOf({ id: 'g1' }, styling, false, resolveColor, 13).color
+  const groupRowColor = logic.iconColorOf('group:g1', styling['group:g1'], false, resolveColor, 13)
+  assert.equal(groupRowColor, groupTabColor, 'group tree icon colour equals group capsule icon colour')
+  assert.equal(JSON.stringify(styling), snapBefore, 'auto icon colour never writes styling.color')
+  const customColor = logic.iconColorOf('workspace:w1', { color: '#ff0000' }, false, c => c, 13)
+  assert.equal(customColor, '#ff0000', 'explicit custom colour overrides auto slot on icon')
+})
 test('tabMeasureOfElements and tabVpHeightForRows compute exact row-snapped heights', () => {
   const mk = (top, height = 24) => ({ offsetTop: top, offsetHeight: height, getBoundingClientRect: () => ({ top: top + 100, height }) })
   const els = [mk(6), mk(6), mk(34), mk(34), mk(62), mk(90)]

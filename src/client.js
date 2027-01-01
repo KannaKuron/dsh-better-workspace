@@ -1350,7 +1350,7 @@ window.__ModuleLoader__.load({
 
     const createViewStore = () => storeKit.defineStore({
       // Hydration replaces this record, so selectors also supply missing defaults.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, workspaceTab: 'all', statusFilter: 'all', folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, workspaceTab: 'all', statusFilter: 'all', folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       persist: 'dsh.betterWorkspace.view.v1',
       actions: {
         setExpanded: (d, key, value) => { if (!d.expanded) d.expanded = {}; d.expanded[key] = value },
@@ -3857,6 +3857,29 @@ window.__ModuleLoader__.load({
     // themes, so a theme flip never invalidates the recent-draw window.
     const autoStyler = createAutoStyler(AUTO_COLOR_TOKENS, AUTO_ICON_CHOICES)
 
+    /** Tab icon draw pool: broader than row autoStyle's pool, filtered to glyphs this host exports. */
+    const TAB_AUTO_ICON_POOL = [
+      ...AUTO_ICON_POOL,
+      'IconCubeOutlineRegular', 'IconTerminalOutlineRegular', 'IconHubOutlineRegular',
+      'IconWindowOutlineRegular', 'IconScreenshotOutlineRegular', 'IconPackageAddOutlineRegular',
+      'IconGaugeOutlineRegular', 'IconKeyboardOutlineRegular', 'IconCursorOutlineRegular',
+      'IconQuoteOutlineRegular', 'IconDeliverDocRegular', 'IconCompareSplitOutlineRegular',
+      'IconPluginPinwheelOutlineRegular', 'IconTreeCornerRegular', 'IconShieldOutline16',
+      'IconArchiveOutline20', 'IconDatabaseOutline16', 'IconClockOutline16', 'IconPinOutlineRegular',
+      'IconContextInjectionOutline16', 'IconCordisPluginOutline14', 'IconEnhanceOutline16',
+      'IconLinkOutline16', 'IconSendOutline16',
+    ]
+    const TAB_AUTO_ICON_CHOICES = (() => {
+      const seen = new Set()
+      const out = []
+      for (const name of TAB_AUTO_ICON_POOL) {
+        const resolved = resolveIconName(name)
+        if (resolved !== '' && !seen.has(resolved)) { seen.add(resolved); out.push(resolved) }
+      }
+      return out
+    })()
+    const tabAutoStyler = createAutoStyler(AUTO_COLOR_TOKENS, TAB_AUTO_ICON_CHOICES)
+
     /**
      * Appearance controls shared by the per-row dialog and the settings card's
      * "default appearance" section: color, glow, weight, shadow, the text
@@ -4385,7 +4408,398 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, counts = {}, setStatus, panelId, filterRef, clearOver, showTabs = true, showBar = true, tabLights, showTabLights = true, showStatusLights = true }) {
+    const TAB_ROW_MIN = 1
+    const TAB_ROW_MAX = 10
+    const TAB_ROW_DEFAULT = 2
+    const EXP_BADGE_VARIANTS = ['chevrons', 'count', 'list']
+    const SHORT_STATUS_KEYS = {
+      all: ['tabs.shortAll', 'tabs.tinyAll'],
+      unread: ['tabs.shortUnread', 'tabs.tinyUnread'],
+      pending: ['tabs.shortPending', 'tabs.tinyPending'],
+      running: ['tabs.shortRunning', 'tabs.tinyRunning'],
+      failed: ['tabs.shortFailed', 'tabs.tinyFailed'],
+    }
+    const tabRowsOf = (prefs) => {
+      const raw = Math.floor(Number(prefs && prefs.tabRows))
+      return Number.isFinite(raw) && raw >= TAB_ROW_MIN && raw <= TAB_ROW_MAX ? raw : TAB_ROW_DEFAULT
+    }
+    const expBadgeVariantOf = (prefs) => {
+      const raw = prefs && prefs.expBadgeIcon
+      return EXP_BADGE_VARIANTS.includes(raw) ? raw : 'list'
+    }
+    // Workspaces and groups share the tree row's styling key so right-click edits
+    // stay in sync between tabs and the tree. Synthetic tabs use private keys.
+    const tabStyleKeyOf = (tab) => {
+      if (!tab || typeof tab.id !== 'string') return 'tab:all'
+      if (tab.id.startsWith(workspaceTabPrefix)) return tab.id
+      if (tab.id === 'all') return 'tab:all'
+      if (tab.id === 'ungrouped') return 'tab:ungrouped'
+      return 'group:' + tab.id
+    }
+    // Stable colour slot per tab: the tab icon gets colour WITHOUT writing a
+    // colour into styling (which would tint the tree row's label text).
+    const stableAutoColorTokenOf = (key, slotCount) => {
+      const count = Number.isInteger(slotCount) && slotCount > 0 ? slotCount : 13
+      let hash = 0x811c9dc5
+      const text = String(key || '')
+      for (let i = 0; i < text.length; i += 1) {
+        hash ^= text.charCodeAt(i)
+        hash = Math.imul(hash, 0x01000193) >>> 0
+      }
+      return 'auto:' + (hash % count)
+    }
+    const tabIconSpecOf = (tab, stylingMap, dark, resolveColor, slotCount) => {
+      const key = tabStyleKeyOf(tab)
+      const entry = (stylingMap && stylingMap[key]) || null
+      const explicitIcon = entry && typeof entry.icon === 'string' && entry.icon !== '' ? entry.icon : ''
+      const id = tab && typeof tab.id === 'string' ? tab.id : 'all'
+      const special = id === 'all' || id === 'ungrouped'
+      let defaultMode = 'builtin:folder'
+      if (id === 'all') defaultMode = 'builtin:all'
+      else if (id === 'ungrouped') defaultMode = 'builtin:ungrouped'
+      else if (id.startsWith(workspaceTabPrefix)) defaultMode = 'builtin:workspaceFallback'
+      const mode = explicitIcon || defaultMode
+      const customColor = entry && typeof entry.color === 'string' && entry.color !== '' ? resolveColor(entry.color, dark) : ''
+      const color = customColor || (special ? '' : resolveColor(stableAutoColorTokenOf(key, slotCount), dark))
+      return { key, mode, color }
+    }
+    const tabMeasureOfElements = (elements) => {
+      const tops = []
+      let pillH = 0
+      for (const el of elements || []) {
+        if (!el || typeof el.offsetTop !== 'number') continue
+        if (!tops.some(top => Math.abs(top - el.offsetTop) <= 4)) tops.push(el.offsetTop)
+        if (el.offsetHeight > pillH) pillH = el.offsetHeight
+      }
+      tops.sort((a, b) => a - b)
+      return { tops, pillH }
+    }
+    // Viewport height (incl. its 6px top + 6px bottom padding) for N rows.
+    // flex-wrap depends only on width, so hidden rows keep natural offsetTop.
+    const tabVpHeightForRows = (tops, pillH, rows) => {
+      const r = Math.max(TAB_ROW_MIN, Math.floor(Number(rows) || TAB_ROW_DEFAULT))
+      const h = pillH > 0 ? pillH : 24
+      const list = Array.isArray(tops) ? tops : []
+      const pitch = list.length > 1 ? Math.max(h, list[1] - list[0]) : h + 4
+      if (list.length >= r && list.length > 0) return Math.round(list[r - 1] + h + 6)
+      return Math.round(12 + r * h + (r - 1) * (pitch - h))
+    }
+
+    const tabIconGlyphEl = (mode, color) => {
+      const style = color ? { color } : undefined
+      let inner = null
+      if (mode === 'none') return null
+      if (mode === 'solid') inner = icon('IconFolderCloseRegular', 13) || icon('IconFolderClose16', 13)
+      else if (mode === 'outline') inner = icon('IconFolderOpenOutlineRegular', 13) || icon('IconFolderOpenOutline16', 13)
+      else if (mode === 'builtin:all') inner = icon('IconLayersOutlineRegular', 13) || icon('IconBrowseOutline16', 13)
+      else if (mode === 'builtin:ungrouped') inner = icon('IconFolderOpenOutlineRegular', 13) || icon('IconFolderOpenOutline16', 13)
+      else if (mode === 'builtin:folder') inner = icon('IconFolderCloseRegular', 13) || icon('IconFolderClose16', 13)
+      else if (mode === 'builtin:workspaceFallback') inner = icon('IconCubeOutlineRegular', 13) || icon('IconDataOutline16', 13)
+      else if (typeof mode === 'string' && mode.startsWith('emoji:')) {
+        return E('span', { className: 'bw-tab-icon bw-tab-icon-emoji', style, 'aria-hidden': 'true' }, mode.slice(6))
+      } else inner = icon(mode, 13) || icon('IconFolderClose16', 13)
+      if (!inner) return null
+      return E('span', { className: 'bw-tab-icon', style, 'aria-hidden': 'true' }, inner)
+    }
+
+    // Bottom-border expand badge icon (inherits currentColor; no colour of its
+    // own so neutral CSS keeps the badge free of accent highlights).
+    //   'chevrons' (A): double chevron; 'count' (B): chevron (+N added by parent);
+    //   'list' (C, default): list bars + arrow.
+    function ExpBadgeSvg({ kind, up }) {
+      let paths
+      if (kind === 'list') {
+        paths = up
+          ? ['M3 12h10M3 8.5h10', 'M8 2.5v3.5M6.2 4.3L8 2.5l1.8 1.8']
+          : ['M3 4h10M3 7.5h10', 'M8 10v3.5M6.2 12l1.8 1.8 1.8-1.8']
+      } else {
+        paths = up
+          ? ['M3.5 10.2L8 6.5l4.5 3.7', 'M3.5 6.5L8 2.8l4.5 3.7']
+          : ['M3.5 5.8L8 9.5l4.5-3.7', 'M3.5 9.5L8 13.2l4.5-3.7']
+      }
+      return E('svg', {
+        className: 'bw-exp-svg', width: 12, height: 11, viewBox: '0 0 16 16', fill: 'none',
+        stroke: 'currentColor', strokeWidth: kind === 'list' ? 1.6 : 1.7,
+        strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+      }, paths.map((d, i) => E('path', { key: i, d })))
+    }
+
+    function TabResizeGripSvg() {
+      return E('svg', {
+        className: 'bw-tabs-grip-svg', width: 11, height: 9, viewBox: '0 0 12 10', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round', 'aria-hidden': 'true',
+      },
+        E('path', { d: 'M5.5 9.5L11 4' }),
+        E('path', { d: 'M8.5 9.5L11 7' }),
+        E('path', { d: 'M2.5 9.5L11 1' }))
+    }
+
+    const TAB_LONG_PRESS_MS = 260
+    const TAB_PRESS_SLOP_PX = 7
+    const isSortableTabId = (id) => typeof id === 'string' && id !== 'all' && id !== 'ungrouped'
+    // Pure midpoint insertion rule over visible pill rects. Ignores the source
+    // pill itself and non-sortable pills ('all' stays first, 'ungrouped' last).
+    const reorderTargetOf = (x, y, rects, sourceId) => {
+      const items = (rects || []).filter(r => r && r.sortable && r.id !== sourceId)
+      if (!items.length) return null
+      const sorted = items.slice().sort((a, b) => (a.top - b.top) || (a.left - b.left))
+      const rows = []
+      for (const item of sorted) {
+        const last = rows[rows.length - 1]
+        if (last && Math.abs(item.top - last.top) <= 4) { last.items.push(item); last.bottom = Math.max(last.bottom, item.bottom) }
+        else rows.push({ top: item.top, bottom: item.bottom, items: [item] })
+      }
+      for (const row of rows) row.items.sort((a, b) => a.left - b.left)
+      let row = rows.find(r => y >= r.top && y <= r.bottom)
+      if (!row) {
+        let bestDist = Infinity
+        for (const r of rows) {
+          const dist = y < r.top ? r.top - y : y - r.bottom
+          if (dist < bestDist) { bestDist = dist; row = r }
+        }
+      }
+      if (!row || !row.items.length) return null
+      for (const item of row.items) {
+        const mid = (item.left + item.right) / 2
+        if (x < mid) return { targetId: item.id, zone: 'before' }
+      }
+      const lastItem = row.items[row.items.length - 1]
+      return { targetId: lastItem.id, zone: 'after' }
+    }
+    const hiddenTabsCount = (vp, lastVisibleTop) => {
+      if (!vp || typeof vp.querySelectorAll !== 'function' || lastVisibleTop < 0) return 0
+      let hidden = 0
+      for (const el of vp.querySelectorAll('.bw-tab')) { if (el.offsetTop > lastVisibleTop + 4) hidden += 1 }
+      return hidden
+    }
+
+    function TabStrip({ t, tabs, current, select, dropProps, tabLights, showTabLights = true, tabIcons = true, tabIconSpecs, tabRows = TAB_ROW_DEFAULT, onRowsChange, onTabContextMenu, badgeVariant = 'list', onTabReorder, reorderEnabled = true }) {
+      const vpRef = React.useRef(null)
+      const [expanded, setExpanded] = React.useState(false)
+      const [measure, setMeasure] = React.useState({ tops: [], pillH: 24 })
+      const [dragRows, setDragRows] = React.useState(null)
+      const dragRef = React.useRef(null)
+      const [reorder, setReorder] = React.useState(null)
+      const reorderRef = React.useRef(null)
+      const pressRef = React.useRef(null)
+      const suppressClickRef = React.useRef(false)
+      const effRows = tabRowsOf({ tabRows: dragRows !== null ? dragRows : tabRows })
+      const overflow = measure.tops.length > effRows
+      const isExpanded = expanded && overflow
+      const vpHeight = tabVpHeightForRows(measure.tops, measure.pillH, effRows)
+
+      const syncMeasure = React.useCallback(() => {
+        const vp = vpRef.current
+        if (!vp || typeof vp.querySelectorAll !== 'function') return
+        const next = tabMeasureOfElements(Array.from(vp.querySelectorAll('.bw-tab')))
+        setMeasure(prev => prev.pillH === next.pillH && prev.tops.length === next.tops.length && prev.tops.every((v, i) => v === next.tops[i]) ? prev : next)
+      }, [])
+
+      React.useLayoutEffect(() => { syncMeasure() })
+      React.useEffect(() => {
+        if (typeof ResizeObserver !== 'function' || !vpRef.current) return undefined
+        const ro = new ResizeObserver(() => syncMeasure())
+        ro.observe(vpRef.current)
+        return () => ro.disconnect()
+      }, [syncMeasure])
+      // Cancel any pending long-press timer when the tab strip unmounts.
+      React.useEffect(() => () => {
+        const p = pressRef.current
+        if (p && p.timer) clearTimeout(p.timer)
+        pressRef.current = null
+      }, [])
+
+      const setReorderBoth = React.useCallback((next) => {
+        reorderRef.current = next
+        setReorder(next)
+      }, [])
+
+      const computeTargetAt = (session, x, y) => {
+        const vp = vpRef.current
+        if (!vp || typeof vp.querySelectorAll !== 'function') return null
+        const elements = Array.from(vp.querySelectorAll('.bw-tab'))
+        const rects = []
+        elements.forEach((el, index) => {
+          if (!el || typeof el.getBoundingClientRect !== 'function') return
+          const r = el.getBoundingClientRect()
+          const tab = tabs[index]
+          if (!tab) return
+          rects.push({ id: tab.id, left: r.left, right: r.right, top: r.top, bottom: r.bottom, sortable: isSortableTabId(tab.id) })
+        })
+        return reorderTargetOf(x, y, rects, session.id)
+      }
+
+      const activateLongPress = (session) => {
+        if (pressRef.current !== session || session.active) return
+        session.active = true
+        suppressClickRef.current = true
+        try { if (typeof window !== 'undefined' && window.getSelection) window.getSelection().removeAllRanges() } catch { /* best effort */ }
+        const target = computeTargetAt(session, session.startX, session.startY)
+        setReorderBoth({ sourceId: session.id, targetId: target ? target.targetId : null, zone: target ? target.zone : null })
+      }
+
+      const startTabPress = (tab, event) => {
+        if (!reorderEnabled || typeof onTabReorder !== 'function' || !isSortableTabId(tab.id)) return
+        if (event.button !== undefined && event.button !== 0) return
+        if (pressRef.current && pressRef.current.timer) clearTimeout(pressRef.current.timer)
+        const handle = event.currentTarget
+        const session = { id: tab.id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, handle, active: false, timer: null }
+        session.timer = setTimeout(() => activateLongPress(session), TAB_LONG_PRESS_MS)
+        pressRef.current = session
+        try { handle.setPointerCapture(event.pointerId) } catch { /* synthetic event */ }
+      }
+
+      const moveTabPress = (tab, event) => {
+        const d = pressRef.current
+        if (!d || d.id !== tab.id || event.pointerId !== d.pointerId) return
+        if (!d.active) {
+          const moved = Math.hypot(event.clientX - d.startX, event.clientY - d.startY)
+          if (moved > TAB_PRESS_SLOP_PX) {
+            if (d.timer) clearTimeout(d.timer)
+            pressRef.current = null
+            suppressClickRef.current = true
+            setTimeout(() => { suppressClickRef.current = false }, 60)
+          }
+          return
+        }
+        event.preventDefault()
+        const target = computeTargetAt(d, event.clientX, event.clientY)
+        const next = { sourceId: d.id, targetId: target ? target.targetId : null, zone: target ? target.zone : null }
+        const prev = reorderRef.current
+        if (!prev || prev.sourceId !== next.sourceId || prev.targetId !== next.targetId || prev.zone !== next.zone) setReorderBoth(next)
+      }
+
+      const endTabPress = (tab, event, cancelled = false) => {
+        const d = pressRef.current
+        if (!d || d.id !== tab.id || event.pointerId !== d.pointerId) return
+        pressRef.current = null
+        if (d.timer) clearTimeout(d.timer)
+        try { d.handle.releasePointerCapture(d.pointerId) } catch { /* already released */ }
+        if (d.active) {
+          const cur = reorderRef.current
+          setReorderBoth(null)
+          setTimeout(() => { suppressClickRef.current = false }, 80)
+          if (!cancelled && cur && cur.targetId && cur.targetId !== cur.sourceId && typeof onTabReorder === 'function') {
+            onTabReorder(cur.sourceId, cur.targetId, cur.zone)
+          }
+        }
+      }
+
+      const clickTab = (id) => {
+        if (suppressClickRef.current) { suppressClickRef.current = false; return }
+        select(id)
+      }
+
+      // Bottom-right corner handle resizing (commits row count once on release).
+      const startHandleDrag = (event) => {
+        if (event.button !== undefined && event.button !== 0) return
+        event.preventDefault()
+        event.stopPropagation()
+        const handle = event.currentTarget
+        dragRef.current = { pointerId: event.pointerId, startY: event.clientY, startRows: effRows, rows: effRows, handle, moved: false }
+        try { handle.setPointerCapture(event.pointerId) } catch { /* synthetic event */ }
+      }
+      const moveHandleDrag = (event) => {
+        const d = dragRef.current
+        if (!d) return
+        event.preventDefault()
+        const dy = event.clientY - d.startY
+        if (Math.abs(dy) >= 2 && expanded) setExpanded(false)
+        const pitch = measure.tops.length > 1 ? Math.max(measure.pillH, measure.tops[1] - measure.tops[0]) : (measure.pillH + 4)
+        const next = Math.min(TAB_ROW_MAX, Math.max(TAB_ROW_MIN, Math.round(d.startRows + dy / (pitch || 28))))
+        if (next !== d.rows) { d.rows = next; d.moved = true; setDragRows(next) }
+      }
+      const endHandleDrag = () => {
+        const d = dragRef.current
+        if (!d) return
+        dragRef.current = null
+        try { d.handle.releasePointerCapture(d.pointerId) } catch { /* already released */ }
+        setDragRows(null)
+        if (d.moved) {
+          setExpanded(false)
+          if (typeof onRowsChange === 'function' && d.rows !== tabRows) onRowsChange(d.rows)
+        }
+      }
+
+      const byWorkspace = tabs.some(tab => tab.id.startsWith(workspaceTabPrefix))
+      const showBadge = isExpanded || overflow
+      const visibleRowCap = measure.tops.slice(0, effRows).length
+      const lastVisibleTop = visibleRowCap > 0 ? measure.tops[visibleRowCap - 1] : -1
+      const hiddenCount = isExpanded || lastVisibleTop < 0 ? 0 : hiddenTabsCount(vpRef.current, lastVisibleTop)
+
+      return E('div', {
+        className: 'bw-tabs', role: 'group',
+        'aria-label': byWorkspace ? t('title') : t('tabs.groups'),
+        'data-bw-expanded': isExpanded ? 'true' : 'false',
+        'data-bw-rows': String(effRows),
+        style: { height: isExpanded ? 'auto' : (vpHeight + 2) + 'px' },
+      },
+        E('div', {
+          ref: vpRef, className: 'bw-tabs-viewport',
+          style: {
+            height: isExpanded ? 'auto' : vpHeight + 'px',
+            maxHeight: isExpanded ? '360px' : undefined,
+            overflowY: isExpanded ? 'auto' : 'hidden',
+            clipPath: isExpanded ? 'none' : 'inset(0 0 6px 0)',
+          },
+        }, tabs.map(({ id, name, path, drop }) => {
+          const active = id === current
+          const hint = path ? name + '\n' + path : name
+          const light = showTabLights && id !== 'all' && tabLights ? tabLights[id] : null
+          const spec = tabIconSpecs ? tabIconSpecs[id] : null
+          const glyph = tabIcons && spec ? tabIconGlyphEl(spec.mode, spec.color) : null
+          const labelSpan = E('span', { className: 'bw-tab-label' }, name)
+          const isSource = reorder && reorder.sourceId === id
+          const isDropTarget = reorder && reorder.targetId === id && reorder.targetId !== reorder.sourceId
+          const pillClass = 'bw-tab' + (isSource ? ' bw-tab-reorder-source' : '') +
+            (isDropTarget && reorder.zone !== 'after' ? ' bw-tab-drop-before' : '') +
+            (isDropTarget && reorder.zone === 'after' ? ' bw-tab-drop-after' : '')
+          const sortableHere = reorderEnabled && typeof onTabReorder === 'function' && isSortableTabId(id)
+          return E(ui.Pill || 'button', {
+            key: id, className: pillClass, 'aria-pressed': active, 'aria-description': path || undefined,
+            'data-bw-tab-id': id,
+            draggable: false,
+            title: typeof ui.Tooltip === 'function' ? undefined : hint,
+            ...(ui.Pill ? { active } : { type: 'button' }),
+            onClick: () => clickTab(id),
+            onDragStart: (event) => event.preventDefault(),
+            onContextMenu: typeof onTabContextMenu === 'function' ? (event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              if (reorderRef.current) return // a long-press drag is in progress: never open the icon menu
+              onTabContextMenu({ id, name, path, drop }, event)
+            } : undefined,
+            onPointerDown: sortableHere ? (event) => startTabPress({ id }, event) : undefined,
+            onPointerMove: sortableHere ? (event) => moveTabPress({ id }, event) : undefined,
+            onPointerUp: sortableHere ? (event) => endTabPress({ id }, event) : undefined,
+            onPointerCancel: sortableHere ? (event) => endTabPress({ id }, event, true) : undefined,
+            ...(drop ? dropProps(id, name) : {}),
+          },
+            glyph,
+            typeof ui.Tooltip === 'function' ? toolbarHint(hint, labelSpan, { onlyWhenClipped: !path }) : labelSpan,
+            light && typeof ui.StateDot === 'function' ? E(ui.StateDot, { className: 'bw-tab-light', state: light, size: 9 }) : null,
+          )
+        })),
+        E('span', {
+          className: 'bw-tabs-resize', role: 'separator', 'aria-orientation': 'horizontal',
+          'aria-label': t('tabs.resizeHint'), title: t('tabs.resizeHint'),
+          onPointerDown: startHandleDrag, onPointerMove: moveHandleDrag,
+          onPointerUp: endHandleDrag, onPointerCancel: endHandleDrag,
+        }, E(TabResizeGripSvg, null)),
+        showBadge ? E('button', {
+          type: 'button', className: 'bw-tabs-more' + (isExpanded ? ' is-expanded' : ''),
+          'data-variant': badgeVariant, 'aria-expanded': isExpanded ? 'true' : 'false',
+          'aria-label': isExpanded ? t('tabs.collapseTabs') : t('tabs.expandTabs'),
+          title: isExpanded ? t('tabs.collapseTabs') : t('tabs.expandTabs'),
+          onClick: (event) => { event.stopPropagation(); setExpanded(!isExpanded) },
+          onContextMenu: (event) => { event.preventDefault(); event.stopPropagation() },
+        },
+          badgeVariant === 'count' && !isExpanded ? E('span', { className: 'bw-tabs-more-n', 'aria-hidden': 'true' }, '+' + hiddenCount) : null,
+          E(ExpBadgeSvg, { kind: badgeVariant === 'list' ? 'list' : 'chevrons', up: isExpanded }),
+        ) : null,
+      )
+    }
+    function WorkspaceFilters({ t, tabs, current, select, dropProps, flat, layout, status, counts = {}, setStatus, panelId, filterRef, clearOver, showTabs = true, showBar = true, tabLights, showTabLights = true, showStatusLights = true, tabIcons = true, tabIconSpecs, tabRows = 2, onTabRowsChange, onTabContextMenu, shortLabels = true, expBadgeIcon = 'list', onTabReorder, reorderEnabled = true }) {
       const modes = ['tree', 'flat'].map(value => {
         const name = t('tabs.' + value)
         const glyph = icon(value === 'tree' ? 'IconWorkspaceTreeOutlineRegular' : 'IconFlatListOutlineRegular', 16)
@@ -4395,7 +4809,6 @@ window.__ModuleLoader__.load({
         }
       })
       const value = flat ? 'flat' : 'tree'
-      const byWorkspace = tabs.some(tab => tab.id.startsWith(workspaceTabPrefix))
       const statusOptions = Object.keys(statusFilters)
       const walkStatus = (event, index) => {
         const count = statusOptions.length
@@ -4417,43 +4830,54 @@ window.__ModuleLoader__.load({
         onDragOver: event => { event.stopPropagation(); clearOver() },
         onDrop: event => { event.preventDefault(); event.stopPropagation(); clearOver() },
       },
-        showTabs && tabs.length ? E('div', { className: 'bw-tabs', role: 'group', 'aria-label': byWorkspace ? t('title') : t('tabs.groups') },
-          tabs.map(({ id, name, path, drop }) => {
-            const active = id === current
-            const hint = path ? name + '\n' + path : name
-            const light = showTabLights && id !== 'all' && tabLights ? tabLights[id] : null
-            return E(ui.Pill || 'button', {
-              key: id, className: 'bw-tab', 'aria-pressed': active, 'aria-description': path || undefined,
-              title: typeof ui.Tooltip === 'function' ? undefined : hint,
-              ...(ui.Pill ? { active } : { type: 'button' }),
-              onClick: () => select(id), ...(drop ? dropProps(id, name) : {}),
-            }, typeof ui.Tooltip === 'function'
-              ? toolbarHint(hint, E('span', null, name), { onlyWhenClipped: !path })
-              : E('span', null, name),
-            light && typeof ui.StateDot === 'function'
-              ? E(ui.StateDot, { className: 'bw-tab-light', state: light, size: 9 }) : null)
-          })) : null,
+        showTabs && tabs.length ? E(TabStrip, {
+          key: 'tabs-strip', t, tabs, current, select, dropProps, tabLights, showTabLights, tabIcons, tabIconSpecs,
+          tabRows, onRowsChange: onTabRowsChange, onTabContextMenu, badgeVariant: expBadgeIcon,
+          onTabReorder, reorderEnabled,
+        }) : null,
         showBar ? E('div', { className: 'bw-view-switch' },
           typeof ui.SegmentedTabs === 'function'
             ? E(ui.SegmentedTabs, { label: t('tabs.layout'), className: 'bw-layout', items: modes, size: 'sm', value, onChange: layout })
             : E(SegGroup, { label: t('tabs.layout'), value, options: modes.map(m => [m.value, m.label]), onPick: layout }),
-          E('div', { className: 'bw-status-filter', role: 'radiogroup', 'aria-label': t('tabs.status') },
+          E('div', { className: 'bw-status-filter', role: 'radiogroup', 'aria-label': t('tabs.status'), 'data-bw-short': shortLabels ? 'true' : undefined },
             statusOptions.map((key, index) => {
               const active = key === status
               const name = t('tabs.' + key)
               const count = counts[key] || 0
               const hint = count ? name + ' (' + count + ')' : name
+              const shortPair = shortLabels && SHORT_STATUS_KEYS[key] ? SHORT_STATUS_KEYS[key] : null
+              const labelChild = shortPair
+                ? E('span', { className: 'bw-status-text bw-status-text-dual' },
+                    E('span', { className: 'bw-status-mid' }, t(shortPair[0])),
+                    E('span', { className: 'bw-status-tiny' }, t(shortPair[1])))
+                : E('span', { className: 'bw-status-text' }, name)
               return E(ui.Pill || 'button', {
                 key, role: 'radio', 'aria-label': hint, 'aria-checked': active, tabIndex: active ? 0 : -1,
                 ...(ui.Pill ? { active } : { type: 'button' }),
                 onClick: () => { if (!active) setStatus(key) },
                 onKeyDown: event => walkStatus(event, index),
-              }, toolbarHint(hint, E('span', { className: 'bw-status-text' }, name), { onlyWhenClipped: !count }),
+              }, toolbarHint(hint, labelChild, { onlyWhenClipped: !count }),
               showStatusLights && count && typeof ui.StateDot === 'function'
                 ? E(ui.StateDot, { className: 'bw-status-light', state: statusFilters[key], size: 10 }) : null)
             })),
         ) : null,
       )
+    }
+
+    // Three miniature tab frames (A / B / C) for the badge style setting so the
+    // segment above maps 1:1 to what appears on the bottom border.
+    function ExpBadgePreview({ t }) {
+      const mini = (variant, label, isDefault) => E('div', { key: variant, className: 'bw-exp-mini-item' },
+        E('div', { className: 'bw-exp-mini-box' },
+          E('div', { className: 'bw-exp-mini-tabs' },
+            E('span', { className: 'bw-exp-mini-tab bw-exp-mini-on' }, t('tabs.all')),
+            E('span', { className: 'bw-exp-mini-tab' }, t('tabs.groups'))),
+          E('span', { className: 'bw-tabs-more bw-exp-mini-more' + (isDefault ? ' is-default' : '') },
+            variant === 'count' ? E('span', { className: 'bw-tabs-more-n' }, '+2') : null,
+            E(ExpBadgeSvg, { kind: variant === 'list' ? 'list' : 'chevrons', up: false }))),
+        E('span', { className: 'bw-exp-mini-label' + (isDefault ? ' is-default' : '') }, label))
+      return E('div', { className: 'bw-exp-mini-grid', 'aria-hidden': 'true' },
+        mini('chevrons', 'A', false), mini('count', 'B', false), mini('list', 'C', true))
     }
 
     function SettingsTabList({ value, onChange, t }) {
@@ -4576,22 +5000,49 @@ window.__ModuleLoader__.load({
     // what can be hidden on its own.
     function FiltersPreview({ part, t }) {
       const tabs = part === 'tabs'
+      const swatchColors = ['#00b54b', '#24a4ff', '#c480ff']
       return E('div', { className: 'bw-filters-preview', 'aria-hidden': 'true' },
         tabs
           ? E('div', { className: 'bw-tabs' },
             E('span', { className: 'bw-filters-preview-tab bw-filters-preview-on' }, t('tabs.all')),
             E('span', { className: 'bw-filters-preview-tab' }, t('tabs.groups')),
             E('span', { className: 'bw-filters-preview-tab' }, t('tabs.ungrouped')))
-          : E('div', { className: 'bw-view-switch' },
-            E('div', { className: 'bw-filters-preview-layout' },
-              E('span', { className: 'bw-filters-preview-layout-item bw-filters-preview-on' }, icon('IconWorkspaceTreeOutlineRegular', 14) || t('tabs.tree')),
-              E('span', { className: 'bw-filters-preview-layout-item' }, icon('IconFlatListOutlineRegular', 14) || t('tabs.flat'))),
-            E('div', { className: 'bw-status-filter' },
-              ['all', 'unread', 'pending', 'running', 'failed'].map((key, index) =>
-                E('span', {
-                  key,
-                  className: index === 0 ? 'bw-filters-preview-status bw-filters-preview-on' : 'bw-filters-preview-status',
-                }, t('tabs.' + key))))),
+          : part === 'tabIcons'
+            ? E('div', { className: 'bw-tabs bw-filters-preview-icon-tabs' },
+              [
+                { label: t('tabs.all'), iconName: 'IconLayersOutlineRegular', color: '' },
+                { label: t('tabs.groups'), iconName: 'IconFolderCloseRegular', color: swatchColors[0] },
+                { label: 'DSH', iconName: 'IconBranchOutline16', color: swatchColors[1] },
+                { label: 'API', iconName: 'IconCodeOutline16', color: swatchColors[2] },
+              ].map((item, i) => E('span', {
+                key: i, className: 'bw-filters-preview-tab' + (i === 0 ? ' bw-filters-preview-on' : ''),
+              },
+                E('span', { className: 'bw-tab-icon', style: item.color ? { color: item.color } : undefined },
+                  icon(item.iconName, 13) || icon('IconFolderClose16', 13)),
+                E('span', { className: 'bw-filters-preview-tab-name' }, item.label))))
+            : part === 'expBadge'
+              ? E(ExpBadgePreview, { t })
+            : part === 'shortLabels'
+              ? E('div', { className: 'bw-view-switch' },
+                E('div', { className: 'bw-filters-preview-layout' },
+                  E('span', { className: 'bw-filters-preview-layout-item bw-filters-preview-on' }, icon('IconWorkspaceTreeOutlineRegular', 14) || t('tabs.tree')),
+                  E('span', { className: 'bw-filters-preview-layout-item' }, icon('IconFlatListOutlineRegular', 14) || t('tabs.flat'))),
+                E('div', { className: 'bw-status-filter', 'data-bw-short': 'true' },
+                  Object.keys(SHORT_STATUS_KEYS).map((key, index) =>
+                    E('span', {
+                      key,
+                      className: index === 0 ? 'bw-filters-preview-status bw-filters-preview-on' : 'bw-filters-preview-status',
+                    }, t(SHORT_STATUS_KEYS[key][0])))))
+            : E('div', { className: 'bw-view-switch' },
+              E('div', { className: 'bw-filters-preview-layout' },
+                E('span', { className: 'bw-filters-preview-layout-item bw-filters-preview-on' }, icon('IconWorkspaceTreeOutlineRegular', 14) || t('tabs.tree')),
+                E('span', { className: 'bw-filters-preview-layout-item' }, icon('IconFlatListOutlineRegular', 14) || t('tabs.flat'))),
+              E('div', { className: 'bw-status-filter' },
+                ['all', 'unread', 'pending', 'running', 'failed'].map((key, index) =>
+                  E('span', {
+                    key,
+                    className: index === 0 ? 'bw-filters-preview-status bw-filters-preview-on' : 'bw-filters-preview-status',
+                  }, t('tabs.' + key))))),
       )
     }
 
@@ -4622,6 +5073,10 @@ window.__ModuleLoader__.load({
       const filterBar = prefs.filterBar !== false
       const filterStatusLights = prefs.filterStatusLights !== false
       const tabStatusLights = prefs.tabStatusLights !== false
+      const tabIcons = prefs.tabIcons !== false
+      const shortStatusLabels = prefs.shortStatusLabels !== false
+      const tabRows = tabRowsOf(prefs)
+      const expBadgeIcon = expBadgeVariantOf(prefs)
       const autoStyle = prefs.autoStyle === true
       // Progressive listing quota: 0 = unlimited.
       const sessionLimit = normalizeSessionLimit(prefs.sessionLimit)
@@ -4676,9 +5131,25 @@ window.__ModuleLoader__.load({
         toggleSetting(t('settings.workspaceTabs'), workspaceTabs,
           value => setPref('workspaceTabs', value), t('settings.workspaceTabs.hint'),
           { ...reset(() => setPref('workspaceTabs', false)), body: E(FiltersPreview, { part: 'tabs', t }) }),
+        toggleSetting(t('settings.tabIcons'), tabIcons,
+          value => setPref('tabIcons', value), t('settings.tabIcons.hint'),
+          { ...reset(() => setPref('tabIcons', true), true), body: E(FiltersPreview, { part: 'tabIcons', t }) }),
+        setting(t('settings.tabRows'),
+          E('select', {
+            className: 'bw-select', value: tabRows, 'aria-label': t('settings.tabRows'),
+            onChange: event => setPref('tabRows', tabRowsOf({ tabRows: Number(event.target.value) })),
+          }, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => E('option', { key: n, value: n }, t('settings.tabRows.option').replace('{n}', String(n))))),
+          t('settings.tabRows.hint'), reset(() => setPref('tabRows', 2), true)),
+        segSetting(t('settings.expBadgeIcon'), expBadgeIcon,
+          [['chevrons', t('settings.expBadgeIcon.a')], ['count', t('settings.expBadgeIcon.b')], ['list', t('settings.expBadgeIcon.c')]],
+          value => setPref('expBadgeIcon', expBadgeVariantOf({ expBadgeIcon: value })), t('settings.expBadgeIcon.hint'),
+          { ...reset(() => setPref('expBadgeIcon', 'list'), true), body: E(FiltersPreview, { part: 'expBadge', t }) }),
         toggleSetting(t('settings.filterBar'), filterBar,
           value => setPref('filterBar', value), t('settings.filterBar.hint'),
           { ...reset(() => setPref('filterBar', false)), body: E(FiltersPreview, { part: 'bar', t }) }),
+        toggleSetting(t('settings.shortStatusLabels'), shortStatusLabels,
+          value => setPref('shortStatusLabels', value), t('settings.shortStatusLabels.hint'),
+          { ...reset(() => setPref('shortStatusLabels', true), true), body: E(FiltersPreview, { part: 'shortLabels', t }) }),
         segSetting(t('settings.groupBy'), groupBy, [
           ['workspace', t('viewOptions.byWorkspace')],
           ['workspace-tree', t('viewOptions.byWorkspaceTree')],
@@ -5351,6 +5822,13 @@ window.__ModuleLoader__.load({
       const filterBarEnabled = prefsMap.filterBar !== false
       const filterStatusLightsEnabled = prefsMap.filterStatusLights !== false
       const tabStatusLightsEnabled = prefsMap.tabStatusLights !== false
+      const tabIconsEnabled = prefsMap.tabIcons !== false
+      const shortStatusLabelsEnabled = prefsMap.shortStatusLabels !== false
+      const tabRowsSetting = tabRowsOf(prefsMap)
+      const expBadgeIconSetting = expBadgeVariantOf(prefsMap)
+      const onTabRowsChange = React.useCallback((value) => {
+        if (actions && typeof actions.setPref === 'function') actions.setPref('tabRows', tabRowsOf({ tabRows: value }))
+      }, [actions])
       const previousLayout = useStore ? useStore(s => s.treeLayout) : undefined
       // Remembered filter selections live in the persisted view store so
       // settings edits, plugin enable/disable, remounts and upgrades keep them.
@@ -5505,6 +5983,8 @@ window.__ModuleLoader__.load({
         // One batched write: local store + the host copy in a single update.
         if (pending.length > 0) shared.setStylingMany(pending)
       }, [autoStyle, list ? list.byId : null, items, phase, workspaceStreamState, stylingMap])
+
+
 
       /* --------------- shipped-browser channel (0.1.7-rc.2) --------------- */
       // Read per render, never memoized: the shipped entry registers beside the
@@ -6266,6 +6746,26 @@ window.__ModuleLoader__.load({
 
       const searching = normalizedQuery !== ''
       const tabs = React.useMemo(() => tabsEnabled ? workspaceTabsOf(tree, diskParentMap, t) : [], [tabsEnabled, tree, diskParentMap, t])
+
+      // Sidebar workspace tab icons (v0.60.0): every workspace tab gets ONE
+      // random icon from the draw bag on first sight (pre-existing tabs included),
+      // saved permanently into styling['workspace:<id>'].icon. Only the icon
+      // field is written: tab icon colour comes from a stable auto slot (or a
+      // user-picked styling colour), so tree row text colours are never touched.
+      // Existing manual icons always win and are never redrawn.
+      React.useEffect(() => {
+        if (!tabsEnabled || !tabIconsEnabled || phase !== 'ready' || workspaceStreamState === 'loading') return
+        const pendingIcons = []
+        for (const tab of tabs) {
+          if (!tab.id.startsWith(workspaceTabPrefix)) continue
+          const existing = stylingMap[tab.id]
+          if (existing && typeof existing.icon === 'string' && existing.icon !== '') continue
+          const drawn = tabAutoStyler.nextIcon()
+          if (!drawn) continue
+          pendingIcons.push([tab.id, { ...(existing || {}), icon: drawn }])
+        }
+        if (pendingIcons.length > 0) shared.setStylingMany(pendingIcons)
+      }, [tabsEnabled, tabIconsEnabled, tabs, stylingMap, phase, workspaceStreamState])
       const showTabs = tabsEnabled && tabs.length > 0
       const showBar = filterBarEnabled
       const showFilters = showTabs || showBar
@@ -6287,6 +6787,13 @@ window.__ModuleLoader__.load({
         }
         return tabLightsOfTabs(tabs, tree, diskParentMap, byWorkspace)
       })()
+      const tabIconSpecs = React.useMemo(() => {
+        const specs = {}
+        if (!tabsEnabled || !tabIconsEnabled) return specs
+        for (const tab of tabs) specs[tab.id] = tabIconSpecOf(tab, stylingMap, autoDarkTheme, resolveColorValue, AUTO_COLOR_SLOTS.length)
+        return specs
+      }, [tabsEnabled, tabIconsEnabled, tabs, stylingMap, autoDarkTheme])
+      const onTabContextMenu = (tab, event) => openCtx('tab', { id: tab.id, name: tab.name, path: tab.path }, event)
       const contentHitMap = new Map(remoteSearch.items.map(item => [item.sessionId, item]))
       const search = searching ? { query: normalizedQuery, hits: contentHitMap, limit: searchPage.limit } : null
       const projection = showFilters || searching ? statusProjection(scoped, ageVisible, activeStatus, loose, search) : null
@@ -7321,6 +7828,36 @@ window.__ModuleLoader__.load({
         const parent = groupParent(targetIdPath)
         if (groupParent(source.id) !== parent) { console.warn('[bw] folder reorder refused: cross-parent target'); return }
         placeGroup(source.id, parent, zone, targetIdPath).catch(fail)
+      }
+
+      // Long-press reorder on sidebar capsules shares the tree's exact order
+      // sources of truth (never a tab-only local order list):
+      // - group tabs -> commitFolderReorder -> placeGroup -> reorderGroups op
+      //   on the host group store (same call as dragging a folder row in the tree);
+      // - workspace tabs -> insertWorkspaceBefore on the host registry (same call
+      //   as dragging a workspace row's edge in the tree).
+      // 'all' stays first and 'ungrouped' stays last. Under orderBy 'updated' the
+      // tree also forbids same-container manual reorder, so tabs refuse too.
+      const commitTabReorder = (sourceId, targetId, zone) => {
+        if (!sourceId || !targetId || sourceId === targetId) return
+        if (orderBy === 'updated') return
+        if (!isSortableTabId(sourceId) || !isSortableTabId(targetId)) return
+        if (sourceId.startsWith(workspaceTabPrefix) || targetId.startsWith(workspaceTabPrefix)) {
+          if (!sourceId.startsWith(workspaceTabPrefix) || !targetId.startsWith(workspaceTabPrefix)) return
+          if (typeof insertWorkspaceBefore !== 'function') return
+          const wsSource = sourceId.slice(workspaceTabPrefix.length)
+          const wsTarget = targetId.slice(workspaceTabPrefix.length)
+          let anchor
+          if (zone === 'before') anchor = wsTarget
+          else {
+            const idx = tabs.findIndex(tab => tab.id === targetId)
+            const nextTab = idx >= 0 ? tabs.slice(idx + 1).find(tab => tab.id.startsWith(workspaceTabPrefix)) : null
+            anchor = nextTab ? nextTab.id.slice(workspaceTabPrefix.length) : undefined
+          }
+          Promise.resolve().then(() => insertWorkspaceBefore(wsSource, anchor)).catch(fail)
+          return
+        }
+        commitFolderReorder({ id: sourceId }, targetId, zone === 'after' ? 'after' : 'before')
       }
       const moveFolderToLevelEnd = (source) => {
         const parent = groupParent(source.id)
@@ -8360,6 +8897,10 @@ window.__ModuleLoader__.load({
         // dialog spells that out instead of pretending the row was empty.
         const deleteFolderEntry = { id: 'delete-folder', label: t('menu.deleteGroup'), icon: icon('IconTrashOutline16', 16), danger: true }
         const deleteSgroupEntry = { id: 'delete-sgroup', label: t('menu.deleteGroup'), icon: icon('IconTrashOutline16', 16), danger: true }
+        if (ctx.kind === 'tab') return [
+          { id: 'tab-random-icon', label: t('menu.tabRandomIcon'), icon: icon('IconSparkle16', 16) || icon('IconRefreshOutline16', 16) },
+          { id: 'tab-customize-icon', label: t('menu.tabCustomizeIcon'), icon: icon('IconPersonalizationOutline16', 16) },
+        ]
         if (ctx.kind === 'folder') return [
           { id: 'rename-folder', label: t('menu.renameFolder'), icon: icon('IconEditOutline16', 16) },
           deleteFolderEntry,
@@ -8413,6 +8954,33 @@ window.__ModuleLoader__.load({
       const handleCtxPick = (id) => {
         const current = ctx
         if (current === null) return
+        if (current.kind === 'tab') {
+          const tabId = current.payload && current.payload.id ? String(current.payload.id) : 'all'
+          const entryKey = tabStyleKeyOf({ id: tabId })
+          if (id === 'tab-random-icon') {
+            const spec = tabIconSpecOf({ id: tabId }, stylingMap, autoDarkTheme, resolveColorValue, AUTO_COLOR_SLOTS.length)
+            let nextIcon = tabAutoStyler.nextIcon()
+            for (let attempt = 0; attempt < 3 && nextIcon && nextIcon === spec.mode; attempt += 1) nextIcon = tabAutoStyler.nextIcon()
+            setCtx(null)
+            if (nextIcon) shared.setStyling(entryKey, { ...(styleEntry(entryKey) || {}), icon: nextIcon })
+            return
+          }
+          if (id === 'tab-customize-icon') {
+            const isGroupTab = tabId !== 'all' && tabId !== 'ungrouped' && !tabId.startsWith(workspaceTabPrefix)
+            const fallbackMode = tabId === 'all' ? (resolveIconName('IconLayersOutlineRegular') || 'solid')
+              : tabId === 'ungrouped' ? 'outline' : (isGroupTab ? 'solid' : 'solid')
+            setCustomize({
+              kind: isGroupTab ? 'folder' : 'workspace',
+              entryKey,
+              name: current.payload.name,
+              defaultIconMode: (styleEntry(entryKey) || {}).icon || fallbackMode,
+            })
+            setCtx(null)
+            return
+          }
+          setCtx(null)
+          return
+        }
         if (id === 'customize') {
           const payload = current.payload
           const name = current.kind === 'workspace' ? (payload.title || payload.leaf)
@@ -9091,6 +9659,9 @@ window.__ModuleLoader__.load({
         showFilters ? E(WorkspaceFilters, {
           t, tabs, filterRef, current: activeTab, panelId, flat: groupBy === 'flat', status: activeStatus, counts: projection.counts,
           showTabs, showBar, tabLights, showTabLights: tabStatusLightsEnabled, showStatusLights: filterStatusLightsEnabled,
+          tabIcons: tabIconsEnabled, tabIconSpecs, tabRows: tabRowsSetting, onTabRowsChange, onTabContextMenu,
+          shortLabels: shortStatusLabelsEnabled, expBadgeIcon: expBadgeIconSetting,
+          onTabReorder: commitTabReorder, reorderEnabled: orderBy !== 'updated',
           select: id => { if (id !== activeTab) { clearSelection(); setWorkspaceTab(id) } },
           layout: mode => actions.setGroupBy(mode === 'flat' ? 'flat' : branchLayout),
           setStatus: value => { clearSelection(); setStatusFilter(value) },
@@ -9169,7 +9740,7 @@ window.__ModuleLoader__.load({
           seedKey: customize ? customize.entryKey : undefined,
           defaults: defaultAppearance,
           initial: customize
-            ? { ...appearanceOf(customize.entryKey), icon: (styleEntry(customize.entryKey) || {}).icon || 'solid' }
+            ? { ...appearanceOf(customize.entryKey), icon: (styleEntry(customize.entryKey) || {}).icon || customize.defaultIconMode || 'solid' }
             : undefined,
           onChange: (style) => { if (customize) shared.setStyling(customize.entryKey, style) },
           onReset: () => { if (customize) shared.setStyling(customize.entryKey, null) },

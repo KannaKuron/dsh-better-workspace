@@ -1102,7 +1102,7 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   assert.match(text, /setWorkspaceGroupMode: \(d, value\)/)
   assert.match(text, /setUngroupedOpen: \(d, value\)/)
   // v0.31.0: init bakes prefs.appearance (stroke ships OFF) for fresh installs.
-  assert.match(text, /prefs: \{ sessionLimit: 'dsh', sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, nativeWorkspace: false \}/)
+  assert.match(text, /prefs: \{ sessionLimit: 'dsh', sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false \}/)
   assert.match(text, /useStore\(s => s\.ungroupedOpen\) !== false/)
   for (const action of ['setGroupBy', 'setOrderBy', 'setSessionTitleSlash', 'setWorkspaceTitleSlash']) {
     assert.ok(text.includes(action + ': (d, value)'), 'store action ' + action)
@@ -1842,7 +1842,9 @@ test('group dialog dropdowns: primitives Menu, native control only as the Menu-l
   // The group dialog routes BOTH dropdowns through it.
   assert.match(text, /menuReady\s*\?\s*E\(MenuPicker, \{/, 'the target list uses the picker')
   assert.match(text, /\(menuReady && hintList\.length > 0\)\s*\?\s*E\(MenuPicker, \{/, 'the group-path suggestions use the picker')
-  assert.equal((text.match(/E\('select', \{/g) || []).length, 2, 'only the dialog picker fallbacks')
+  const preSettings = text.slice(0, text.indexOf('function BetterWorkspaceSettings('))
+  assert.equal((preSettings.match(/E\('select', \{/g) || []).length, 2, 'only the dialog picker fallbacks outside settings')
+  assert.match(text, /className: 'bw-select', value: tabRows/, 'tabRows uses a settings-only row-count select')
   assert.doesNotMatch(text, /E\('datalist'/, 'the datalist is gone')
   assert.doesNotMatch(text, /list: 'bw-group-paths'/, 'no field is wired to a native suggestion list')
 })
@@ -4005,7 +4007,15 @@ test('v0.59.0: workspace tabs and the layout/status bar have independent setting
   assert.match(client, /const showFilters = showTabs \|\| showBar/)
   assert.match(client, /const activeTab = tabsEnabled \? selectedTab : 'all'/)
   assert.match(client, /const activeStatus = filterBarEnabled \? statusFilter : 'all'/)
-  assert.match(client, /showTabs && tabs\.length \? E\('div', \{ className: 'bw-tabs'/)
+  assert.match(client, /showTabs && tabs\.length \? E\(TabStrip, \{/)
+  assert.ok(client.includes('bw-tabs-more'))
+  assert.ok(client.includes('bw-tabs-resize'))
+  assert.ok(client.includes('const TAB_LONG_PRESS_MS ='))
+  assert.ok(client.includes('const reorderTargetOf ='))
+  assert.ok(client.includes('const commitTabReorder ='))
+  assert.ok(client.includes('commitFolderReorder({ id: sourceId }, targetId'))
+  assert.ok(client.includes('insertWorkspaceBefore(wsSource, anchor)'))
+  assert.ok(client.includes('tabStyleKeyOf'))
   assert.match(client, /showBar \? E\('div', \{ className: 'bw-view-switch' \}/)
   const tabsRule = styles.match(/'\.bw-tabs\{[^}]*\}'/)?.[0] || ''
   const viewRule = styles.match(/'\.bw-view-switch\{[^}]*\}'/)?.[0] || ''

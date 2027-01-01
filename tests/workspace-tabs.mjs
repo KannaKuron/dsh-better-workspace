@@ -19,7 +19,7 @@ const logic = new Function('storeKit', [
   block('const shellText =', 'const officialLabel ='),
   block('const sessionStatusLabels =', 'const PULSE_RANK ='),
   block('const statusFilters =', 'function WorkspaceFilters('),
-  'return { buildTree, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore, tabLightStateOfRows, tabLightsOfTabs, TAB_LIGHT_RANK }',
+  'return { buildTree, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore, tabLightStateOfRows, tabLightsOfTabs, TAB_LIGHT_RANK, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, isSortableTabId }',
 ].join('\n'))({ defineStore: x => x })
 const { buildTree, workspaceScope, statusProjection, tabMoveOf } = logic
 
@@ -65,8 +65,7 @@ test('renames update workspace labels without changing selection or splitting sl
   assert.equal(renamed[1].name, '客户端 / 独立项目')
   const duplicate = names('b/title')
   assert.notEqual(duplicate[1].id, duplicate[2].id)
-  const { groups, changes } = renderFilters({ tabs: duplicate, current: before[1].id })
-  const pills = groups.children[0]
+  const { groups, pills, changes } = renderFilters({ tabs: duplicate, current: before[1].id })
   assert.equal(groups.props['aria-label'], 'title')
   assert.equal(pills[1].props['aria-pressed'], true)
   assert.equal(pills[1].props.title, 'b/title\n/a')
@@ -74,7 +73,7 @@ test('renames update workspace labels without changing selection or splitting sl
   assert.ok(pills.every(pill => !pill.props.onDrop))
   pills[2].props.onClick()
   assert.deepEqual(changes, [['scope', 'workspace:b']])
-  assert.ok(renderFilters({ tabs: tabsFor(tree) }).groups.children[0].slice(1).every(pill => pill.props.onDrop))
+  assert.ok(renderFilters({ tabs: tabsFor(tree) }).pills.slice(1).every(pill => pill.props.onDrop))
 })
 
 test('disk descendants stay in scope and drive lights in nested and single-level views', () => {
@@ -219,18 +218,28 @@ test('layout switch remembers tree variant; opt-out persists without changing di
   assert.deepEqual(d.expanded, { wg_q: false })
 })
 
-function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [], counts, current = 'all', showTabs, showBar, tabLights, showTabLights, showStatusLights } = {}) {
+function renderFilters({ flat = false, status = 'all', ui = {}, tabs = [], counts, current = 'all', showTabs, showBar, tabLights, showTabLights, showStatusLights, shortLabels = false, tabIcons = false, tabIconSpecs } = {}) {
   const E = (type, props, ...children) => ({ type, props, children })
-  const component = new Function('E', 'ui', 'icon', 'SegGroup', 'toolbarHint',
-    block('const statusFilters =', 'function SettingsTabList(') + '\nreturn WorkspaceFilters'
-  )(E, ui, name => E(name, {}), 'SegGroup', (label, element) => element)
+  const ReactStub = {
+    useState: value => [typeof value === 'function' ? value() : value, () => {}],
+    useRef: value => ({ current: value }),
+    useCallback: fn => fn, useMemo: fn => fn(), useEffect() {}, useLayoutEffect() {},
+  }
+  const { WorkspaceFilters, TabStrip } = new Function('React', 'E', 'ui', 'icon', 'SegGroup', 'toolbarHint',
+    block('const statusFilters =', 'function SettingsTabList(') + '\nreturn { WorkspaceFilters, TabStrip }'
+  )(ReactStub, E, ui, (name, size) => E(name, { size }), 'SegGroup', (label, element) => element)
   const changes = []
-  const root = component({ t: key => key, tabs, current, flat, status, counts, panelId: 'list', showTabs, showBar, tabLights, showTabLights, showStatusLights,
+  const root = WorkspaceFilters({ t: key => key, tabs, current, flat, status, counts, panelId: 'list', showTabs, showBar, tabLights, showTabLights, showStatusLights,
+    shortLabels, tabIcons, tabIconSpecs,
     dropProps: () => ({ onDrop() {} }), select: id => changes.push(['scope', id]),
     layout: value => changes.push(['layout', value]), setStatus: value => changes.push(['status', value]) })
-  const [groups, row] = root.children
+  const stripEl = root.children[0]
+  const groups = stripEl ? TabStrip(stripEl.props) : null
+  const row = root.children[1] || null
   const [layout, choices] = row ? row.children : []
-  return { groups, row, layout, choices, radios: choices ? choices.children[0] : [], changes }
+  const vp = groups ? groups.children[0] : null
+  const pills = vp ? (Array.isArray(vp.children[0]) ? vp.children[0] : []) : []
+  return { groups, pills, row, layout, choices, radios: choices ? choices.children[0] : [], changes }
 }
 
 test('workspace tabs and the layout/status bar hide independently', () => {
@@ -411,15 +420,14 @@ test('workspace tab lamps light specific tabs only, never All, and can be hidden
   // WorkspaceFilters also guards id !== 'all' even if a caller hands it an all entry.
   const ui = { SegmentedTabs() {}, Pill() {}, StateDot() {} }
   const tabLights = { all: 'error', wg_p: 'ongoing' }
-  const { groups } = renderFilters({ ui, tabs, tabLights })
-  const pills = groups.children[0]
-  assert.equal(pills[0].children[1], null, 'All tab never renders a status dot, even if tabLights.all is set')
-  assert.equal(pills[1].children[1].type, ui.StateDot)
-  assert.equal(pills[1].children[1].props.state, 'ongoing')
-  assert.equal(pills[1].children[1].props.className, 'bw-tab-light')
-  assert.equal(pills[2].children[1], null, 'a tab without a light renders no dot')
-  const hidden = renderFilters({ ui, tabs, tabLights, showTabLights: false }).groups.children[0]
-  assert.ok(hidden.every(pill => pill.children[1] === null))
+  const { pills } = renderFilters({ ui, tabs, tabLights })
+  assert.equal(pills[0].children[2], null, 'All tab never renders a status dot, even if tabLights.all is set')
+  assert.equal(pills[1].children[2].type, ui.StateDot)
+  assert.equal(pills[1].children[2].props.state, 'ongoing')
+  assert.equal(pills[1].children[2].props.className, 'bw-tab-light')
+  assert.equal(pills[2].children[2], null, 'a tab without a light renders no dot')
+  const hidden = renderFilters({ ui, tabs, tabLights, showTabLights: false }).pills
+  assert.ok(hidden.every(pill => pill.children[2] === null))
 })
 
 test('workspace tab lamps are persisted, default on and independently switchable', () => {

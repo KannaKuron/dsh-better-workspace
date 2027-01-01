@@ -30,6 +30,14 @@ Your selected workspace tab and status filter are remembered. Hiding a filter ba
 
 Search keeps the selected tab and status. Choose **All** above the list to search every workspace without retyping.
 
+**Tab icons** (on by default): each workspace is given one random icon on first sight and keeps it, sharing the exact same icon record as the tree row’s Customize dialog — editing either side updates both. Icons get a theme-safe automatic colour while labels keep their normal colour; **All** uses a layers icon and **Ungrouped** a folder icon, both untinted. Right-click any tab and choose **Pick a random icon** or **Customize icon & color…**.
+
+**Long-press to reorder**: press and hold a tab capsule for about 0.26 s, drag across a neighbour’s midpoint (an insertion bar appears), and release once to commit. A normal click still switches tabs. Tab order shares the tree’s own order source (explicit group order for group tabs, host workspace order for workspace tabs) and survives reloads. **All** (and **Ungrouped** in group mode) stay pinned at the ends. Just like tree dragging, manual reordering pauses under **Updated** sort order and works in **Manual order**.
+
+**Rows and bottom expand badge**: two rows by default. Drag the diagonal grip at the bottom-right corner of the tab frame to snap between 1 and 10 rows (live local preview while dragging, persisted once on release, or pick a row count in settings). Only when tabs overflow do you get a small badge centred on the bottom border — never a footer text bar. Clicking it expands or collapses the tag box itself: collapsed height is always exactly your chosen row count, and its default, hover and expanded colours are all neutral grey (no blue glow). Styles: **A** (double chevrons), **B** (hidden count +N), **C** (list with arrow, default).
+
+**Compact filter names** (on by default): the **Tree** and **Flat** buttons remain two separate buttons. Status filters use short names localised for all 21 shipped languages — MID terms when the bar container is at least 260 px wide and even shorter TINY terms with compact font sizing below that, with zero truncation. Hover hints and accessible labels still carry the full names.
+
 ## Organize your projects
 
 1. Click the **layers icon** beside Workspaces to create a group, such as “Client projects”. The folder with a plus adds a workspace.
@@ -42,7 +50,7 @@ Grouping doesn’t move files on disk. Deleting a group keeps its workspaces and
 
 A new session uses the previous session’s group in the same workspace when possible. Otherwise, it joins the only group or asks you to choose if there are several. Press `Esc` to skip.
 
-In **Plugins → Better Workspace → Tree & list**, you can turn off **Workspace group tabs**, the **Layout and status filter bar**, and **Group new sessions automatically** independently. The first two are on by default; the reset arrow restores the native DSH default (off), and turning them back on restores your previously chosen workspace tab and status filter.
+In **Plugins → Better Workspace → Tree & list**, you can toggle **Workspace group tabs**, **Layout and status filter bar**, **Group new sessions automatically**, and the four tab-bar additions (**Show icons on tabs**, **Rows shown in tab bar**, **Expand badge icon**, **Compact filter names**) independently. There are two kinds of reset arrow: **Restore plugin default** returns only the new tab-bar preferences to their recommended defaults (on, 2 rows, C, on), while **Restore DSH default** on Workspace group tabs / Layout and status filter bar turns that bar off to native DSH — turning it back on restores your previously chosen workspace tab and status filter.
 
 ## Follow DSH defaults
 

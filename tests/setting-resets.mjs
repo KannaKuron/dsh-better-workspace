@@ -69,6 +69,7 @@ function settings(tab, state, hostWrites) {
     section('function SessionLimitField(', 'const nativeViewDefaults ='),
     section('const DEFAULT_APPEARANCE =', 'const mergeAppearance ='),
     section('const HOST_CONFIG_FIELDS =', 'const scopeSet ='),
+    section('const TAB_ROW_MIN =', 'const tabIconGlyphEl ='),
     section('function ResetSetting(', '/* --------- settings → plug-ins card'),
     'return BetterWorkspaceSettings',
   ].join('\n'))({ useState: () => [tab, () => {}] }, (...args) => hostWrites.push(args), {})
@@ -92,7 +93,7 @@ test('per-setting reset clears only the chosen override and follows changed DSH 
   const tree = settings('tree', state, writes)
   const interaction = settings('interaction', state, writes)
   const appearance = settings('appearance', state, writes)
-  assert.deepEqual([tree.size, interaction.size, appearance.size], [10, 5, 9])
+  assert.deepEqual([tree.size, interaction.size, appearance.size], [14, 5, 9])
   tree.get('settings.groupBy').onReset()
   assert.equal(view.resolvedView(state, defaults).groupBy, defaults.groupBy)
   assert.equal(view.resolvedView(state, next).groupBy, next.groupBy)
@@ -108,6 +109,18 @@ test('per-setting reset clears only the chosen override and follows changed DSH 
   assert.equal(state.prefs.filterBar, true)
   tree.get('settings.filterBar').onReset()
   assert.equal(state.prefs.filterBar, false)
+  Object.assign(state.prefs, { tabIcons: false, tabRows: 5, expBadgeIcon: 'chevrons', shortStatusLabels: false })
+  for (const key of ['settings.tabIcons', 'settings.tabRows', 'settings.expBadgeIcon', 'settings.shortStatusLabels']) {
+    assert.equal(tree.get(key).plugin, true, key + ' resets to plugin default')
+  }
+  tree.get('settings.tabIcons').onReset()
+  tree.get('settings.tabRows').onReset()
+  tree.get('settings.expBadgeIcon').onReset()
+  tree.get('settings.shortStatusLabels').onReset()
+  assert.equal(state.prefs.tabIcons, true)
+  assert.equal(state.prefs.tabRows, 2)
+  assert.equal(state.prefs.expBadgeIcon, 'list')
+  assert.equal(state.prefs.shortStatusLabels, true)
   interaction.get('settings.orderBy').onReset()
   interaction.get('settings.archivedFilter').onReset()
   interaction.get('viewOptions.sessionPosition').onReset()

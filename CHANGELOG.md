@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.0.1 — 2027-01-02
+
+**fix**
+
+- **树状会话呼吸灯放回行首预留槽（只替换槽内内容），平铺保留左上角角标（用户 m00168 拍板）**：
+  - 背景：v0.61.7 为解决平铺行插灯把标题推右，把所有会话状态灯一律改为 `top:0` 左上角角标。实测截图发现两个问题：① 左上角角标的灯心距行顶仅 4.5px，比 32px 行内垂直居中的文字中线高 11.5px，在未高亮行上左上角没有可见边框可依附，灯心和 7px 光晕紧贴/渗入上一行高亮框底边，人眼会把下面那行的灯误认成上一行（如高亮的当前空白「新会话」）的角标；② 非平铺行本来就为对齐表头预留了 16px 行首槽（`reserveLeading`），灯被抽走后槽位在灰框左部空着，所以用户觉得「这边很空」。
+  - 改动（`SessionRow`）：新增 `slotLamp`（`ongoing` 为 `ongoingBreathDot(E, 'bw-row-slot-light')` 灰白呼吸灯，替代官方转圈环；待处理/未读/失败为 `ui.StateDot` `size:10` + 类 `bw-row-slot-light`，带同款呼吸色核与光晕）。`slotLampMode = sessionCornerLamp && reserveLeading`：树状有预留槽行把 `slotLamp` 放进 `leadingMarker`（正常 flex 流、槽内居中，`cornerLamp = null`），空闲行仍走 `markNode` / 16px `leadingSpacer`，所有同层标题左缘完全一致；位置与缩进完全由原生行 `padding-inline-start`（`--bw-indent = depth*12px`）决定，深嵌套无需任何额外偏移公式。无预留槽行（平铺 `groupBy === 'flat'` 与无工作区零散行，`reserveLeading === false`）保留原左上角角标，不占位不推标题。
+  - `sessionCornerLamp = false`（「还原 DSH 默认」）语义不变：两种视图都恢复纯官方行内 `ui.StateDot`（进行中官方旋转环），无角标、无自绘呼吸灯。设置项更名「会话呼吸状态灯」，21 门 `settings.sessionCornerLamp(.hint)` 同步说明树状入槽 / 平铺角标分流。
+  - CSS：新增 `.bw-session-row .bw-row-slot-light` 基础规则（`position:relative; width:10px; height:10px; background:transparent; pointer-events:none`），并把 `.bw-session-row .bw-row-slot-light:not(.bw-ongoing-dot)` 加入既有 `bw-status-halo-breathe` / `bw-status-core-breathe` 选择器（沿用放大 `::before` 径向渐变 + 纯 `opacity` 动画，无 `filter`、无方形边界、遵守 `prefers-reduced-motion`）。
+- **下排状态筛选胶囊选中时隐藏自身右上角状态灯（用户 m00305 明确要求，与上方工作区胶囊同逻辑）**：
+  - `WorkspaceFilters` 状态灯条件加 `!active`：选中的「未读 / 待处理 / 进行中 / 失败」胶囊不再亮自己的灯（已经选中该筛选，下方就是对应会话）；其他未选中筛选胶囊照常亮，「全部」照旧不亮。
+  - **下方会话行的状态灯完全不受筛选选中影响**，该亮还是亮；选中胶囊的 `aria-label` 与悬停提示仍保留 `名称 (数量)`，信息不丢。21 门 `settings.filterStatusLights.hint` 同步补充说明。
+- **验证记录**：
+  - 全量测试 `node --test` **285 项（284 pass / 0 fail / 1 skip）**：新增 `tests/session-lamp-placement.mjs`（6 项，直接执行 `SessionRow` 灯位决策切片验证树状四态入槽、空闲槽位一致、座位互斥、平铺保留角标、还原 DSH 默认、CSS 无 filter 且呼吸动画齐全），更新 `tests/smoke.mjs` 与 `tests/workspace-tabs.mjs`（含五档筛选逐一选中只灭自身灯、未选中与下方会话灯照亮的矩阵断言）。
+  - 隔离真机（独立临时 `DSH_HOME` + 独立发布版 `@deepseek-ai/dsh@0.4.1-alpha.2` + 独立端口 2081 + 无头 Chrome，只通过官方控制器创建 15 个真实落盘会话并改名，测试夹具插件仅向 `uiSession:sessionStatus` 注入 running/pending/unread/failed 状态位）：**24/24 断言全过、0 未捕获 pageerror**。实测：树状所有亮灯行灯心相对槽心与行中线偏差均 **0px**；`0 / 12 / 24 / 36px` 四层缩进的灯心 X 精确按 `28 → 40 → 52 → 64`（每层 +12px）排布，同层有灯与无灯标题左缘完全一致；点选「进行中」时只有它自身灯灭，未读/待处理/失败灯亮、下方 4 行运行中会话灯照常亮；平铺切回左上角角标（`position:absolute`、11 盏灯、全部标题左缘差 0px）；还原 DSH 默认恢复官方旋转环行内灯。
+
 ## v1.0.0 — 2027-01-02
 
 **fix**

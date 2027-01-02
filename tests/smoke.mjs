@@ -2159,10 +2159,13 @@ test('leading seat: every shipped occupant renders, with or without inject (v0.2
   // Shipped row rule: the leading cell belongs to the list only while the
   // row's own primary state is idle, and never on an archived/blank row.
   assert.match(text, /const markNode = !showStatus && !node\.archived && !node\.blank && leading\.length > 0/)
-  // Workspace-tree rows reserve a cell while idle; outside that tree, only a
-  // real dot or a seat that paints content shifts the title.
-  assert.match(text, /const leadingMarker = sessionCornerLamp/)
+  // Breathing lamps (sessionCornerLamp=true) split by whether the row reserves
+  // the 16px leading cell: tree rows put breathing lamps inside that slot;
+  // rows without it (flat / ungrouped) keep the absolute corner badge.
+  assert.match(text, /const slotLampMode = sessionCornerLamp && reserveLeading/)
+  assert.match(text, /ongoingBreathDot\(E, 'bw-row-slot-light'\)/)
   assert.match(text, /ongoingBreathDot\(E, 'bw-row-corner-light'\)/)
+  assert.match(text, /const cornerLamp = sessionCornerLamp && !slotLampMode \? cornerBadgeLamp : null/)
   assert.match(text, /const \{ spacer: leadingSpacer, hasLeading, hideIfEmpty: hideEmptyLeading \} = leadingSeatLayout\(reserveLeading, leadingMarker, selecting\)/)
   assert.match(text, /leadingMarker\n\s+\? E\('span', \{ className: cls\('bw-row-icon', hideEmptyLeading && 'bw-leading-seat'\)/)
   // Every foreign occupant renders behind the render-crash boundary.

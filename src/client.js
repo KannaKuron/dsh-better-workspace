@@ -3347,22 +3347,41 @@ window.__ModuleLoader__.load({
       // title aligns with the workspace or session-group header, even when a
       // registered seat renders null. Ungrouped top-level and flat-list rows
       // reserve a cell only for a visible marker; their empty wrappers collapse.
-      // Default (sessionCornerLamp=true): all non-idle status lamps float at the
-      // session row's top-left corner (position:absolute, never taking flex space
-      // or changing leading layout classes) so titles never get pushed sideways.
-      // sessionCornerLamp=false (or Reset DSH) restores native inline StateDot.
-      const leadingMarker = sessionCornerLamp
-        ? markNode
-        : (showStatus && typeof ui.StateDot === 'function'
-          ? (state === 'ongoing' && breathing
-            ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
-            : E(ui.StateDot, { state: primary.state }))
-          : markNode)
-      const cornerLamp = !sessionCornerLamp || !showStatus
+      // Breathing lamp rendered inside the row's reserved 16px leading cell
+      // (replaces only what native puts in that slot: the ongoing ring spinner
+      // becomes our grey-white breathing dot, solid states keep official dot
+      // colors with our breathing core + halo). Position and deep-nesting
+      // indent come from the slot's normal flex flow, never absolute offsets.
+      const slotLamp = !showStatus
+        ? null
+        : (state === 'ongoing'
+          ? ongoingBreathDot(E, 'bw-row-slot-light')
+          : (typeof ui.StateDot === 'function' ? E(ui.StateDot, { className: 'bw-row-slot-light', state: primary.state, size: 10 }) : null))
+      const cornerBadgeLamp = !showStatus
         ? null
         : (state === 'ongoing'
           ? ongoingBreathDot(E, 'bw-row-corner-light')
           : (typeof ui.StateDot === 'function' ? E(ui.StateDot, { className: 'bw-row-corner-light', state: primary.state, size: 9 }) : null))
+      // Default (sessionCornerLamp=true) splits by whether the row reserves a
+      // 16px leading slot, not one placement forced on both layouts:
+      // - workspace tree rows (reserveLeading=true) put slotLamp into that
+      //   leading slot; idle rows render markNode or the 16px spacer, so titles
+      //   never shift and native row padding/indent handles deep nesting;
+      // - flat / ungrouped rows without a reserved slot (reserveLeading=false)
+      //   keep the floating top-left corner badge so titles stay put.
+      // sessionCornerLamp=false (or Reset DSH) restores native inline StateDot
+      // (official ring spinner when ongoing, solid dots otherwise) everywhere.
+      const slotLampMode = sessionCornerLamp && reserveLeading
+      const leadingMarker = slotLampMode
+        ? (slotLamp || markNode)
+        : (sessionCornerLamp
+          ? markNode
+          : (showStatus && typeof ui.StateDot === 'function'
+            ? (state === 'ongoing' && breathing
+              ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
+              : E(ui.StateDot, { state: primary.state }))
+            : markNode))
+      const cornerLamp = sessionCornerLamp && !slotLampMode ? cornerBadgeLamp : null
       const { spacer: leadingSpacer, hasLeading, hideIfEmpty: hideEmptyLeading } = leadingSeatLayout(reserveLeading, leadingMarker, selecting)
       // Official alpha.2 row-trailing strip: a list seat nested INSIDE the
       // row, between the time cell and the pin marker, hidden while the hover
@@ -5481,9 +5500,13 @@ window.__ModuleLoader__.load({
                 onClick: () => { if (!active) setStatus(key) },
                 onKeyDown: event => walkStatus(event, index),
               }, toolbarHint(hint, labelChild, { onlyWhenClipped: !count }),
-              showStatusLights && count && statusFilters[key] === 'ongoing'
+              // Selected filter capsule hides its own corner lamp, matching
+              // WorkspaceTabPill's active rule: you're already viewing that
+              // status below, so unselected capsules carry the summary lamps.
+              // Session rows below are unaffected and keep their own lamps.
+              !active && showStatusLights && count && statusFilters[key] === 'ongoing'
                 ? ongoingBreathDot(E, 'bw-status-light')
-                : (showStatusLights && count && typeof ui.StateDot === 'function'
+                : (!active && showStatusLights && count && typeof ui.StateDot === 'function'
                   ? E(ui.StateDot, { className: 'bw-status-light', state: statusFilters[key], size: 10 }) : null))
             }),
           E('span', { className: 'bw-status-slider', 'aria-hidden': 'true', style: { transform: 'translateX(' + (activeStatusIndex * 100) + '%)' } })),

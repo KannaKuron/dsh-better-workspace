@@ -471,26 +471,36 @@ test('status filter lamps render on every non-all pill including Running while A
   assert.equal(radios[3].children[1].props.className, 'bw-status-light bw-ongoing-dot', 'Running lamp on All is the grey-white breathing dot')
 })
 
-test('every status with a count gets a host light and accessible count without extra focus targets', () => {
+test('selected filter capsule hides its own lamp while unselected capsules keep theirs and counts stay accessible', () => {
   const ui = { StateDot() {}, Pill() {} }
   const counts = { unread: 2, pending: 3, running: 4, failed: 1 }
   const { radios } = renderFilters({ counts, ui, status: 'pending' })
-  assert.deepEqual(radios.map(r => r.children[1]?.props.state), [undefined, 'done', 'warning', undefined, 'error'])
-  const expectedCounts = [undefined, 2, 3, 4, 1]
+  assert.deepEqual(radios.map(r => r.children[1]?.props.state || undefined), [undefined, 'done', undefined, undefined, 'error'], 'selected Pending capsule hides its amber lamp')
+  assert.equal(radios[3].children[1].props.className, 'bw-status-light bw-ongoing-dot', 'unselected Running capsule still lights its grey-white breathing dot')
+  for (const [i, expected] of [[1, 'unread'], [2, 'pending'], [3, 'running'], [4, 'failed']]) {
+    const r = renderFilters({ counts, ui, status: expected }).radios
+    assert.equal(r[i].children[1], null, 'selected ' + expected + ' capsule shows no corner lamp')
+    for (const j of [1, 2, 3, 4]) {
+      if (j !== i) assert.ok(r[j].children[1], 'unselected ' + j + ' keeps its lamp while ' + expected + ' is selected')
+    }
+    assert.equal(r[0].children[1] || null, null, 'All never shows a lamp')
+    const expectedCounts = { 1: 2, 2: 3, 3: 4, 4: 1 }
+    for (const k of [1, 2, 3, 4]) {
+      assert.equal(r[k].props['aria-label'], r[k].children[0].children[0] + ' (' + expectedCounts[k] + ')', 'count remains accessible even when selected lamp is hidden')
+    }
+  }
+  const lampChecks = renderFilters({ counts, ui, status: 'all' }).radios
   for (const i of [1, 2, 4]) {
-    const lamp = radios[i].children[1]
+    const lamp = lampChecks[i].children[1]
     assert.equal(lamp.type, ui.StateDot)
     assert.equal(lamp.props.className, 'bw-status-light')
     assert.equal(lamp.props.size, 10)
   }
-  const runningLamp = radios[3].children[1]
+  const runningLamp = lampChecks[3].children[1]
   assert.equal(runningLamp.type, 'span', 'Running filter uses the grey-white breathing dot, not the official spinner StateDot')
   assert.equal(runningLamp.props.className, 'bw-status-light bw-ongoing-dot')
   assert.equal(runningLamp.props['data-state'], 'ongoing')
   assert.equal(runningLamp.props['aria-hidden'], 'true')
-  for (const i of [1, 2, 3, 4]) {
-    assert.equal(radios[i].props['aria-label'], radios[i].children[0].children[0] + ' (' + expectedCounts[i] + ')')
-  }
   assert.equal(radios.filter(r => r.props.tabIndex === 0).length, 1)
   assert.ok(renderFilters({ ui }).radios.every(r => r.children[1] === null))
   const noStateDot = renderFilters({ counts }).radios
@@ -544,10 +554,13 @@ test('workspace tab lamps light specific tabs only, never All, and can be hidden
   const selQ = renderFilters({ ui, tabs, tabLights: { wg_p: 'ongoing', wg_q: 'error' }, current: 'wg_q' }).pills
   assert.equal(selQ[2].children[2], null, 'selected tab hides red error lamp too')
   assert.equal(selQ[1].children[2].props.className, 'bw-tab-light bw-ongoing-dot', 'switching back to All/other re-shows breathing lamp on unselected tab')
-  // Session rows themselves keep the official StateDot (including ongoing spinner).
-  assert.ok(source.includes('const leadingMarker = sessionCornerLamp'), 'session leading inline marker yields to corner lamp by default')
-  assert.ok(source.includes("ongoingBreathDot(E, 'bw-row-corner-light')"), 'corner ongoing lamp is grey-white breathing dot')
-  assert.ok(source.includes("E(ui.StateDot, { className: 'bw-row-corner-light', state: primary.state, size: 9 })"), 'corner non-ongoing lamp uses 9px StateDot')
+  // Session rows split: tree rows put breathing lamps in the reserved leading
+  // slot; flat rows without a reserved slot keep the corner breathing badge.
+  assert.ok(source.includes('const slotLampMode = sessionCornerLamp && reserveLeading'), 'slot lamp applies to rows with reserved leading slot')
+  assert.ok(source.includes("ongoingBreathDot(E, 'bw-row-slot-light')"), 'tree slot ongoing lamp is grey-white breathing dot')
+  assert.ok(source.includes("E(ui.StateDot, { className: 'bw-row-slot-light', state: primary.state, size: 10 })"), 'tree slot solid lamp is 10px StateDot with breathing halo')
+  assert.ok(source.includes("ongoingBreathDot(E, 'bw-row-corner-light')"), 'flat corner ongoing lamp is grey-white breathing dot')
+  assert.ok(source.includes("E(ui.StateDot, { className: 'bw-row-corner-light', state: primary.state, size: 9 })"), 'flat corner non-ongoing lamp uses 9px StateDot')
   assert.ok(source.includes('sessionCornerLamp: sessionCornerLampEnabled'), 'sessionCornerLamp pref is passed to session rows')
   const cssText = readFileSync(new URL('../src/client.styles.js', import.meta.url), 'utf8')
   assert.ok(cssText.includes('.bw-tabs .bw-tab{position:relative;max-width:100%;min-width:0;cursor:pointer;padding-inline:7px;overflow:visible;transition:background-color 180ms ease,color 180ms ease,box-shadow 180ms ease,border-color 180ms ease}'), 'top capsule transitions color/box/background without transform')
@@ -590,7 +603,9 @@ test('one outlined selector row keeps lights out of layout and respects reduced 
   assert.ok(css.includes('content:"";position:absolute;inset:-7px;border-radius:50%') && css.includes('.bw-status-filter .bw-status-light:not(.bw-ongoing-dot)::before'), 'halo lives on oversized ::before radial gradient')
   assert.ok(css.includes('transparent 78%);opacity:.35}'), 'halo reaches fully transparent inside its box edges')
   assert.ok(css.includes('.bw-tab-light:not(.bw-ongoing-dot)::before'), 'capsule tab solid status lamps breathe too')
-  assert.ok(css.includes('.bw-session-row > .bw-row-corner-light:not(.bw-ongoing-dot)::before'), 'session leading solid status dots breathe too')
+  assert.ok(css.includes('.bw-session-row > .bw-row-corner-light:not(.bw-ongoing-dot)::before'), 'session corner solid status dots breathe too')
+  assert.ok(css.includes('.bw-session-row .bw-row-slot-light:not(.bw-ongoing-dot)::before'), 'tree slot solid status lamps breathe too')
+  assert.ok(css.includes('.bw-session-row .bw-row-slot-light{position:relative;display:inline-block;flex:none;width:10px;height:10px;background:transparent;pointer-events:none}'), 'slot lamp box is in-flow relative and transparent')
   assert.ok(css.includes('@keyframes bw-status-core-breathe{0%,100%{opacity:.45}50%{opacity:1}}'), 'core opacity swing clearly visible')
   assert.ok(css.split('\n').filter(l => l.trim().startsWith("'")).filter(l => l.includes('bw-status-light') || l.includes('bw-ongoing')).every(l => !/(?:^|[;{])filter\s*:/.test(l)), 'no CSS filter property on status lamp rules')
   // Only the selected capsule in the lower bar has a grey background: no track fill.

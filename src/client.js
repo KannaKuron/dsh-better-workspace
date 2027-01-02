@@ -1352,7 +1352,7 @@ window.__ModuleLoader__.load({
 
     const createViewStore = () => storeKit.defineStore({
       // Hydration replaces this record, so selectors also supply missing defaults.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, autoOpenTabSession: true, sessionCornerLamp: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, workspaceTab: 'all', statusFilter: 'all', folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, autoOpenTabSession: true, sessionCornerLamp: true, showRowMenuButton: false, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, workspaceTab: 'all', statusFilter: 'all', folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       persist: 'dsh.betterWorkspace.view.v1',
       actions: {
         setExpanded: (d, key, value) => { if (!d.expanded) d.expanded = {}; d.expanded[key] = value },
@@ -2988,7 +2988,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, iconColor, pulse, newSessionLabel, newSessionAria, newSessionKeys, hoverBody, dataRowKey, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, iconColor, pulse, newSessionLabel, newSessionAria, newSessionKeys, hoverBody, dataRowKey, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot, showRowMenuButton = false }) {
       const title = workspace.title || workspace.leaf
       const menuTarget = workspace.workspaceId !== undefined && workspace.path
         ? { kind: 'workspace', value: { workspaceId: workspace.workspaceId, path: String(workspace.path), displayTitle: String(title || '') } }
@@ -3014,7 +3014,7 @@ window.__ModuleLoader__.load({
         : { ...(fallbackTrigger || {}), tabIndex: 0, onKeyDown: (event) => { rowKeyDown(event); if (fallbackTrigger && fallbackTrigger.onKeyDown) fallbackTrigger.onKeyDown(event) } }
       // The shared button factory needs a target; folder rows that carry no
       // workspaceId keep the right-click path only.
-      const factoryButton = menuTarget && typeof renderFactorySlot === 'function'
+      const factoryButton = menuTarget && showRowMenuButton && typeof renderFactorySlot === 'function'
         ? renderFactorySlot('contextMenu.button', {
           target: menuTarget,
           label: officialLabel(ot, 'actions.workspace.aria', { name: title }, String(title || '')),
@@ -3281,7 +3281,7 @@ window.__ModuleLoader__.load({
           ? E('mark', { key: 'h' + index, className: 'bw-search-mark' }, part.text)
           : E('span', { key: 't' + index }, part.text)))
     }
-    const SessionRow = React.memo(function SessionRow({ node, depth, reserveLeading, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionCornerLamp = true, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, excerpt, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    const SessionRow = React.memo(function SessionRow({ node, depth, reserveLeading, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionCornerLamp = true, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, excerpt, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot, showRowMenuButton = false }) {
       const title = node.leaf || node.title
       // Archived rows answer every status entry as unread-free (official
       // {...node, completed:false}) and drop the idle placeholder.
@@ -3423,7 +3423,7 @@ window.__ModuleLoader__.load({
       // a button whose open state is the row's own opener, so third-party
       // entries keep their discoverable trigger. No registered kind renders
       // nothing.
-      const factoryButton = !node.blank && menuTarget && typeof renderFactorySlot === 'function'
+      const factoryButton = !node.blank && menuTarget && showRowMenuButton && typeof renderFactorySlot === 'function'
         ? renderFactorySlot('contextMenu.button', {
           target: menuTarget,
           label: officialLabel(sessionActions && sessionActions.ot, 'actions.session.aria', { name: title }, String(title || '')),
@@ -5909,6 +5909,9 @@ window.__ModuleLoader__.load({
         toggleSetting(t('settings.sessionCornerLamp'), sessionCornerLamp,
           value => setPref('sessionCornerLamp', value), t('settings.sessionCornerLamp.hint'),
           reset(() => setPref('sessionCornerLamp', false))),
+        toggleSetting(t('settings.showRowMenuButton'), prefs.showRowMenuButton === true,
+          value => setPref('showRowMenuButton', value), t('settings.showRowMenuButton.hint'),
+          reset(() => setPref('showRowMenuButton', false), true)),
         segSetting(t('settings.density'), density,
           ['compact', 'comfortable', 'roomy'].map((mode) => [mode, t('settings.density.' + mode)]),
           value => setPref('density', value), t('settings.density.hint'),
@@ -8872,6 +8875,7 @@ window.__ModuleLoader__.load({
           renderFactorySlot,
           breathing: statusPulse,
           sessionCornerLamp: sessionCornerLampEnabled,
+          showRowMenuButton: prefsMap.showRowMenuButton === true,
           // Batch selection wiring (v0.44.0, issue #29): a selection is scoped
           // to ONE workspace, so only rows of that workspace answer to it.
           selecting: scope != null && selection !== null && selection.workspaceId === scope,
@@ -8968,7 +8972,7 @@ window.__ModuleLoader__.load({
           // SEE the new session appear, even if the row was collapsed.
           onStart: () => { actions.setSessionsExpanded(workspace.workspaceId, true); startSession(workspace.workspaceId) },
           onContextMenu: (e) => openCtx('workspace', workspace, e),
-          // The in-row ellipsis is retired; the ctx surface stays the
+          // The in-row ellipsis is optional; the ctx surface stays the
           // right-click path. While the menu is open the row still pins
           // (hover fill + visible actions), matching the official menuOpen
           // state — the shared popup reports its captured target through
@@ -8983,6 +8987,7 @@ window.__ModuleLoader__.load({
           useContextMenuOpener,
           useContextMenuTarget,
           renderFactorySlot,
+          showRowMenuButton: prefsMap.showRowMenuButton === true,
           dragEvents: workspaceDragEvents(workspace),
           custStyle: rowStyleOf('workspace:' + workspace.workspaceId),
           iconMode: (styleEntry('workspace:' + workspace.workspaceId) || {}).icon || 'solid',

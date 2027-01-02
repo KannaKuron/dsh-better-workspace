@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.0 — 2027-01-02
+
+**feat**
+
+- 默认隐藏工作区和会话行尾的「…」按钮，给标题留出更多空间。右键菜单、新建会话、归档和置顶不变。可在「外观」中开启“显示行尾「…」按钮”。
+
+[Release](https://github.com/KannaKuron/dsh-better-workspace/releases/tag/v1.2.0)
+
 ## v1.1.0 — 2027-01-02
 
 **feat**

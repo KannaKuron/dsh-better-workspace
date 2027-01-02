@@ -1102,7 +1102,7 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   assert.match(text, /setWorkspaceGroupMode: \(d, value\)/)
   assert.match(text, /setUngroupedOpen: \(d, value\)/)
   // v0.31.0: init bakes prefs.appearance (stroke ships OFF) for fresh installs.
-  assert.match(text, /prefs: \{ sessionLimit: 'dsh', sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, autoOpenTabSession: true, sessionCornerLamp: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false \}/)
+  assert.match(text, /prefs: \{ sessionLimit: 'dsh', sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, autoOpenTabSession: true, sessionCornerLamp: true, showRowMenuButton: false, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false \}/)
   assert.match(text, /useStore\(s => s\.ungroupedOpen\) !== false/)
   for (const action of ['setGroupBy', 'setOrderBy', 'setSessionTitleSlash', 'setWorkspaceTitleSlash']) {
     assert.ok(text.includes(action + ': (d, value)'), 'store action ' + action)
@@ -3286,6 +3286,7 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     const ctx = null, activeContextMenu = null, startSession = noop
     const useContextMenu = undefined, useContextMenuOpener = undefined, useContextMenuTarget = undefined
     const renderFactorySlot = undefined
+    const prefsMap = {}
     const officialT = undefined
     ${slice('const SESSION_PREVIEW_STEP =', 'const createViewStore')}
     ${slice('const levelSeqOf =', 'const levelTokenOf =')}
@@ -3369,6 +3370,7 @@ test('v0.48.0: session position places own sessions before or after nested works
     const ctx = null, activeContextMenu = null, startSession = noop
     const useContextMenu = undefined, useContextMenuOpener = undefined, useContextMenuTarget = undefined
     const renderFactorySlot = undefined
+    const prefsMap = {}
     const officialT = undefined
     ${slice('const SESSION_PREVIEW_STEP =', 'const createViewStore')}
     ${slice('const levelSeqOf =', 'const levelTokenOf =')}
@@ -3776,6 +3778,28 @@ test('v0.54.1: searchExcerptSpans turns host highlight ranges into marked segmen
     { text: 'a', hit: true }, { text: 'b', hit: false },
   ])
   assert.deepEqual(fn({ snippet: '', highlights: [] }), [])
+})
+
+test('workspace and session ellipses are opt-in without disabling the row menu', () => {
+  const source = read('src/client.js')
+  for (const marker of ['function WorkspaceRow(', 'function SessionRow(']) {
+    const start = source.indexOf(marker)
+    const end = source.indexOf(': null', source.indexOf('const factoryButton =', start)) + 6
+    const body = source.slice(start, end)
+    const render = new Function('showRowMenuButton', 'renderFactorySlot', `
+      const menuHook = { getTriggerProps: target => ({ onContextMenu: () => target }) }
+      const menuTriggerProps = () => ({}), onContextMenu = null, rowKeyDown = () => {}, openerId = 'opener'
+      const menuTarget = 'target', node = {}, title = 'title', ot = null, sessionActions = {}, officialLabel = () => title
+      ${body.slice(body.indexOf('const fallbackTrigger ='), body.indexOf('//', body.indexOf('const trigger =')))}
+      ${body.slice(body.indexOf('const factoryButton ='))}
+      return [trigger.onContextMenu(), factoryButton]
+    `)
+    for (const value of [undefined, false, true]) {
+      const [target, button] = render(value, (slot, props) => [slot, props.target])
+      assert.equal(target, 'target')
+      assert.deepEqual(button, value ? ['contextMenu.button', 'target'] : null)
+    }
+  }
 })
 
 test('v0.54.2: session-row quick actions sit inside a display:contents wrapper', () => {

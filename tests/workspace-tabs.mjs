@@ -19,7 +19,7 @@ const logic = new Function('storeKit', [
   block('const shellText =', 'const officialLabel ='),
   block('const sessionStatusLabels =', 'const PULSE_RANK ='),
   block('const statusFilters =', 'function WorkspaceFilters('),
-  'return { buildTree, orderWorkspaceTreeByRecency, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore, tabLightStateOfRows, tabLightsOfTabs, TAB_LIGHT_RANK, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, isSortableTabId, bindSessionTab }',
+  'return { buildTree, orderWorkspaceTreeByRecency, diskParentMapOf, workspaceTabsOf, workspaceScope, statusProjection, tabMoveOf, createViewStore, tabLightStateOfRows, attentionSessionOf, tabLightsOfTabs, TAB_LIGHT_RANK, tabRowsOf, expBadgeVariantOf, tabStyleKeyOf, stableAutoColorTokenOf, tabIconSpecOf, tabMeasureOfElements, tabVpHeightForRows, reorderTargetOf, isSortableTabId, bindSessionTab }',
 ].join('\n'))({ defineStore: x => x })
 const { buildTree, workspaceScope, statusProjection, tabMoveOf } = logic
 
@@ -357,6 +357,7 @@ test('remembered workspace tab and status filter persist in the view store with 
   const { init, actions } = logic.createViewStore()
   const fresh = init()
   assert.equal(fresh.workspaceTab, 'all')
+  assert.equal(fresh.prefs.autoOpenTabSession, true)
   assert.equal(fresh.statusFilter, 'all')
   actions.setWorkspaceTab(fresh, 'workspace:a')
   actions.setStatusFilter(fresh, 'running')
@@ -507,6 +508,24 @@ test('selected filter capsule hides its own lamp while unselected capsules keep 
   assert.deepEqual(noStateDot.map(r => r.children[1] === null), [true, true, true, false, true], 'without host StateDot primitive the self-contained grey-white breathing dot still renders and other dots hide')
   const hidden = renderFilters({ counts, ui, showStatusLights: false }).radios
   assert.ok(hidden.every(r => r.children[1] === null), 'the switch hides every filter lamp')
+})
+
+test('tab switch chooses one actionable session within the lamp scope', () => {
+  const rows = { a: [], child: [], b: [{ id: 'outside', completed: true, failed: true }] }
+  const choose = (tab = 'wg_p') => logic.attentionSessionOf(workspaceScope(tree, tab, parents).ids, items, w => rows[w.workspaceId] || [])
+  rows.a.push({ id: 'busy', running: true, completed: true }, { id: 'sub', subagents: 1 },
+    { id: 'archived', archived: true, completed: true }, { id: 'read', failed: true })
+  assert.equal(choose(), undefined)
+  rows.a.push({ id: 'done', completed: true, updatedAt: 10 })
+  assert.equal(choose(), 'done')
+  rows.child.push({ id: 'ask', running: true, pending: 'question', updatedAt: 5 })
+  assert.equal(choose(), 'ask')
+  rows.a.push({ id: 'error', completed: true, failed: true, updatedAt: 1 })
+  assert.equal(choose(), 'error')
+  rows.child.push({ id: 'recent', completed: true, failed: true, updatedAt: 2 })
+  assert.equal(choose(), 'recent')
+  assert.equal(choose('all'), undefined)
+  assert.equal(choose('wg_q'), 'outside')
 })
 
 test('workspace tab lamps light specific tabs only, never All, and can be hidden', () => {

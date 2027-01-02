@@ -1102,7 +1102,7 @@ test('view options: group/order menu + the two slash toggles (0.13.0)', () => {
   assert.match(text, /setWorkspaceGroupMode: \(d, value\)/)
   assert.match(text, /setUngroupedOpen: \(d, value\)/)
   // v0.31.0: init bakes prefs.appearance (stroke ships OFF) for fresh installs.
-  assert.match(text, /prefs: \{ sessionLimit: 'dsh', sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, sessionCornerLamp: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false \}/)
+  assert.match(text, /prefs: \{ sessionLimit: 'dsh', sessionAgeDays: 0, appearance: \{ color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' \}, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, autoOpenTabSession: true, sessionCornerLamp: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false \}/)
   assert.match(text, /useStore\(s => s\.ungroupedOpen\) !== false/)
   for (const action of ['setGroupBy', 'setOrderBy', 'setSessionTitleSlash', 'setWorkspaceTitleSlash']) {
     assert.ok(text.includes(action + ': (d, value)'), 'store action ' + action)

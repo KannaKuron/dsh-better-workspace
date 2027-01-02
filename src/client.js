@@ -1352,7 +1352,7 @@ window.__ModuleLoader__.load({
 
     const createViewStore = () => storeKit.defineStore({
       // Hydration replaces this record, so selectors also supply missing defaults.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, sessionCornerLamp: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, workspaceTab: 'all', statusFilter: 'all', folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 'dsh', sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }, currentHighlight: false, groupNewSessions: true, workspaceTabs: true, filterBar: true, filterStatusLights: true, tabStatusLights: true, autoOpenTabSession: true, sessionCornerLamp: true, tabIcons: true, shortStatusLabels: true, tabRows: 2, expBadgeIcon: 'list', nativeWorkspace: false }, treeLayout: null, styling: {}, groupBy: null, orderBy: null, sessionPosition: 'after', archivedFilter: null, workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, workspaceTab: 'all', statusFilter: 'all', folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       persist: 'dsh.betterWorkspace.view.v1',
       actions: {
         setExpanded: (d, key, value) => { if (!d.expanded) d.expanded = {}; d.expanded[key] = value },
@@ -4340,6 +4340,24 @@ window.__ModuleLoader__.load({
       return best
     }
 
+    // Resolve only on a deliberate tab switch, never on refresh or a status update.
+    const attentionSessionOf = (ids, items, rowsOf) => {
+      let best, rank = 0
+      for (const workspace of items || []) {
+        if (!ids?.has(workspace.workspaceId)) continue
+        for (const row of rowsOf(workspace)) {
+          const state = filterStateOf(row)
+          if (state === 'ongoing' || !TAB_LIGHT_RANK[state]) continue
+          const next = TAB_LIGHT_RANK[state]
+          if (next > rank || (next === rank && row.updatedAt > best.updatedAt)) {
+            best = row
+            rank = next
+          }
+        }
+      }
+      return best?.id
+    }
+
     const workspaceTabPrefix = 'workspace:'
     // Sidebar passes undefined; session.new calls the same service with no args.
     // Scope the default to the mounted tab, never to the persisted filter alone.
@@ -5882,6 +5900,9 @@ window.__ModuleLoader__.load({
         toggleSetting(t('settings.tabStatusLights'), tabStatusLights,
           value => setPref('tabStatusLights', value), t('settings.tabStatusLights.hint'),
           reset(() => setPref('tabStatusLights', false))),
+        toggleSetting(t('settings.autoOpenTabSession'), prefs.autoOpenTabSession !== false,
+          value => setPref('autoOpenTabSession', value), t('settings.autoOpenTabSession.hint'),
+          reset(() => setPref('autoOpenTabSession', false))),
         toggleSetting(t('settings.filterStatusLights'), filterStatusLights,
           value => setPref('filterStatusLights', value), t('settings.filterStatusLights.hint'),
           reset(() => setPref('filterStatusLights', false))),
@@ -10188,7 +10209,15 @@ window.__ModuleLoader__.load({
           onTabReorder: commitTabReorder, onTabReorderStart, reorderEnabled: true,
           workspacesById: tabWorkspacesById, hoverBody: workspaceHoverBody, home, officialT,
           useContextMenu, useContextMenuOpener, useContextMenuTarget, activeContextMenu,
-          select: id => { if (id !== activeTab) { clearSelection(); setWorkspaceTab(id) } },
+          select: id => {
+            if (id === activeTab) return
+            clearSelection()
+            setWorkspaceTab(id)
+            if (prefsMap.autoOpenTabSession === false || !tabLights[id] || searching) return
+            const { ids } = workspaceScope(tree, id, diskParentMap)
+            const target = attentionSessionOf(ids, items, ageVisible)
+            if (target && target !== highlightId) open(target)
+          },
           layout: mode => actions.setGroupBy(mode === 'flat' ? 'flat' : branchLayout),
           setStatus: value => { clearSelection(); setStatusFilter(value) },
           dropProps: tabDropProps, clearOver: clearDragOver,

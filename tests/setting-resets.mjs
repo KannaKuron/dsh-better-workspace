@@ -93,7 +93,7 @@ test('per-setting reset clears only the chosen override and follows changed DSH 
   const tree = settings('tree', state, writes)
   const interaction = settings('interaction', state, writes)
   const appearance = settings('appearance', state, writes)
-  assert.deepEqual([tree.size, interaction.size, appearance.size], [14, 5, 10])
+  assert.deepEqual([tree.size, interaction.size, appearance.size], [14, 5, 11])
   tree.get('settings.groupBy').onReset()
   assert.equal(view.resolvedView(state, defaults).groupBy, defaults.groupBy)
   assert.equal(view.resolvedView(state, next).groupBy, next.groupBy)
@@ -138,6 +138,9 @@ test('per-setting reset clears only the chosen override and follows changed DSH 
   assert.equal(state.prefs.tabStatusLights, false)
   assert.equal(state.prefs.filterStatusLights, false)
   assert.equal(state.prefs.workspaceTabs, false)
+  assert.equal(state.prefs.autoOpenTabSession, true)
+  appearance.get('settings.autoOpenTabSession').onReset()
+  assert.equal(state.prefs.autoOpenTabSession, false)
   assert.equal(view.init().prefs.sessionCornerLamp, true, 'session corner status lamp is on by default')
   assert.equal(appearance.get('settings.sessionCornerLamp').plugin, false, 'reset uses DSH default label')
   state.prefs.sessionCornerLamp = true
